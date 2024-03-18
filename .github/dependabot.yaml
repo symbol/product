@@ -39,6 +39,7 @@ updates:
       - /faucet/authenticator
       - /faucet/backend
       - /faucet/frontend
+      - /snap/backend
       - /wallet/common/core
       - /wallet/common/ethereum
       - /wallet/common/nem
