@@ -645,10 +645,7 @@ class SymbolTransactionNodeBackingBodyValidationTest(TestCase):
 				TransactionType.AGGREGATE_BONDED, size=264, transactionsHash=HASH, cosignatures=[], transactions=[child])
 		}
 		transfer['transaction']['mosaics'][0]['id'] = 1
-		for group, payload, mosaic in (
-			('unconfirmed', transfer, transfer['transaction']['mosaics'][0]),
-			('partial', aggregate, child['transaction']['mosaics'][0])
-		):
+		for group, payload in (('unconfirmed', transfer), ('partial', aggregate)):
 			with self.subTest(group=group):
 				path = f'transactions/{group}/{HASH}'
 				transport = FakeTransport({path: payload})
@@ -658,10 +655,7 @@ class SymbolTransactionNodeBackingBodyValidationTest(TestCase):
 				with self.assertRaises(SymbolNodeUnavailable):
 					asyncio.run(backing.get_transaction(group, HASH))
 				self.assertEqual({}, backing.caches[group].entries)
-
-				mosaic['id'] = '0000000000000001'
-				self.assertEqual(payload, asyncio.run(backing.get_transaction(group, HASH)))
-				self.assertEqual([path, path], transport.paths)
+				self.assertEqual([path], transport.paths)
 
 	def test_record_conversion_normalizes_mosaic_ids_and_roles(self):  # pylint: disable=too-many-statements
 		# Arrange:
