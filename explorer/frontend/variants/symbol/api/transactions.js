@@ -1,26 +1,54 @@
 import { stubTransactions } from './fixtures';
-import { stubPage, stubValue } from './stub';
+import { stubValue } from './stub';
 import { SYMBOL_TRANSACTION_GROUP, SYMBOL_TRANSACTION_TYPE } from '../constants';
 import { formatTransferMessage } from '../utils/transactions';
 import config from '@/app/config';
 import { TRANSACTION_DIRECTION } from '@/app/constants';
-import { createApiUrl, createPage, createSearchCriteria, makeRequest } from '@/app/utils/server';
-
-const fetchStubTransactionPage = stubPage(stubTransactions);
+import { createApiUrl, createPage, createSearchCriteria, createSearchURL, makeRequest } from '@/app/utils/server';
 
 /**
- * Fetches pending transactions from Explorer REST, retaining fixtures for other groups.
+ * Fetches confirmed or unconfirmed transactions from Explorer REST.
  * @param {object} [searchParams] - page parameters and transaction group.
  * @returns {Promise<object>} transaction page.
  */
 export const fetchTransactionPage = async searchParams => {
-	const { pageNumber, filter } = createSearchCriteria(searchParams);
-	if (filter.group !== SYMBOL_TRANSACTION_GROUP.UNCONFIRMED)
-		return fetchStubTransactionPage(searchParams);
+	const searchCriteria = createSearchCriteria(searchParams);
+	const { filter } = searchCriteria;
+	const updatedFilter = { ...filter };
+	if (updatedFilter.address && updatedFilter.from) {
+		updatedFilter.to = updatedFilter.address;
+		delete updatedFilter.address;
+	} else if (updatedFilter.address && updatedFilter.to) {
+		updatedFilter.from = updatedFilter.address;
+		delete updatedFilter.address;
+	}
 
-	const transactions = await makeRequest(createApiUrl('transactions/unconfirmed'));
+	if (updatedFilter.from)
+		updatedFilter.senderAddress = updatedFilter.from;
+	delete updatedFilter.from;
 
-	return createPage(transactions, pageNumber, data => transactionFromDTO(data, filter));
+	if (updatedFilter.to)
+		updatedFilter.recipientAddress = updatedFilter.to;
+	delete updatedFilter.to;
+
+	if (updatedFilter.types)
+		updatedFilter.transactionTypes = updatedFilter.types;
+	delete updatedFilter.types;
+
+	searchCriteria.filter = updatedFilter;
+
+	let url;
+	if (updatedFilter.group === SYMBOL_TRANSACTION_GROUP.UNCONFIRMED) {
+		url = createApiUrl('transactions/unconfirmed');
+	} else {
+		delete updatedFilter.group;
+		url = createSearchURL(createApiUrl('transactions'), searchCriteria);
+	}
+
+	const transactions = await makeRequest(url);
+	const formatter = data => transactionFromDTO(data, filter);
+
+	return createPage(transactions, searchCriteria.pageNumber, formatter);
 };
 
 export const fetchTransactionInfo = stubValue(stubTransactions[0]);
