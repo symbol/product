@@ -1,8 +1,8 @@
+import { KeyboardAvoidingContainer } from './KeyboardAvoidingContainer';
 import { LoadingIndicator } from '@/app/components';
-import { PlatformUtils } from '@/app/lib/platform/PlatformUtils';
 import { Colors } from '@/app/styles';
 import React from 'react';
-import { Image, KeyboardAvoidingView, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Image, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 /**
  * Screen component. A layout component for screen content with support for scrolling, loading
@@ -19,7 +19,6 @@ import { Image, KeyboardAvoidingView, RefreshControl, ScrollView, StyleSheet, Vi
  */
 export const Screen = ({ isScrollDisabled, isLoading, backgroundImageSrc, renderLoading, refresh, children }) => {
 	const ContentContainer = isScrollDisabled ? View : ScrollView;
-	const isKeyboardAvoidingViewEnabled = PlatformUtils.getOS() === 'ios' ? true : false;
 	const defaultRefreshColor = Colors.Components.loadingIndicator.surface;
 
 	// Separate upper and bottom content if defined
@@ -62,7 +61,7 @@ export const Screen = ({ isScrollDisabled, isLoading, backgroundImageSrc, render
 			{!!backgroundImageSrc && (
 				<Image source={backgroundImageSrc} style={styles.backgroundImage} />
 			)}
-			<KeyboardAvoidingView style={styles.contentContainer} enabled={isKeyboardAvoidingViewEnabled} behavior="padding">
+			<KeyboardAvoidingContainer style={styles.contentContainer}>
 				{background && (
 					<View style={styles.backgroundContainer}>
 						{background}
@@ -98,7 +97,7 @@ export const Screen = ({ isScrollDisabled, isLoading, backgroundImageSrc, render
 						{modals}
 					</View>
 				)}
-			</KeyboardAvoidingView>
+			</KeyboardAvoidingContainer>
 			{isLoading && (
 				<View style={styles.loadingIndicatorContainer}>
 					{renderLoading ? (
