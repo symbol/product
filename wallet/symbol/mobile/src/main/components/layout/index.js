@@ -7,6 +7,7 @@ export * from './ExpandableCard';
 export * from './Field';
 export * from './FlexContainer';
 export * from './Grid';
+export * from './KeyboardAvoidingContainer';
 export * from './ListItemContainer';
 export * from './Screen';
 export * from './Spacer';
