@@ -375,7 +375,7 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 
 		return False
 
-	def get_transactions(self, query):  # pylint: disable=too-many-locals
+	def get_transactions(self, query):
 		"""Gets a confirmed transaction page and its display relations from one database snapshot."""
 
 		with self.connection() as connection:
@@ -391,29 +391,7 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 				if not transaction_rows:
 					return []
 
-				aggregate_hashes = [bytes(row[1]) for row in transaction_rows if not row[2] and row[6] in AGGREGATE_TYPE_IDS]
-				embedded_transaction_rows = self._fetch_embedded_transactions(cursor, aggregate_hashes)
-
-				all_rows_by_id_map = {row[0]: row for row in (*transaction_rows, *embedded_transaction_rows)}
-				mosaics_by_transaction_map = self._fetch_transaction_mosaics(
-					cursor, list(all_rows_by_id_map), sync_state)
-				records_by_id_map = {
-					row[0]: create_confirmed_record(row, tuple(mosaics_by_transaction_map[row[0]]), self.native_mosaic_info)
-					for row in all_rows_by_id_map.values()
-				}
-
-				embedded_transactions_by_hash_map = {}
-				for row in embedded_transaction_rows:
-					record = records_by_id_map[row[0]]
-					embedded_transactions_by_hash_map.setdefault(record.aggregate_hash, []).append(record)
-
-				transactions = []
-				for row in transaction_rows:
-					record = records_by_id_map[row[0]]
-					embedded_records = embedded_transactions_by_hash_map.get(record.transaction_hash)
-					transactions.append(record._replace(embedded_transactions=tuple(embedded_records)) if embedded_records else record)
-
-				return transactions
+				return self._create_transaction_view_records(cursor, transaction_rows, sync_state)
 
 	def get_transaction_statistics(self, cache=None):
 		"""Gets statistics, validating publication before cache lookup in the aggregation snapshot."""
@@ -1020,6 +998,43 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 				'Symbol transaction data is unavailable: confirmed top-level effective fee is missing')
 
 		return transaction_rows
+
+	def _fetch_transaction_detail_view_record(self, cursor, transaction_id, sync_state):
+		"""Builds the list-format record for the candidate already selected in this snapshot."""
+
+		cursor.execute(
+			f'''SELECT {TRANSACTION_COLUMNS}
+			FROM symbol_transactions AS transactions
+			WHERE transactions.id = %s''',
+			(transaction_id,))
+		return self._create_transaction_view_records(cursor, [cursor.fetchone()], sync_state)[0]
+
+	def _create_transaction_view_records(self, cursor, transaction_rows, sync_state):
+		"""Builds top-level TransactionViewRecords with nested embedded records."""
+
+		aggregate_hashes = [bytes(row[1]) for row in transaction_rows if not row[2] and row[6] in AGGREGATE_TYPE_IDS]
+		embedded_transaction_rows = self._fetch_embedded_transactions(cursor, aggregate_hashes)
+
+		all_rows_by_id_map = {row[0]: row for row in (*transaction_rows, *embedded_transaction_rows)}
+		mosaics_by_transaction_map = self._fetch_transaction_mosaics(
+			cursor, list(all_rows_by_id_map), sync_state)
+		records_by_id_map = {
+			row[0]: create_confirmed_record(row, tuple(mosaics_by_transaction_map[row[0]]), self.native_mosaic_info)
+			for row in all_rows_by_id_map.values()
+		}
+
+		embedded_transactions_by_hash_map = {}
+		for row in embedded_transaction_rows:
+			record = records_by_id_map[row[0]]
+			embedded_transactions_by_hash_map.setdefault(record.aggregate_hash, []).append(record)
+
+		transactions = []
+		for row in transaction_rows:
+			record = records_by_id_map[row[0]]
+			embedded_records = embedded_transactions_by_hash_map.get(record.transaction_hash)
+			transactions.append(record._replace(embedded_transactions=tuple(embedded_records)) if embedded_records else record)
+
+		return transactions
 
 	@staticmethod
 	def _fetch_embedded_transactions(cursor, aggregate_hashes):

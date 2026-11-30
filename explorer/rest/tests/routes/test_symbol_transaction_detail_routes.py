@@ -1,4 +1,5 @@
 from datetime import datetime
+from unittest.mock import create_autospec
 
 import pytest
 from common.symbol.NativeMosaic import NativeMosaicInfo
@@ -6,23 +7,30 @@ from flask import Flask
 from psycopg2 import Error as PsycopgError
 from symbolchain.CryptoTypes import PublicKey
 from symbolchain.sc import TransactionType
-from symbolchain.symbol.Network import Network
+from symbolchain.symbol.Network import Address, Network
 
 from rest import setup_error_handlers
+from rest.db.SymbolDatabase import SymbolDatabase
 from rest.db.SymbolDatabaseCommon import TransactionMosaicRecord
-from rest.db.SymbolTransactionDetail import (
-	TransactionDetailBlockRecord,
-	TransactionDetailReadResult,
-	TransactionDetailRecord,
-	TransactionDetailTransactionRecord
-)
+from rest.db.SymbolTransactionDetail import TransactionDetailReadResult, TransactionDetailRecord, TransactionDetailTransactionRecord
 from rest.facade.SymbolRestFacade import SymbolRestFacade
 from rest.facade.SymbolTransactionNodeBacking import SymbolNodeNotFound, SymbolNodeUnavailable, SymbolTransactionNodeBacking
+from rest.model.symbol.TransactionView import TransactionViewRecord
 from rest.routes.symbol import setup_symbol_routes
+
+from ..test.SymbolBlockTestUtils import create_symbol_block, create_symbol_sync_state
+from ..test.SymbolDatabaseTestUtils import symbol_test_database
 
 HASH = 'AB' * 32
 NATIVE_MOSAIC_INFO = NativeMosaicInfo('72C0212E67A08BCE', 6)
 NODE_ADDRESS = '98' + '01' * 23
+
+
+@pytest.fixture(name='pending_database')
+def fixture_pending_database():
+	with symbol_test_database(create_symbol_sync_state(last_synced_height=1, finalized_height=1), [create_symbol_block(1)]) as (db_config, _):
+		with SymbolDatabase(db_config, NATIVE_MOSAIC_INFO) as database:
+			yield database
 
 
 class FakeNodeConfig:
@@ -56,10 +64,6 @@ class FakeDatabase:
 	def get_transaction_detail(self, transaction_hash):
 		self.hashes.append(transaction_hash)
 		return self.result
-
-	@staticmethod
-	def supplement_transaction_detail(_transaction_hash, record):
-		return record
 
 
 class FailingDetailDatabase(FakeDatabase):
@@ -127,8 +131,10 @@ def _confirmed_record():
 		None, None, {'network': Network.TESTNET.identifier},
 		{'transaction': {'network': Network.TESTNET.identifier, 'signature': 'CD' * 64}},
 		(TransactionMosaicRecord('72C0212E67A08BCE', 1000000, 'transfer', 0, None, ()),))
-	block = TransactionDetailBlockRecord(7, bytes.fromhex('EF' * 32), datetime(2026, 1, 7), 123)
-	return TransactionDetailRecord(transaction, block, (), (), None, {})
+	view = TransactionViewRecord(
+		HASH, None, None, TransactionType.TRANSFER, str(Address(transaction.signer_address)), str(Address(transaction.recipient_address)),
+		[], (), transaction.deadline, 'CD' * 64, transaction.size, 1, 0.0001, transaction.height, transaction.timestamp)
+	return TransactionDetailRecord(view, transaction, (), (), None, {})
 
 
 def _confirmed_mainnet_aggregate_record():
@@ -158,7 +164,13 @@ def _confirmed_mainnet_aggregate_record():
 		body={'network': Network.MAINNET.identifier, 'linkAction': 1, 'linkedPublicKey': '01' * 32},
 		raw_payload={'transaction': {'network': Network.MAINNET.identifier}},
 		mosaics=())
+	child_view = base.view._replace(
+		transaction_hash=None, aggregate_hash=HASH, embedded_index=0, transaction_type=TransactionType.ACCOUNT_KEY_LINK,
+		from_address=str(Address(child.signer_address)), to_address=None, deadline=None, signature=None, size=None, fee=None)
 	return base._replace(
+		view=base.view._replace(
+			transaction_type=TransactionType.AGGREGATE_COMPLETE, from_address=str(Address(parent.signer_address)),
+			to_address=None, embedded_transactions=(child_view,)),
 		transaction=parent,
 		children=(child,),
 		cosignatures=({'signerPublicKey': '02' * 32, 'signature': 'EF' * 64},))
@@ -212,30 +224,33 @@ def test_hash_query_rejected_pre_io(query):
 	assert not transport.paths
 
 
-def test_miss_status_then_pending_detail():
+def test_miss_status_then_pending_detail(pending_database):
 	# Arrange:
 	status_path = f'transactionStatus/{HASH}'
 	detail_path = f'transactions/unconfirmed/{HASH}'
-	transport = FakeTransport({status_path: {'group': 'unconfirmed', 'hash': HASH}, detail_path: _transaction_payload()})
-	database = FakeDatabase(TransactionDetailReadResult(None, 'miss', 10, 10))
+	payload = _transaction_payload()
+	transport = FakeTransport({status_path: {'group': 'unconfirmed', 'hash': HASH}, detail_path: payload})
 	config = FakeNodeConfig()
 	backing = SymbolTransactionNodeBacking(config, Network.TESTNET, transport=transport, native_mosaic_info=NATIVE_MOSAIC_INFO)
-	client = _client(SymbolRestFacade(database, config, NATIVE_MOSAIC_INFO, Network.TESTNET, node_backing=backing))
+	facade = SymbolRestFacade(pending_database, config, NATIVE_MOSAIC_INFO, Network.TESTNET, node_backing=backing)
+	facade.symbol_connector.get_unconfirmed_transactions = create_autospec(
+		facade.symbol_connector.get_unconfirmed_transactions, return_value=[payload])
+	client = _client(facade)
 
 	# Act:
 	response = client.get(f'/api/symbol/transaction/{HASH.lower()}')
+	listed = client.get('/api/symbol/transactions/unconfirmed')
 
 	# Assert:
 	assert 200 == response.status_code
-	assert HASH == database.hashes[0].hex().upper()
+	assert 200 == listed.status_code
+	assert [HASH] == [item['transactionHash'] for item in listed.json]
+	assert listed.json[0] == {key: response.json[key] for key in listed.json[0]}
 	assert 'unconfirmed' == response.json['group']
-	assert response.json['info']['height'] is None
-	assert response.json['info']['timestamp'] is None
-	assert response.json['info']['fee'] is None
-	assert response.json['info']['value'] is None
-	assert response.json['info']['amount'] is None
-	assert 0.001 == response.json['info']['maxFee']
-	assert '2022-10-31 21:07:48' == response.json['info']['deadline']
+	assert 0 == response.json['height']
+	assert response.json['timestamp'] is None
+	assert response.json['fee'] is None
+	assert '2022-10-31 21:07:48' == response.json['deadline']
 	assert [status_path, detail_path] == transport.paths
 
 
@@ -269,7 +284,12 @@ def test_confirmed_hit_skips_node():
 
 	# Assert:
 	assert 200 == response.status_code
-	assert HASH == response.json['hash']
+	assert HASH == response.json['transactionHash']
+	assert {
+		'transactionHash', 'transactionType', 'fromAddress', 'toAddress', 'value', 'embeddedTransactions',
+		'fee', 'height', 'timestamp', 'deadline', 'signature', 'size', 'version',
+		'group', 'cosignatures', 'hashLock', 'detail', 'graphic'
+	} == set(response.json)
 	assert [bytes.fromhex(HASH)] == database.hashes
 	assert not transport.paths
 
@@ -409,12 +429,16 @@ def test_bad_message_hex_returns_503():
 	assert {'status': 503, 'message': 'Symbol backend data is unavailable'} == response.json
 
 
-def test_bad_message_type_cache():
+@pytest.mark.parametrize('message', (
+	{'type': 'plain', 'payload': '4869'},
+	{'type': {'invalid': 'object'}, 'payload': 'AA'}
+))
+def test_dict_message_503_is_not_cached(pending_database, message):
 	# Arrange:
 	status_path = f'transactionStatus/{HASH}'
 	detail_path = f'transactions/unconfirmed/{HASH}'
 	invalid_payload = _transaction_payload()
-	invalid_payload['transaction']['message'] = {'type': {'invalid': 'object'}, 'payload': 'AA'}
+	invalid_payload['transaction']['message'] = message
 	transport = FakeTransport({
 		status_path: {'group': 'unconfirmed', 'hash': HASH},
 		detail_path: invalid_payload
@@ -422,8 +446,7 @@ def test_bad_message_type_cache():
 	config = FakeNodeConfig()
 	backing = SymbolTransactionNodeBacking(
 		config, Network.TESTNET, transport=transport, native_mosaic_info=NATIVE_MOSAIC_INFO)
-	database = FakeDatabase(TransactionDetailReadResult(None, 'miss', 10, 10))
-	client = _client(SymbolRestFacade(database, config, NATIVE_MOSAIC_INFO, Network.TESTNET, node_backing=backing))
+	client = _client(SymbolRestFacade(pending_database, config, NATIVE_MOSAIC_INFO, Network.TESTNET, node_backing=backing))
 
 	# Act:
 	first = client.get(f'/api/symbol/transaction/{HASH}')
@@ -465,7 +488,7 @@ def test_bad_mosaic_flags_returns_503():
 	assert {'status': 503, 'message': 'Symbol backend data is unavailable'} == response.json
 
 
-def test_bonded_lock_uses_parent_hash():
+def test_bonded_lock_uses_parent_hash(pending_database):
 	# Arrange:
 	status_path = f'transactionStatus/{HASH}'
 	detail_path = f'transactions/partial/{HASH}'
@@ -484,11 +507,10 @@ def test_bonded_lock_uses_parent_hash():
 			}
 		}
 	}
-	database = FakeDatabase(TransactionDetailReadResult(None, 'miss', 10, 10))
 	config = FakeNodeConfig()
 	transport = FakeTransport(responses)
 	backing = SymbolTransactionNodeBacking(config, Network.TESTNET, transport=transport, native_mosaic_info=NATIVE_MOSAIC_INFO)
-	client = _client(SymbolRestFacade(database, config, NATIVE_MOSAIC_INFO, Network.TESTNET, node_backing=backing))
+	client = _client(SymbolRestFacade(pending_database, config, NATIVE_MOSAIC_INFO, Network.TESTNET, node_backing=backing))
 
 	# Act:
 	response = client.get(f'/api/symbol/transaction/{HASH}')
@@ -496,12 +518,12 @@ def test_bonded_lock_uses_parent_hash():
 	# Assert:
 	assert 200 == response.status_code
 	assert 'partial' == response.json['group']
-	assert HASH == response.json['hash']
+	assert HASH == response.json['transactionHash']
 	assert 'unused' == response.json['hashLock']['status']
 	assert [status_path, detail_path, lock_path] == transport.paths
 
 
-def test_pending_mainnet_cosigner():
+def test_pending_mainnet_cosigner(pending_database):
 	# Arrange:
 	mainnet = Network.MAINNET
 	unconfirmed_status_path = f'transactionStatus/{HASH}'
@@ -519,30 +541,29 @@ def test_pending_mainnet_cosigner():
 	}
 	responses[partial_detail_path]['transaction']['transactions'][0]['transaction'].update({
 		'type': TransactionType.ACCOUNT_KEY_LINK.value, 'linkAction': 1, 'linkedPublicKey': '01' * 32})
-	database = FakeDatabase(TransactionDetailReadResult(None, 'miss', 10, 10))
 	config = FakeNodeConfig()
 	transport = FakeTransport(responses)
 	backing = SymbolTransactionNodeBacking(config, mainnet, transport=transport, native_mosaic_info=NATIVE_MOSAIC_INFO)
-	client = _client(SymbolRestFacade(database, config, NATIVE_MOSAIC_INFO, mainnet, node_backing=backing))
+	client = _client(SymbolRestFacade(pending_database, config, NATIVE_MOSAIC_INFO, mainnet, node_backing=backing))
 
 	# Act:
 	unconfirmed = client.get(f'/api/symbol/transaction/{HASH}')
 	responses[unconfirmed_status_path] = {'group': 'partial', 'hash': HASH}
 	partial_backing = SymbolTransactionNodeBacking(config, mainnet, transport=transport, native_mosaic_info=NATIVE_MOSAIC_INFO)
-	partial_client = _client(SymbolRestFacade(database, config, NATIVE_MOSAIC_INFO, mainnet, node_backing=partial_backing))
+	partial_client = _client(SymbolRestFacade(pending_database, config, NATIVE_MOSAIC_INFO, mainnet, node_backing=partial_backing))
 	partial = partial_client.get(f'/api/symbol/transaction/{HASH}')
 
 	# Assert:
 	assert 200 == unconfirmed.status_code
 	assert 'unconfirmed' == unconfirmed.json['group']
-	assert 'NCUZDUB4XJ4XV3KSUBQ6NPZPP4RY3CUFZ7HNAPI' == unconfirmed.json['info']['sender']
-	assert '2021-03-16 00:06:26' == unconfirmed.json['info']['deadline']
+	assert 'NCUZDUB4XJ4XV3KSUBQ6NPZPP4RY3CUFZ7HNAPI' == unconfirmed.json['fromAddress']
+	assert '2021-03-16 00:06:26' == unconfirmed.json['deadline']
 	assert 200 == partial.status_code
 	assert 'partial' == partial.json['group']
-	assert 'NCUZDUB4XJ4XV3KSUBQ6NPZPP4RY3CUFZ7HNAPI' == partial.json['info']['sender']
-	assert '2021-03-16 00:06:26' == partial.json['info']['deadline']
-	assert 'ND3I6ZLS22YLJIL7AIQHOAN34AOUSRNK6NTDVKQ' == partial.json['aggregate']['cosignatures'][0]['signer']
-	assert 'NCUZDUB4XJ4XV3KSUBQ6NPZPP4RY3CUFZ7HNAPI' == partial.json['aggregate']['embeddedTransactions'][0]['detail']['linkedAccountAddress']
+	assert 'NCUZDUB4XJ4XV3KSUBQ6NPZPP4RY3CUFZ7HNAPI' == partial.json['fromAddress']
+	assert '2021-03-16 00:06:26' == partial.json['deadline']
+	assert 'ND3I6ZLS22YLJIL7AIQHOAN34AOUSRNK6NTDVKQ' == partial.json['cosignatures'][0]['signer']
+	assert 'NCUZDUB4XJ4XV3KSUBQ6NPZPP4RY3CUFZ7HNAPI' == partial.json['graphic']['transactions'][0]['detail']['linkedAccountAddress']
 
 
 def test_confirmed_mainnet_cosigner():
@@ -557,13 +578,13 @@ def test_confirmed_mainnet_cosigner():
 
 	# Assert:
 	assert 200 == response.status_code
-	assert 'NCUZDUB4XJ4XV3KSUBQ6NPZPP4RY3CUFZ7HNAPI' == response.json['info']['sender']
-	assert '2026-01-08 00:00:00' == response.json['info']['deadline']
-	assert 'ND3I6ZLS22YLJIL7AIQHOAN34AOUSRNK6NTDVKQ' == response.json['aggregate']['cosignatures'][0]['signer']
-	assert 'NCUZDUB4XJ4XV3KSUBQ6NPZPP4RY3CUFZ7HNAPI' == response.json['aggregate']['embeddedTransactions'][0]['detail']['linkedAccountAddress']
+	assert 'NCUZDUB4XJ4XV3KSUBQ6NPZPP4RY3CUFZ7HNAPI' == response.json['fromAddress']
+	assert '2026-01-08 00:00:00' == response.json['deadline']
+	assert 'ND3I6ZLS22YLJIL7AIQHOAN34AOUSRNK6NTDVKQ' == response.json['cosignatures'][0]['signer']
+	assert 'NCUZDUB4XJ4XV3KSUBQ6NPZPP4RY3CUFZ7HNAPI' == response.json['graphic']['transactions'][0]['detail']['linkedAccountAddress']
 
 
-def test_pending_restriction_codes():
+def test_pending_restriction_codes(pending_database):
 	# Arrange:
 	status_path = f'transactionStatus/{HASH}'
 	detail_path = f'transactions/unconfirmed/{HASH}'
@@ -573,10 +594,9 @@ def test_pending_restriction_codes():
 		'restrictionFlags': 4, 'restrictionAdditions': [TransactionType.TRANSFER.value],
 		'restrictionDeletions': [TransactionType.ACCOUNT_KEY_LINK.value]})
 	transport = FakeTransport({status_path: {'group': 'unconfirmed', 'hash': HASH}, detail_path: payload})
-	database = FakeDatabase(TransactionDetailReadResult(None, 'miss', 10, 10))
 	config = FakeNodeConfig()
 	backing = SymbolTransactionNodeBacking(config, Network.TESTNET, transport=transport, native_mosaic_info=NATIVE_MOSAIC_INFO)
-	client = _client(SymbolRestFacade(database, config, NATIVE_MOSAIC_INFO, Network.TESTNET, node_backing=backing))
+	client = _client(SymbolRestFacade(pending_database, config, NATIVE_MOSAIC_INFO, Network.TESTNET, node_backing=backing))
 
 	# Act:
 	response = client.get(f'/api/symbol/transaction/{HASH}')
