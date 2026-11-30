@@ -19,6 +19,7 @@ from rest.model.symbol.Transaction import (
 	SYMBOL_TRANSACTION_DETAIL_REQUIRED_BODY_FIELDS,
 	SymbolTransactionDetailView
 )
+from rest.model.symbol.TransactionView import create_unconfirmed_record
 from rest.model.symbol.validation import SymbolDataInvalid
 
 NodeTransactionContext = namedtuple(
@@ -205,6 +206,8 @@ class SymbolTransactionNodeBacking:
 		record = self.to_detail_record(payload, group, transaction_hash)
 		try:
 			SymbolTransactionDetailView(record, group).to_detail_fields(self.native_mosaic_info, self.network)
+			for item in self.to_view_items(payload, transaction_hash):
+				create_unconfirmed_record(item, self.network)
 		except (KeyError, TypeError, ValueError, SymbolDataInvalid) as error:
 			raise SymbolNodeUnavailable from error
 

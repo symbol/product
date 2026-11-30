@@ -18,7 +18,11 @@ from rest.facade.SymbolTransactionNodeBacking import (
 	SymbolTransactionNodeBacking
 )
 
-from ..test.SymbolUnconfirmedTransactionTestUtils import create_embedded_meta_info, create_embedded_transaction_info
+from ..test.SymbolUnconfirmedTransactionTestUtils import (
+	create_embedded_meta_info,
+	create_embedded_transaction_info,
+	create_transaction_info
+)
 
 HASH = 'AB' * 32
 PUBLIC_KEY = '01' * 32
@@ -626,6 +630,38 @@ class SymbolTransactionNodeBackingBodyValidationTest(TestCase):
 		# Act + Assert:
 		with self.assertRaises(SymbolNodeUnavailable):
 			backing.to_detail_record(payload, 'partial', HASH)
+
+	def test_integer_transfer_mosaic_id_is_rejected_before_caching(self):
+		# Arrange:
+		transfer = _transaction_payload()
+		child = {
+			'meta': create_embedded_meta_info(HASH, 'aggregate-id'),
+			'transaction': create_embedded_transaction_info(
+				TransactionType.TRANSFER, recipientAddress=ADDRESS, mosaics=[{'id': 1, 'amount': 1}])
+		}
+		aggregate = {
+			'meta': {'hash': HASH},
+			'transaction': create_transaction_info(
+				TransactionType.AGGREGATE_BONDED, size=264, transactionsHash=HASH, cosignatures=[], transactions=[child])
+		}
+		transfer['transaction']['mosaics'][0]['id'] = 1
+		for group, payload, mosaic in (
+			('unconfirmed', transfer, transfer['transaction']['mosaics'][0]),
+			('partial', aggregate, child['transaction']['mosaics'][0])
+		):
+			with self.subTest(group=group):
+				path = f'transactions/{group}/{HASH}'
+				transport = FakeTransport({path: payload})
+				backing = SymbolTransactionNodeBacking(FakeNodeConfig(), Network.TESTNET, NATIVE_MOSAIC_INFO, transport)
+
+				# Act + Assert:
+				with self.assertRaises(SymbolNodeUnavailable):
+					asyncio.run(backing.get_transaction(group, HASH))
+				self.assertEqual({}, backing.caches[group].entries)
+
+				mosaic['id'] = '0000000000000001'
+				self.assertEqual(payload, asyncio.run(backing.get_transaction(group, HASH)))
+				self.assertEqual([path, path], transport.paths)
 
 	def test_record_conversion_normalizes_mosaic_ids_and_roles(self):  # pylint: disable=too-many-statements
 		# Arrange:
