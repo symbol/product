@@ -21,6 +21,12 @@
         <item name="android:windowBackground">@color/background</item>
         <item name="android:windowLightStatusBar">@bool/is_light_theme</item>
         <item name="android:windowLightNavigationBar" tools:targetApi="27">@bool/is_light_theme</item>
+        <item name="android:textViewStyle">@style/Widget.App.TextView</item>
+    </style>
+
+    <!-- Text view style: line breaking by glyph advances, matching React Native text measurement. Remove when React Native includes https://github.com/react/react-native/pull/58280. -->
+    <style name="Widget.App.TextView" parent="Widget.AppCompat.TextView">
+        <item name="android:useBoundsForWidth" tools:targetApi="35">false</item>
     </style>
 
 </resources>
