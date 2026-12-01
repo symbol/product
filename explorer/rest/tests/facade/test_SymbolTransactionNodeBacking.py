@@ -654,6 +654,7 @@ class SymbolTransactionNodeBackingBodyValidationTest(TestCase):
 				# Act + Assert:
 				with self.assertRaises(SymbolNodeUnavailable):
 					asyncio.run(backing.get_transaction(group, HASH))
+
 				self.assertEqual({}, backing.caches[group].entries)
 				self.assertEqual([path], transport.paths)
 

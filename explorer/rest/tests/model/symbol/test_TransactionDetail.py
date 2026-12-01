@@ -818,6 +818,7 @@ class SymbolTransactionDetailViewAdditionalTest(TestCase):
 		# Act + Assert:
 		with self.assertRaises(SymbolDataInvalid) as error:
 			view.to_detail_fields(NATIVE_MOSAIC_INFO, Network.TESTNET)
+
 		self.assertEqual('transaction.type', error.exception.field_path)
 		self.assertEqual('unsupported transaction type', error.exception.reason)
 

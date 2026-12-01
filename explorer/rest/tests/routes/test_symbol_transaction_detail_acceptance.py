@@ -208,6 +208,7 @@ def _expected_display_fields(transaction_type, transaction_hash):
 		graphic_recipient = SENDER
 	elif transaction_type == TransactionType.ADDRESS_ALIAS.value:
 		graphic_recipient = ALIAS_ADDRESS
+
 	return {
 		'group': 'confirmed', 'cosignatures': cosignatures, 'hashLock': hash_lock, 'detail': detail,
 		'graphic': {'transactions': [{

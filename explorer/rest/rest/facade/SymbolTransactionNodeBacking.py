@@ -281,6 +281,7 @@ class SymbolTransactionNodeBacking:
 		items = [parent]
 		for child, _index in self._children(payload, transaction_hash):
 			items.append({**child, 'meta': {**child['meta'], 'aggregateHash': transaction_hash}})
+
 		return items
 
 	def to_hash_lock_record(self, payload):
