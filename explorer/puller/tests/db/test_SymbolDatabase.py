@@ -81,6 +81,16 @@ ACCOUNT_REFRESH_HEIGHT_INDEX = (
 	'CREATE INDEX idx_symbol_account_refresh_accounts_address_height_desc ON public.symbol_account_refresh_accounts '
 	'USING btree (refresh_run_id, address_height DESC NULLS LAST, address)'
 )
+BLOCK_BENEFICIARY_INDEX = (
+	'idx_symbol_blocks_beneficiary_timestamp_cover',
+	'CREATE INDEX idx_symbol_blocks_beneficiary_timestamp_cover ON public.symbol_blocks USING btree '
+	'(beneficiary_address, "timestamp") INCLUDE (height)'
+)
+TRANSACTION_TOP_LEVEL_SIGNER_ADDRESS_INDEX = (
+	'idx_symbol_transactions_top_level_signer_address_height',
+	'CREATE INDEX idx_symbol_transactions_top_level_signer_address_height ON public.symbol_transactions USING btree '
+	'(signer_address, height DESC, id DESC) WHERE (is_embedded = false)'
+)
 
 
 def _expected_account_refresh_state(**overrides):
@@ -3462,9 +3472,52 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 		)
 		indexes = [result[0] for result in cursor.fetchall()]
 
+		self.assertIn('idx_symbol_blocks_beneficiary_timestamp_cover', indexes)
 		self.assertIn('idx_symbol_blocks_height_desc', indexes)
 		self.assertIn('idx_symbol_blocks_signer_address', indexes)
 		self.assertIn('idx_symbol_blocks_timestamp', indexes)
+
+	@staticmethod
+	def _fetch_block_beneficiary_index(database):
+		cursor = database.connection.cursor()
+		cursor.execute(
+			"SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = %s",
+			(BLOCK_BENEFICIARY_INDEX[0],))
+
+		return cursor.fetchall()
+
+	def test_create_tables_creates_block_beneficiary_index_with_expected_definition(self):
+		# Arrange:
+		database = self._create_uninitialized_database()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		self.assertEqual([BLOCK_BENEFICIARY_INDEX], self._fetch_block_beneficiary_index(database))
+
+	def test_create_tables_adds_missing_block_beneficiary_index(self):
+		# Arrange:
+		database = self._create_database()
+		cursor = database.connection.cursor()
+		cursor.execute('DROP INDEX idx_symbol_blocks_beneficiary_timestamp_cover')
+		database.connection.commit()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		self.assertEqual([BLOCK_BENEFICIARY_INDEX], self._fetch_block_beneficiary_index(database))
+
+	def test_create_tables_preserves_block_beneficiary_index_when_run_again(self):
+		# Arrange:
+		database = self._create_database()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		self.assertEqual([BLOCK_BENEFICIARY_INDEX], self._fetch_block_beneficiary_index(database))
 
 	def test_create_tables_creates_symbol_receipt_indexes(self):
 		# Arrange:
@@ -3806,6 +3859,7 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 			'idx_symbol_transactions_signer_address',
 			'idx_symbol_transactions_signer_height',
 			'idx_symbol_transactions_timestamp',
+			'idx_symbol_transactions_top_level_signer_address_height',
 			'idx_symbol_transactions_top_level_type_height',
 			'idx_symbol_transactions_type_height'
 		], indexes)
@@ -3844,6 +3898,41 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 
 		# Assert:
 		self.assertEqual([TRANSACTION_TOP_LEVEL_TYPE_INDEX], self._fetch_transaction_top_level_type_index(cursor))
+
+	@staticmethod
+	def _fetch_transaction_top_level_signer_address_index(cursor):
+		cursor.execute(
+			'''
+			SELECT indexname, indexdef
+			FROM pg_indexes
+			WHERE schemaname = 'public'
+				AND indexname = 'idx_symbol_transactions_top_level_signer_address_height'
+			''')
+		return cursor.fetchall()
+
+	def test_create_tables_adds_missing_transaction_top_level_signer_address_index(self):
+		# Arrange:
+		database = self._create_database()
+		cursor = database.connection.cursor()
+		cursor.execute('DROP INDEX idx_symbol_transactions_top_level_signer_address_height')
+		database.connection.commit()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		self.assertEqual([TRANSACTION_TOP_LEVEL_SIGNER_ADDRESS_INDEX], self._fetch_transaction_top_level_signer_address_index(cursor))
+
+	def test_create_tables_preserves_transaction_top_level_signer_address_index_when_run_again(self):
+		# Arrange:
+		database = self._create_database()
+		cursor = database.connection.cursor()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		self.assertEqual([TRANSACTION_TOP_LEVEL_SIGNER_ADDRESS_INDEX], self._fetch_transaction_top_level_signer_address_index(cursor))
 
 	def test_create_tables_creates_transaction_height_indexes_with_expected_definitions(self):
 		# Arrange:
@@ -3960,6 +4049,7 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 				AND indexname IN (
 					'idx_symbol_transactions_height_desc',
 					'idx_symbol_transactions_list_sequence_desc',
+					'idx_symbol_transactions_top_level_signer_address_height',
 					'idx_symbol_transactions_top_level_type_height'
 				)
 			ORDER BY indexname
@@ -3978,6 +4068,7 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 				'CREATE INDEX idx_symbol_transactions_list_sequence_desc ON public.symbol_transactions USING btree '
 				'(list_sequence DESC) WHERE (is_embedded = false)'
 			),
+			TRANSACTION_TOP_LEVEL_SIGNER_ADDRESS_INDEX,
 			TRANSACTION_TOP_LEVEL_TYPE_INDEX
 		], indexes)
 
