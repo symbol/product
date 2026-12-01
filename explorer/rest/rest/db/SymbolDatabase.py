@@ -984,7 +984,7 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 		last_synced_height = sync_state['last_synced_height']
 		relation_filter = SymbolDatabase._create_transaction_relation_filter(query)
 		if relation_filter:
-			relation_table, relation_clause, duplicate_clause, relation_value = relation_filter
+			relation_table, relation_clause, duplicate_clause, relation_values = relation_filter
 			# Walk the relation's (key, height) index and keep one relation row per transaction.
 			# NOT EXISTS keeps the index order; DISTINCT ON sorts every row of the key on PostgreSQL 15.
 			# Relation rows store their transaction's height, so ordering by them keeps the list order.
@@ -998,7 +998,7 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 				ORDER BY relations.height DESC, relations.transaction_id DESC
 				LIMIT %s OFFSET %s
 				''',
-				(relation_value, last_synced_height, query.limit, query.offset))
+				(*relation_values, last_synced_height, query.limit, query.offset))
 		else:
 			transaction_types = sorted(set(query.transaction_types))
 			where_clauses, parameters = SymbolDatabase._create_transaction_filter(query, last_synced_height, transaction_types)
@@ -1120,28 +1120,39 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 
 	@staticmethod
 	def _create_transaction_relation_filter(query):
-		"""Returns the relation table, key clause, duplicate clause and key value when an address or transfer Mosaic is the only filter."""
+		"""Returns the relation table, key clause, duplicate clause and key values when only address and/or transfer Mosaic filters are set."""
 
 		# With another filter, EXISTS lets PostgreSQL start from whichever index is more selective.
 		other_filters = (query.height, query.sender_address, query.signer_public_key, query.recipient_address)
 		if query.transaction_types or any(value is not None for value in other_filters):
 			return None
 
-		if query.address is not None and query.transfer_mosaic_id is None:
+		if query.address is not None:
+			relation_clause = 'relations.address = %s'
+			relation_values = [query.address]
+			if query.transfer_mosaic_id is not None:
+				# Walk the address relation in list order and check the transfer Mosaic of each row's transaction.
+				relation_clause += ''' AND EXISTS (
+					SELECT 1 FROM symbol_transaction_mosaics AS transfer_mosaics
+					WHERE transfer_mosaics.transaction_id = relations.transaction_id
+						AND transfer_mosaics.mosaic_id = %s
+						AND transfer_mosaics.role = 'transfer'::symbol_transaction_mosaic_role)'''
+				relation_values.append(query.transfer_mosaic_id)
+
 			return (
 				'symbol_transaction_addresses',
-				'relations.address = %s',
+				relation_clause,
 				'duplicates.transaction_id = relations.transaction_id AND duplicates.address = relations.address'
 				' AND duplicates.role < relations.role',
-				query.address)
+				relation_values)
 
-		if query.transfer_mosaic_id is not None and query.address is None:
+		if query.transfer_mosaic_id is not None:
 			return (
 				'symbol_transaction_mosaics',
 				"relations.mosaic_id = %s AND relations.role = 'transfer'::symbol_transaction_mosaic_role",
 				'duplicates.transaction_id = relations.transaction_id AND duplicates.mosaic_id = relations.mosaic_id'
 				' AND duplicates.role = relations.role AND duplicates.position < relations.position',
-				query.transfer_mosaic_id)
+				[query.transfer_mosaic_id])
 
 		return None
 

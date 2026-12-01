@@ -934,6 +934,108 @@ class SymbolDatabaseTransactionsTest(TestCase):  # pylint: disable=too-many-publ
 		# Assert:
 		self.assertEqual([1], [bytes.fromhex(transaction.transaction_hash)[-1] for transaction in result])
 
+	def test_get_transactions_address_and_transfer_mosaic_orders_matches_by_height_and_id(self):
+		# Arrange:
+		participant_address = bytes.fromhex('04' * 24)
+		participant_row = {'address': participant_address, 'role': 'cosignatory'}
+		mosaic_id = '1234567890ABCDEF'
+		mosaic_row = {'mosaic_id': mosaic_id, 'amount': 1, 'role': 'transfer', 'position': 0}
+		transactions = [
+			create_symbol_transaction(4, 1, address_rows=[participant_row], mosaic_rows=[mosaic_row]),
+			create_symbol_transaction(3, 2, address_rows=[participant_row], mosaic_rows=[mosaic_row]),
+			create_symbol_transaction(4, 3, address_rows=[participant_row], mosaic_rows=[mosaic_row]),
+			create_symbol_transaction(4, 4, address_rows=[participant_row]),
+			create_symbol_transaction(4, 5, mosaic_rows=[mosaic_row])
+		]
+
+		# Act:
+		result = _query_symbol_transactions(
+			transactions,
+			create_symbol_sync_state(last_synced_height=4, finalized_height=3),
+			TransactionQuery(address=participant_address, transfer_mosaic_id=mosaic_id),
+			[create_symbol_mosaic(mosaic_id, 2)])
+
+		# Assert:
+		self.assertEqual([3, 1, 2], [bytes.fromhex(transaction.transaction_hash)[-1] for transaction in result])
+
+	def test_get_transactions_address_and_transfer_mosaic_count_transaction_once_before_offset(self):
+		# Arrange:
+		participant_address = bytes.fromhex('04' * 24)
+		participant_row = {'address': participant_address, 'role': 'cosignatory'}
+		mosaic_id = '1234567890ABCDEF'
+		mosaic_row = {'mosaic_id': mosaic_id, 'amount': 1, 'role': 'transfer', 'position': 0}
+		transactions = [
+			create_symbol_transaction(
+				4,
+				1,
+				address_rows=[participant_row, {**participant_row, 'role': 'target'}],
+				mosaic_rows=[mosaic_row, {**mosaic_row, 'position': 1}]),
+			create_symbol_transaction(3, 2, address_rows=[participant_row], mosaic_rows=[mosaic_row]),
+			create_symbol_transaction(2, 3, address_rows=[participant_row], mosaic_rows=[mosaic_row]),
+			create_symbol_transaction(4, 4, address_rows=[participant_row])
+		]
+
+		# Act:
+		result = _query_symbol_transactions(
+			transactions,
+			create_symbol_sync_state(last_synced_height=4, finalized_height=3),
+			TransactionQuery(address=participant_address, transfer_mosaic_id=mosaic_id, limit=1, offset=1),
+			[create_symbol_mosaic(mosaic_id, 2)])
+
+		# Assert:
+		self.assertEqual([2], [bytes.fromhex(transaction.transaction_hash)[-1] for transaction in result])
+
+	def test_get_transactions_address_and_transfer_mosaic_hide_rows_above_watermark(self):
+		# Arrange:
+		participant_address = bytes.fromhex('04' * 24)
+		participant_row = {'address': participant_address, 'role': 'cosignatory'}
+		mosaic_id = '1234567890ABCDEF'
+		mosaic_row = {'mosaic_id': mosaic_id, 'amount': 1, 'role': 'transfer', 'position': 0}
+		transactions = [
+			create_symbol_transaction(5, 1, address_rows=[participant_row], mosaic_rows=[mosaic_row]),
+			create_symbol_transaction(4, 2, address_rows=[participant_row], mosaic_rows=[mosaic_row]),
+			create_symbol_transaction(4, 3, address_rows=[participant_row])
+		]
+
+		# Act:
+		result = _query_symbol_transactions(
+			transactions,
+			create_symbol_sync_state(last_synced_height=4, finalized_height=3),
+			TransactionQuery(address=participant_address, transfer_mosaic_id=mosaic_id, limit=1),
+			[create_symbol_mosaic(mosaic_id, 2)])
+
+		# Assert:
+		self.assertEqual([2], [bytes.fromhex(transaction.transaction_hash)[-1] for transaction in result])
+
+	def test_get_transactions_address_and_transfer_mosaic_ignore_non_transfer_mosaic_roles(self):
+		# Arrange:
+		participant_address = bytes.fromhex('04' * 24)
+		participant_row = {'address': participant_address, 'role': 'cosignatory'}
+		mosaic_id = '1234567890ABCDEF'
+		transactions = [
+			create_symbol_transaction(
+				4,
+				1,
+				type=TransactionType.MOSAIC_METADATA.value,
+				address_rows=[participant_row],
+				mosaic_rows=[{'mosaic_id': mosaic_id, 'amount': 0, 'role': 'metadata_target', 'position': 0}]),
+			create_symbol_transaction(
+				4,
+				2,
+				address_rows=[participant_row],
+				mosaic_rows=[{'mosaic_id': mosaic_id, 'amount': 1, 'role': 'transfer', 'position': 0}])
+		]
+
+		# Act:
+		result = _query_symbol_transactions(
+			transactions,
+			create_symbol_sync_state(last_synced_height=4, finalized_height=3),
+			TransactionQuery(address=participant_address, transfer_mosaic_id=mosaic_id),
+			[create_symbol_mosaic(mosaic_id, 2)])
+
+		# Assert:
+		self.assertEqual([2], [bytes.fromhex(transaction.transaction_hash)[-1] for transaction in result])
+
 	def test_returns_mosaic_amounts_and_saved_divisibility(self):
 		# Arrange:
 		transactions = [create_symbol_transaction(
