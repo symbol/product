@@ -81,6 +81,27 @@ ACCOUNT_REFRESH_HEIGHT_INDEX = (
 	'CREATE INDEX idx_symbol_account_refresh_accounts_address_height_desc ON public.symbol_account_refresh_accounts '
 	'USING btree (refresh_run_id, address_height DESC NULLS LAST, address)'
 )
+BLOCK_BENEFICIARY_INDEX = (
+	'idx_symbol_blocks_beneficiary_timestamp_cover',
+	'CREATE INDEX idx_symbol_blocks_beneficiary_timestamp_cover ON public.symbol_blocks USING btree '
+	'(beneficiary_address, "timestamp") INCLUDE (height)'
+)
+TRANSACTION_TOP_LEVEL_SIGNER_ADDRESS_INDEX = (
+	'idx_symbol_transactions_top_level_signer_address_height',
+	'CREATE INDEX idx_symbol_transactions_top_level_signer_address_height ON public.symbol_transactions USING btree '
+	'(signer_address, height DESC, id DESC) WHERE (is_embedded = false)'
+)
+TRANSACTION_ADDRESS_LIST_ORDER_INDEX = (
+	'idx_symbol_transaction_addresses_address_list_order',
+	'CREATE INDEX idx_symbol_transaction_addresses_address_list_order ON public.symbol_transaction_addresses USING btree '
+	'(address, height DESC, transaction_id DESC) INCLUDE (role)'
+)
+TRANSACTION_MOSAIC_LIST_ORDER_INDEX = (
+	'idx_symbol_transaction_mosaics_mosaic_role_list_order',
+	'CREATE INDEX idx_symbol_transaction_mosaics_mosaic_role_list_order ON public.symbol_transaction_mosaics USING btree '
+	'(mosaic_id, role, height DESC, transaction_id DESC) INCLUDE ("position")'
+)
+BLOCK_STORAGE_PARAMETERS = ['autovacuum_vacuum_insert_threshold=20000', 'autovacuum_vacuum_insert_scale_factor=0']
 BLOCK_TRANSACTION_STATISTICS_INDEX = (
 	'idx_symbol_blocks_tx_statistics_cover',
 	'CREATE INDEX idx_symbol_blocks_tx_statistics_cover ON public.symbol_blocks USING btree (height) '
@@ -3481,10 +3502,53 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 		)
 		indexes = [result[0] for result in cursor.fetchall()]
 
+		self.assertIn('idx_symbol_blocks_beneficiary_timestamp_cover', indexes)
 		self.assertIn('idx_symbol_blocks_height_desc', indexes)
 		self.assertIn('idx_symbol_blocks_signer_address', indexes)
 		self.assertIn('idx_symbol_blocks_timestamp', indexes)
 		self.assertIn('idx_symbol_blocks_tx_statistics_cover', indexes)
+
+	@staticmethod
+	def _fetch_block_beneficiary_index(database):
+		cursor = database.connection.cursor()
+		cursor.execute(
+			"SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = %s",
+			(BLOCK_BENEFICIARY_INDEX[0],))
+
+		return cursor.fetchall()
+
+	def test_create_tables_creates_block_beneficiary_index_with_expected_definition(self):
+		# Arrange:
+		database = self._create_uninitialized_database()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		self.assertEqual([BLOCK_BENEFICIARY_INDEX], self._fetch_block_beneficiary_index(database))
+
+	def test_create_tables_adds_missing_block_beneficiary_index(self):
+		# Arrange:
+		database = self._create_database()
+		cursor = database.connection.cursor()
+		cursor.execute('DROP INDEX idx_symbol_blocks_beneficiary_timestamp_cover')
+		database.connection.commit()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		self.assertEqual([BLOCK_BENEFICIARY_INDEX], self._fetch_block_beneficiary_index(database))
+
+	def test_create_tables_preserves_block_beneficiary_index_when_run_again(self):
+		# Arrange:
+		database = self._create_database()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		self.assertEqual([BLOCK_BENEFICIARY_INDEX], self._fetch_block_beneficiary_index(database))
 
 	def test_create_tables_creates_block_transaction_statistics_index_with_expected_definition(self):
 		# Arrange:
@@ -3518,6 +3582,54 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 
 		# Assert:
 		self.assertEqual([BLOCK_TRANSACTION_STATISTICS_INDEX], self._fetch_block_transaction_statistics_index(database))
+
+	def test_create_tables_declares_block_autovacuum_insert_settings(self):
+		# Arrange:
+		database = self._create_uninitialized_database()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		self.assertEqual([('symbol_blocks', BLOCK_STORAGE_PARAMETERS)], self._fetch_table_storage_parameters(database))
+
+	def test_create_tables_preserves_existing_block_storage_parameters(self):
+		# Arrange:
+		database = self._create_database()
+		cursor = database.connection.cursor()
+		cursor.execute('ALTER TABLE symbol_blocks RESET (autovacuum_vacuum_insert_threshold, autovacuum_vacuum_insert_scale_factor)')
+		database.connection.commit()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		self.assertEqual([], self._fetch_table_storage_parameters(database))
+
+	def test_create_tables_keeps_block_autovacuum_insert_settings_when_run_again(self):
+		# Arrange:
+		database = self._create_database()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		self.assertEqual([('symbol_blocks', BLOCK_STORAGE_PARAMETERS)], self._fetch_table_storage_parameters(database))
+
+	@staticmethod
+	def _fetch_table_storage_parameters(database):
+		cursor = database.connection.cursor()
+		cursor.execute(
+			'''
+			SELECT table_class.relname, table_class.reloptions
+			FROM pg_class AS table_class
+			JOIN pg_namespace AS table_namespace ON table_namespace.oid = table_class.relnamespace
+			WHERE table_namespace.nspname = 'public' AND table_class.relkind = 'r'
+				AND table_class.reloptions IS NOT NULL
+			ORDER BY table_class.relname
+			''')
+
+		return cursor.fetchall()
 
 	def test_create_tables_creates_symbol_receipt_indexes(self):
 		# Arrange:
@@ -3847,11 +3959,11 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 		indexes = [result[0] for result in cursor.fetchall()]
 
 		self.assertEqual([
-			'idx_symbol_transaction_addresses_address_height',
+			'idx_symbol_transaction_addresses_address_list_order',
 			'idx_symbol_transaction_addresses_height',
 			'idx_symbol_transaction_mosaics_height',
 			'idx_symbol_transaction_mosaics_mosaic_height',
-			'idx_symbol_transaction_mosaics_mosaic_role_height',
+			'idx_symbol_transaction_mosaics_mosaic_role_list_order',
 			'idx_symbol_transactions_height_all',
 			'idx_symbol_transactions_height_desc',
 			'idx_symbol_transactions_list_sequence_desc',
@@ -3859,6 +3971,7 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 			'idx_symbol_transactions_signer_address',
 			'idx_symbol_transactions_signer_height',
 			'idx_symbol_transactions_timestamp',
+			'idx_symbol_transactions_top_level_signer_address_height',
 			'idx_symbol_transactions_top_level_type_height',
 			'idx_symbol_transactions_type_height'
 		], indexes)
@@ -3897,6 +4010,85 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 
 		# Assert:
 		self.assertEqual([TRANSACTION_TOP_LEVEL_TYPE_INDEX], self._fetch_transaction_top_level_type_index(cursor))
+
+	@staticmethod
+	def _fetch_transaction_top_level_signer_address_index(cursor):
+		cursor.execute(
+			'''
+			SELECT indexname, indexdef
+			FROM pg_indexes
+			WHERE schemaname = 'public'
+				AND indexname = 'idx_symbol_transactions_top_level_signer_address_height'
+			''')
+		return cursor.fetchall()
+
+	def test_create_tables_adds_missing_transaction_top_level_signer_address_index(self):
+		# Arrange:
+		database = self._create_database()
+		cursor = database.connection.cursor()
+		cursor.execute('DROP INDEX idx_symbol_transactions_top_level_signer_address_height')
+		database.connection.commit()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		self.assertEqual([TRANSACTION_TOP_LEVEL_SIGNER_ADDRESS_INDEX], self._fetch_transaction_top_level_signer_address_index(cursor))
+
+	def test_create_tables_preserves_transaction_top_level_signer_address_index_when_run_again(self):
+		# Arrange:
+		database = self._create_database()
+		cursor = database.connection.cursor()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		self.assertEqual([TRANSACTION_TOP_LEVEL_SIGNER_ADDRESS_INDEX], self._fetch_transaction_top_level_signer_address_index(cursor))
+
+	@staticmethod
+	def _fetch_transaction_relation_list_order_indexes(cursor):
+		cursor.execute(
+			'''
+			SELECT indexname, indexdef
+			FROM pg_indexes
+			WHERE schemaname = 'public'
+				AND indexname IN (
+					'idx_symbol_transaction_addresses_address_list_order',
+					'idx_symbol_transaction_mosaics_mosaic_role_list_order'
+				)
+			ORDER BY indexname
+			''')
+		return cursor.fetchall()
+
+	def test_create_tables_adds_missing_transaction_relation_list_order_indexes(self):
+		# Arrange:
+		database = self._create_database()
+		cursor = database.connection.cursor()
+		cursor.execute('DROP INDEX idx_symbol_transaction_addresses_address_list_order')
+		cursor.execute('DROP INDEX idx_symbol_transaction_mosaics_mosaic_role_list_order')
+		database.connection.commit()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		self.assertEqual(
+			[TRANSACTION_ADDRESS_LIST_ORDER_INDEX, TRANSACTION_MOSAIC_LIST_ORDER_INDEX],
+			self._fetch_transaction_relation_list_order_indexes(cursor))
+
+	def test_create_tables_preserves_transaction_relation_list_order_indexes_when_run_again(self):
+		# Arrange:
+		database = self._create_database()
+		cursor = database.connection.cursor()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		self.assertEqual(
+			[TRANSACTION_ADDRESS_LIST_ORDER_INDEX, TRANSACTION_MOSAIC_LIST_ORDER_INDEX],
+			self._fetch_transaction_relation_list_order_indexes(cursor))
 
 	def test_create_tables_creates_transaction_height_indexes_with_expected_definitions(self):
 		# Arrange:
@@ -4013,6 +4205,7 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 				AND indexname IN (
 					'idx_symbol_transactions_height_desc',
 					'idx_symbol_transactions_list_sequence_desc',
+					'idx_symbol_transactions_top_level_signer_address_height',
 					'idx_symbol_transactions_top_level_type_height'
 				)
 			ORDER BY indexname
@@ -4031,6 +4224,7 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 				'CREATE INDEX idx_symbol_transactions_list_sequence_desc ON public.symbol_transactions USING btree '
 				'(list_sequence DESC) WHERE (is_embedded = false)'
 			),
+			TRANSACTION_TOP_LEVEL_SIGNER_ADDRESS_INDEX,
 			TRANSACTION_TOP_LEVEL_TYPE_INDEX
 		], indexes)
 

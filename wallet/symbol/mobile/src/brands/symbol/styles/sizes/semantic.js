@@ -129,6 +129,9 @@ export const Components = {
 	listItem: {
 		borderRadius: Semantic.borderRadius.s // 4px
 	},
+	rowListStack: {
+		gap: Semantic.layoutSpacing.s // 8px
+	},
 	settingsListItem: {
 		borderRadius: Semantic.borderRadius.s // 4px
 	},

@@ -10,7 +10,7 @@ from psycopg2 import Error as PsycopgError
 from symbolchain.sc import TransactionType
 from symbolchain.symbol.Network import Network
 
-from rest.db.SymbolDatabase import SymbolDatabase
+from rest.db.SymbolDatabase import SymbolDatabase, TransactionQuery
 from rest.db.SymbolDatabaseCommon import SymbolDataUnavailable
 from rest.db.SymbolTransactionDetail import TransactionHashLockRecord
 from rest.facade.SymbolRestFacade import SymbolRestFacade
@@ -73,6 +73,9 @@ def _complete_transaction(height, number, **overrides):
 	if isinstance(transaction.get('raw_payload'), dict) and isinstance(transaction['raw_payload'].get('transaction'), dict):
 		raw_transaction = transaction['raw_payload']['transaction']
 		transaction['raw_payload']['transaction'] = {'network': Network.TESTNET.identifier, **raw_transaction}
+		if not transaction.get('is_embedded') and isinstance(transaction['body'], dict) and 'signature' in raw_transaction:
+			transaction['body'].setdefault('signature', raw_transaction['signature'])
+
 	return create_symbol_transaction(height, number, **transaction)
 
 
@@ -357,7 +360,7 @@ class SymbolTransactionDetailDatabaseTest(TestCase):
 
 		# Assert:
 		self.assertEqual('unconfirmed', result['group'])
-		self.assertIsNone(result['info']['height'])
+		self.assertEqual(0, result['height'])
 		self.assertEqual([
 			f'transactionStatus/{transaction_hash}',
 			f'transactions/unconfirmed/{transaction_hash}'
@@ -432,7 +435,7 @@ class SymbolTransactionDetailDatabaseTest(TestCase):
 		self.assertEqual(2, result.transaction.mosaics[0].divisibility)
 		self.assertEqual({'887E5DB6BB0B21F5': 'before.name'}, result.namespace_names)
 
-	def test_get_transaction_detail_returns_parent_block_and_stored_relations(self):
+	def test_get_transaction_detail_returns_parent_and_snapshot_watermarks(self):
 		# Arrange:
 		transaction = _complete_transaction(4, 1)
 		with symbol_test_database(
@@ -451,11 +454,38 @@ class SymbolTransactionDetailDatabaseTest(TestCase):
 		self.assertEqual(transaction['hash'], result.record.transaction.hash)
 		self.assertFalse(result.record.transaction.is_embedded)
 		self.assertEqual(4, result.record.transaction.height)
-		self.assertEqual(4, result.record.block.height)
-		self.assertEqual(bytes([4]) * 32, result.record.block.hash)
 		self.assertEqual((), result.record.children)
 		self.assertEqual((), result.record.cosignatures)
 		self.assertIsNone(result.record.hash_lock)
+
+	def test_get_transaction_detail_matches_confirmed_transaction_list_views(self):
+		# Arrange:
+		mosaic_id = '2222222222222222'
+		transfer = _complete_transaction(
+			4, 1, message_type='plain', message_payload='68656C6C6F',
+			mosaic_rows=[{'mosaic_id': mosaic_id, 'amount': 123, 'role': 'transfer', 'position': 0}])
+		parent = _complete_transaction(
+			4, 9, type=TransactionType.AGGREGATE_COMPLETE.value,
+			body={'version': 1, 'transactionsHash': 'AB' * 32, 'cosignatures': []})
+		child_one = _complete_transaction(4, 3, is_embedded=True, aggregate_hash=parent['hash'], embedded_index=1)
+		child_zero = _complete_transaction(
+			4, 2, is_embedded=True, aggregate_hash=parent['hash'], embedded_index=0, message_type='plain', message_payload='30')
+		with symbol_test_database(
+			create_symbol_sync_state(last_synced_height=4, finalized_height=3),
+			[create_symbol_block(4)], [create_symbol_mosaic(mosaic_id, 2)]) as (db_config, puller_database):
+			puller_database.upsert_namespace(create_symbol_namespace(alias_mosaic_id=mosaic_id), [{
+				'artifact_type': 'mosaic', 'artifact_id': mosaic_id, 'name': 'daoka.coin', 'updated_at_height': 4
+			}])
+			puller_database.upsert_transactions_for_height(4, [transfer, parent, child_one, child_zero])
+			with SymbolDatabase(db_config, NATIVE_MOSAIC_INFO) as database:
+				# Act:
+				views_by_hash = {record.transaction_hash: record for record in database.get_transactions(TransactionQuery(height=4))}
+				for transaction_hash in (transfer['hash'], parent['hash']):
+					with self.subTest(transaction_hash=transaction_hash):
+						result = database.get_transaction_detail(transaction_hash)
+
+						# Assert:
+						self.assertEqual(views_by_hash[transaction_hash.hex().upper()], result.record.view)
 
 	def test_get_transaction_detail_reads_aggregate_children_in_embedded_index_order_and_uses_parent_hash_for_lock(self):
 		# Arrange:
@@ -609,7 +639,6 @@ class SymbolTransactionDetailReadDatabaseTest(TestCase):
 		transaction_hash = 'D4' * 32
 		transport = PendingTransport(transaction_hash)
 		pending_path = f'transactions/unconfirmed/{transaction_hash}'
-		transport.responses[pending_path]['transaction']['maxFee'] = '9000000'
 		fixed_time = 100.0
 		node_backing = SymbolTransactionNodeBacking(
 			PendingNodeConfig(), Network.TESTNET, transport=transport, clock=lambda: fixed_time, native_mosaic_info=NATIVE_MOSAIC_INFO)
@@ -625,7 +654,7 @@ class SymbolTransactionDetailReadDatabaseTest(TestCase):
 
 				# Assert:
 				self.assertEqual('unconfirmed', pending_result['group'])
-				self.assertEqual(9.0, pending_result['info']['maxFee'])
+				self.assertIsNone(pending_result['fee'])
 				self.assertEqual([
 					f'transactionStatus/{transaction_hash}', pending_path], transport.paths)
 				pending_cache_entry = node_backing.caches['unconfirmed'].entries[
@@ -635,8 +664,7 @@ class SymbolTransactionDetailReadDatabaseTest(TestCase):
 					node_backing.clock() - pending_cache_entry[0], node_backing.CACHE_TTL_SECONDS)
 
 				# Arrange confirmed database row:
-				confirmed = _complete_transaction(
-					4, 81, hash=bytes.fromhex(transaction_hash), max_fee=7, effective_fee=3)
+				confirmed = _complete_transaction(4, 81, hash=bytes.fromhex(transaction_hash), max_fee=7)
 				puller_database.upsert_transactions_for_height(4, [confirmed])
 
 				# Act:
@@ -644,8 +672,8 @@ class SymbolTransactionDetailReadDatabaseTest(TestCase):
 
 		# Assert:
 		self.assertEqual('confirmed', confirmed_result['group'])
-		self.assertEqual(4, confirmed_result['info']['height'])
-		self.assertEqual(0.000007, confirmed_result['info']['maxFee'])
+		self.assertEqual(4, confirmed_result['height'])
+		self.assertEqual(0.000004, confirmed_result['fee'])
 		self.assertEqual([
 			f'transactionStatus/{transaction_hash}', f'transactions/unconfirmed/{transaction_hash}'], transport.paths)
 
@@ -741,24 +769,6 @@ class SymbolTransactionDetailValidationDatabaseTest(TestCase):
 					'Symbol transaction detail data is unavailable: hash selected an embedded row'
 				):
 					database.get_transaction_detail(embedded_hash)
-
-	def test_get_transaction_detail_rejects_transaction_without_block(self):
-		# Arrange:
-		transaction = _complete_transaction(4, 2)
-		with symbol_test_database(
-			create_symbol_sync_state(last_synced_height=4, finalized_height=3),
-			[create_symbol_block(4)]) as (db_config, puller_database):
-			puller_database.upsert_transactions_for_height(4, [transaction])
-			with puller_database.connection.cursor() as cursor:
-				cursor.execute('SET session_replication_role = replica')
-				cursor.execute('DELETE FROM symbol_blocks WHERE height = 4')
-				cursor.execute('SET session_replication_role = origin')
-			puller_database.connection.commit()
-			with SymbolDatabase(db_config, NATIVE_MOSAIC_INFO) as database:
-				# Act + Assert:
-				with self.assertRaises(SymbolDataUnavailable) as error:
-					database.get_transaction_detail(transaction['hash'])
-		self.assertEqual('Symbol transaction detail data is unavailable: block is missing', str(error.exception))
 
 	def test_get_transaction_detail_rejects_misindexed_aggregate_child(self):
 		# Arrange:
@@ -1138,6 +1148,7 @@ class SymbolTransactionDetailSnapshotSafetyDatabaseTest(TestCase):
 
 		# Assert:
 		self.assertEqual(4, result.record.transaction.effective_fee)
+		self.assertEqual(0.000004, result.record.view.fee)
 
 
 def _update_detail_snapshot(puller_database):

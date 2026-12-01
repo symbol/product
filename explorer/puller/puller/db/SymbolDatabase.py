@@ -151,6 +151,10 @@ SYMBOL_BLOCK_DEFINITIONS = [
 	'created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP',
 	'updated_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP'
 ]
+SYMBOL_BLOCK_STORAGE_PARAMETERS = [
+	'autovacuum_vacuum_insert_threshold = 20000',
+	'autovacuum_vacuum_insert_scale_factor = 0'
+]
 SYMBOL_ACCOUNT_REFRESH_STATE_DEFINITIONS = [
 	'id int PRIMARY KEY DEFAULT 1',
 	'last_successful_run_id varchar',
@@ -528,8 +532,9 @@ def _create_enum_type(cursor, name, values):
 	)
 
 
-def _create_table(cursor, name, definitions):
-	cursor.execute(f'CREATE TABLE IF NOT EXISTS {name} ({", ".join(definitions)})')
+def _create_table(cursor, name, definitions, storage_parameters=None):
+	with_clause = f' WITH ({", ".join(storage_parameters)})' if storage_parameters else ''
+	cursor.execute(f'CREATE TABLE IF NOT EXISTS {name} ({", ".join(definitions)}){with_clause}')
 
 
 class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-methods
@@ -601,7 +606,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 		_create_enum_type(cursor, 'symbol_lock_status', SYMBOL_LOCK_STATUS_VALUES)
 		_create_enum_type(cursor, 'symbol_lock_hash_algorithm', SYMBOL_LOCK_HASH_ALGORITHM_VALUES)
 		_create_table(cursor, 'symbol_sync_state', SYMBOL_SYNC_STATE_DEFINITIONS)
-		_create_table(cursor, 'symbol_blocks', SYMBOL_BLOCK_DEFINITIONS)
+		_create_table(cursor, 'symbol_blocks', SYMBOL_BLOCK_DEFINITIONS, SYMBOL_BLOCK_STORAGE_PARAMETERS)
 		# These definitions initialize new tables; upgrade existing account refresh tables with
 		# puller.workflows.migrate_account_refresh before starting the new Puller.
 		_create_table(cursor, 'symbol_account_refresh_state', SYMBOL_ACCOUNT_REFRESH_STATE_DEFINITIONS)
@@ -645,6 +650,10 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 		''')
 		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_blocks_timestamp ON symbol_blocks(timestamp)')
 		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_blocks_signer_address ON symbol_blocks(signer_address)')
+		cursor.execute('''
+			CREATE INDEX IF NOT EXISTS idx_symbol_blocks_beneficiary_timestamp_cover
+			ON symbol_blocks(beneficiary_address, timestamp) INCLUDE (height)
+		''')
 		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_accounts_importance_desc ON symbol_accounts(importance DESC)')
 		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_accounts_address_height ON symbol_accounts(address_height)')
 		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_accounts_harvesting ON symbol_accounts(is_harvesting_active)')
@@ -677,6 +686,11 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 		''')
 		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_transactions_signer_address ON symbol_transactions(signer_address)')
 		cursor.execute('''
+			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_top_level_signer_address_height
+			ON symbol_transactions(signer_address, height DESC, id DESC)
+			WHERE is_embedded = false
+		''')
+		cursor.execute('''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_recipient_height
 			ON symbol_transactions(recipient_address, height DESC, id DESC)
 		''')
@@ -686,13 +700,13 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 			ON symbol_transaction_mosaics(mosaic_id, height DESC, transaction_id)
 		''')
 		cursor.execute('''
-			CREATE INDEX IF NOT EXISTS idx_symbol_transaction_mosaics_mosaic_role_height
-			ON symbol_transaction_mosaics(mosaic_id, role, height DESC, transaction_id)
+			CREATE INDEX IF NOT EXISTS idx_symbol_transaction_mosaics_mosaic_role_list_order
+			ON symbol_transaction_mosaics(mosaic_id, role, height DESC, transaction_id DESC) INCLUDE (position)
 		''')
 		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_transaction_mosaics_height ON symbol_transaction_mosaics(height)')
 		cursor.execute('''
-			CREATE INDEX IF NOT EXISTS idx_symbol_transaction_addresses_address_height
-			ON symbol_transaction_addresses(address, height DESC, transaction_id)
+			CREATE INDEX IF NOT EXISTS idx_symbol_transaction_addresses_address_list_order
+			ON symbol_transaction_addresses(address, height DESC, transaction_id DESC) INCLUDE (role)
 		''')
 		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_transaction_addresses_height ON symbol_transaction_addresses(height)')
 		for index_sql in SYMBOL_RECEIPT_INDEXES:

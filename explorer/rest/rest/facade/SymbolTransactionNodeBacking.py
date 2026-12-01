@@ -19,6 +19,7 @@ from rest.model.symbol.Transaction import (
 	SYMBOL_TRANSACTION_DETAIL_REQUIRED_BODY_FIELDS,
 	SymbolTransactionDetailView
 )
+from rest.model.symbol.TransactionView import create_unconfirmed_record
 from rest.model.symbol.validation import SymbolDataInvalid
 
 NodeTransactionContext = namedtuple(
@@ -204,7 +205,9 @@ class SymbolTransactionNodeBacking:
 
 		record = self.to_detail_record(payload, group, transaction_hash)
 		try:
-			SymbolTransactionDetailView(record, group).to_dict(self.native_mosaic_info, self.network)
+			SymbolTransactionDetailView(record, group).to_detail_fields(self.native_mosaic_info, self.network)
+			for item in self.to_view_items(payload, transaction_hash):
+				create_unconfirmed_record(item, self.network)
 		except (KeyError, TypeError, ValueError, SymbolDataInvalid) as error:
 			raise SymbolNodeUnavailable from error
 
@@ -265,7 +268,21 @@ class SymbolTransactionNodeBacking:
 		if transaction.transaction_type in AGGREGATE_TRANSACTION_TYPES and not children:
 			raise SymbolNodeUnavailable
 
-		return TransactionDetailRecord(transaction, None, children, self._cosignatures(transaction), None, {})
+		return TransactionDetailRecord(None, transaction, children, self._cosignatures(transaction), None, {})
+
+	def to_view_items(self, payload, transaction_hash):
+		"""Returns the validated Node detail as a parent search item followed by children in index order."""
+		meta = payload.get('meta')
+		parent_meta = dict(meta) if isinstance(meta, dict) else {}
+		parent_meta['hash'] = transaction_hash
+		parent_transaction = dict(payload['transaction'])
+		parent_transaction.pop('transactions', None)
+		parent = {'meta': parent_meta, 'transaction': parent_transaction}
+		items = [parent]
+		for child, _index in self._children(payload, transaction_hash):
+			items.append({**child, 'meta': {**child['meta'], 'aggregateHash': transaction_hash}})
+
+		return items
 
 	def to_hash_lock_record(self, payload):
 		"""Converts validated Node lock JSON to a record; ``None`` means no lock."""
@@ -437,15 +454,6 @@ class SymbolTransactionNodeBacking:
 	def _message(message):
 		if message is None:
 			return None, None
-
-		if isinstance(message, dict):
-			message_type = message.get('type')
-			if message_type not in ('plain', 'encrypted', 'persistentDelegationHarvesting'):
-				raise SymbolNodeUnavailable
-
-			payload = message.get('payload')
-			SymbolTransactionNodeBacking._validate_message_payload(payload)
-			return message_type, payload
 
 		if not isinstance(message, str):
 			raise SymbolNodeUnavailable

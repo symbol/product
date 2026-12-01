@@ -251,6 +251,10 @@ class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes
 			if record.transaction.transaction_type == TransactionType.AGGREGATE_BONDED.value:
 				lock_payload = await self.node_backing.try_get_hash_lock(transaction_hash)
 				record = record._replace(hash_lock=self.node_backing.to_hash_lock_record(lock_payload))
+
+			view_items = self.node_backing.to_view_items(payload, transaction_hash)
+			views = self.symbol_db.get_unconfirmed_transactions(view_items, self.network)
+			record = record._replace(view=views[0])
 			record = self.symbol_db.supplement_transaction_detail(bytes.fromhex(transaction_hash), record)
 			return SymbolTransactionDetailView(record, group).to_dict(self.native_mosaic_info, self.network)
 		except (SymbolNodeUnavailable, SymbolDataInvalid) as error:

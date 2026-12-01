@@ -279,9 +279,7 @@ const styles = StyleSheet.create({
 		...Typography.Semantic.label.m
 	},
 	dropdownItem: {
-		flex: 1,
-		gap: Sizes.Semantic.spacing.xs,
-		paddingVertical: Sizes.Semantic.spacing.xs
+		flex: 1
 	},
 	mutedText: {
 		color: Colors.Semantic.content.primary.muted
