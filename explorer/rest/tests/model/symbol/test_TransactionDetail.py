@@ -10,13 +10,10 @@ from symbolchain.sc import MosaicFlags, TransactionType
 from symbolchain.symbol.Network import Address, Network
 
 from rest.db.SymbolDatabaseCommon import TransactionMosaicRecord
-from rest.db.SymbolTransactionDetail import (
-	TransactionDetailBlockRecord,
-	TransactionDetailRecord,
-	TransactionDetailTransactionRecord,
-	TransactionHashLockRecord
-)
+from rest.db.SymbolTransactionDetail import TransactionDetailRecord, TransactionDetailTransactionRecord, TransactionHashLockRecord
 from rest.model.symbol.Transaction import SymbolTransactionDetailView, is_aggregate_transaction_type
+from rest.model.symbol.TransactionView import TransactionMosaicRecord as TransactionViewMosaicRecord
+from rest.model.symbol.TransactionView import TransactionViewRecord
 from rest.model.symbol.validation import SymbolDataInvalid
 
 NATIVE_MOSAIC_INFO = NativeMosaicInfo('72C0212E67A08BCE', 6)
@@ -59,163 +56,194 @@ def _create_transaction(transaction_type, body, mosaics=(), **overrides):
 	return TransactionDetailTransactionRecord(**values)
 
 
-def _create_detail(transaction, children=(), hash_lock=None, namespace_names=None, cosignatures=()):
-	return TransactionDetailRecord(
-		transaction,
-		TransactionDetailBlockRecord(7, bytes.fromhex('EF' * 32), datetime(2026, 1, 7), 123),
-		tuple(children),
-		tuple(cosignatures),
-		hash_lock,
-		namespace_names or {})
+def _create_view_record(transaction, payload=(), mosaics=(), embedded_transactions=()):
+	return TransactionViewRecord(
+		transaction_hash=transaction.hash.hex().upper() if transaction.hash else None,
+		aggregate_hash=transaction.aggregate_hash.hex().upper() if transaction.aggregate_hash else None,
+		embedded_index=transaction.embedded_index,
+		transaction_type=TransactionType(transaction.transaction_type),
+		from_address=str(Address(transaction.signer_address)),
+		to_address=str(Address(transaction.recipient_address)) if transaction.recipient_address else None,
+		payload=payload,
+		mosaics=mosaics,
+		deadline=transaction.deadline,
+		signature=transaction.signature.hex().upper() if transaction.signature else None,
+		size=transaction.size,
+		version=transaction.version,
+		fee=None if transaction.is_embedded else 0.0001,
+		height=transaction.height,
+		timestamp=transaction.timestamp,
+		embedded_transactions=embedded_transactions)
+
+
+def _create_detail(transaction, view=None, **overrides):
+	return TransactionDetailRecord(**{
+		'view': view if view is not None else _create_view_record(transaction),
+		'transaction': transaction,
+		'children': (),
+		'cosignatures': (),
+		'hash_lock': None,
+		'namespace_names': {},
+		**overrides
+	})
 
 
 class SymbolTransactionDetailViewTest(TestCase):  # pylint: disable=too-many-public-methods  # grouped public DTO contract cases
 	def test_to_dict_returns_exact_transfer_envelope_and_list_compatible_values(self):
 		# Arrange:
 		transaction = _create_transaction(
-			16724,
+			TransactionType.TRANSFER.value,
 			{},
 			mosaics=(TransactionMosaicRecord('72C0212E67A08BCE', 1234567, 'transfer', 0, None, ()),),
 			message_type='plain',
 			message_payload='48656C6C6F')
-
-		# Act + Assert:
-		result = SymbolTransactionDetailView(_create_detail(transaction)).to_dict(NATIVE_MOSAIC_INFO, Network.TESTNET)
-
-		# Assert:
-		self.assertEqual({
-			'hash', 'isEmbedded', 'aggregateHash', 'embeddedIndex', 'group', 'type', 'version', 'info', 'detail',
-			'aggregate', 'hashLock', 'graphic'
-		}, set(result))
-		self.assertEqual({
+		view_record = _create_view_record(
+			transaction,
+			payload=({'message': {'type': 0, 'payload': '48656C6C6F'}},),
+			mosaics=(TransactionViewMosaicRecord('72C0212E67A08BCE', 1234567, 6),))
+		mosaic = {'id': '72C0212E67A08BCE', 'name': '72C0212E67A08BCE', 'amount': 1.234567}
+		detail = {
+			'recipient': 'TABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQ',
+			'mosaics': [mosaic],
+			'message': {'type': 'plain', 'text': 'Hello'}
+		}
+		expected = {
+			'transactionHash': 'AB' * 32,
+			'transactionType': 'TRANSFER',
+			'fromAddress': 'TAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAI',
+			'toAddress': 'TABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQ',
+			'value': [{'message': {'type': 0, 'payload': '48656C6C6F'}}, mosaic],
+			'embeddedTransactions': None,
+			'fee': 0.0001,
 			'height': 7,
 			'timestamp': '2026-01-07 00:00:00',
-			'fee': 0.0001,
-			'value': [{'id': '72C0212E67A08BCE', 'name': '72C0212E67A08BCE', 'amount': 1.234567}],
-			'amount': 1.234567,
-			'maxFee': 0.001,
 			'deadline': '2026-01-08 00:00:00',
-			'sender': 'TAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAI',
-			'recipient': 'TABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQ',
-			'signerPublicKey': '01' * 32,
 			'signature': 'CD' * 64,
 			'size': 200,
-			'block': {
-				'height': 7,
-				'hash': 'EF' * 32,
-				'timestamp': '2026-01-07 00:00:00',
-				'feeMultiplier': 123
-			}
-		}, result['info'])
-		self.assertEqual({
-			'recipient': 'TABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQ',
-			'mosaics': [{'id': '72C0212E67A08BCE', 'name': '72C0212E67A08BCE', 'amount': 1.234567}],
-			'message': {'type': 'plain', 'text': 'Hello'}
-		}, result['detail'])
+			'version': 1,
+			'group': 'confirmed',
+			'cosignatures': None,
+			'hashLock': None,
+			'detail': detail,
+			'graphic': {'transactions': [{
+				'type': 'TRANSFER',
+				'sender': 'TAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAI',
+				'recipient': 'TABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQ',
+				'detail': detail
+			}]}
+		}
 
-	def test_to_dict_keeps_embedded_identity_and_null_parent_only_fields(self):
+		# Act:
+		result = SymbolTransactionDetailView(_create_detail(transaction, view=view_record)).to_dict(NATIVE_MOSAIC_INFO, Network.TESTNET)
+
+		# Assert:
+		self.assertEqual(expected, result)
+		self.assertEqual(list(expected), list(result))
+
+	def test_to_dict_serializes_aggregate_children_from_view_and_detail_records(self):
 		# Arrange:
-		parent_hash = bytes.fromhex('AB' * 32)
-		child = _create_transaction(
-			16724,
+		parent = _create_transaction(TransactionType.AGGREGATE_COMPLETE.value, {'transactionsHash': 'AA' * 32})
+		first_child = _create_transaction(
+			TransactionType.TRANSFER.value,
 			{},
+			transaction_id=2,
 			is_embedded=True,
 			hash=None,
-			aggregate_hash=parent_hash,
+			aggregate_hash=parent.hash,
 			embedded_index=0,
 			effective_fee=None,
 			deadline=None,
 			max_fee=None,
 			size=None,
 			signature=None)
-		parent = _create_transaction(16705, {'transactionsHash': 'AA' * 32})
-		parent = parent._replace(hash=parent_hash)
+		second_child = first_child._replace(
+			transaction_id=3, embedded_index=1, recipient_address=SOURCE_ADDRESS, message_type='plain', message_payload='4869')
+		view_record = _create_view_record(parent, payload=({'transactionsHash': 'AA' * 32},), embedded_transactions=(
+			_create_view_record(first_child), _create_view_record(second_child, payload=({'message': {'type': 0, 'payload': '4869'}},))))
+		first_item = {
+			'transactionHash': None,
+			'transactionType': 'TRANSFER',
+			'fromAddress': 'TAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAI',
+			'toAddress': 'TABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQ',
+			'value': [],
+			'embeddedTransactions': None,
+			'fee': None,
+			'height': 7,
+			'timestamp': '2026-01-07 00:00:00',
+			'deadline': None,
+			'signature': None,
+			'size': None,
+			'version': 1
+		}
+		second_item = {
+			**first_item,
+			'toAddress': 'TABQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAY',
+			'value': [{'message': {'type': 0, 'payload': '4869'}}]
+		}
 
-		# Act + Assert:
-		result = SymbolTransactionDetailView(_create_detail(parent, [child])).to_dict(NATIVE_MOSAIC_INFO, Network.TESTNET)
-
-		# Assert:
-		embedded = result['aggregate']['embeddedTransactions'][0]
-		self.assertEqual(None, embedded['hash'])
-		self.assertEqual(True, embedded['isEmbedded'])
-		self.assertEqual('AB' * 32, embedded['aggregateHash'])
-		self.assertEqual(0, embedded['embeddedIndex'])
-		self.assertEqual('TRANSFER', embedded['type'])
-		self.assertIsNone(embedded['info']['fee'])
-		self.assertIsNone(embedded['info']['maxFee'])
-		self.assertIsNone(embedded['info']['deadline'])
-		self.assertIsNone(embedded['info']['signature'])
-		self.assertIsNone(embedded['info']['size'])
-
-	def test_to_dict_excludes_metadata_target_from_value_and_keeps_aggregate_amount_on_children(self):
-		# Arrange:
-		parent_hash = bytes.fromhex('AB' * 32)
-		parent = _create_transaction(16705, {'transactionsHash': 'AA' * 32}, hash=parent_hash)
-		child = _create_transaction(
-			16724,
-			{},
-			is_embedded=True,
-			hash=None,
-			aggregate_hash=parent_hash,
-			embedded_index=0,
-			effective_fee=None,
-			deadline=None,
-			max_fee=None,
-			size=None,
-			signature=None,
-			mosaics=(
-				TransactionMosaicRecord('72C0212E67A08BCE', 1000000, 'transfer', 0, None, ('native',)),
-				TransactionMosaicRecord('0000000000000001', 9, 'metadata_target', 1, 0, ('private-target',))
-			))
-
-		# Act + Assert:
-		result = SymbolTransactionDetailView(_create_detail(parent, [child])).to_dict(NATIVE_MOSAIC_INFO, Network.TESTNET)
+		# Act:
+		result = SymbolTransactionDetailView(_create_detail(parent, view=view_record, children=(first_child, second_child))).to_dict(
+			NATIVE_MOSAIC_INFO, Network.TESTNET)
 
 		# Assert:
-		self.assertEqual(0, result['info']['amount'])
-		self.assertEqual(1.0, result['aggregate']['embeddedTransactions'][0]['info']['amount'])
-		expected_value = [{'id': '72C0212E67A08BCE', 'name': 'native', 'amount': 1.0}]
-		self.assertEqual(expected_value, result['aggregate']['embeddedTransactions'][0]['info']['value'])
+		self.assertEqual({'transactionsHash': 'AA' * 32}, result['detail'])
+		self.assertEqual([first_item, second_item], result['embeddedTransactions'])
+		self.assertEqual({'transactions': [
+			{
+				'type': 'TRANSFER',
+				'sender': 'TAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAI',
+				'recipient': 'TABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQ',
+				'detail': {'recipient': 'TABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQ', 'mosaics': [], 'message': None}
+			},
+			{
+				'type': 'TRANSFER',
+				'sender': 'TAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAI',
+				'recipient': 'TABQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAY',
+				'detail': {
+					'recipient': 'TABQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAY',
+					'mosaics': [],
+					'message': {'type': 'plain', 'text': 'Hi'}
+				}
+			}
+		]}, result['graphic'])
 
-	def test_to_dict_reports_zero_amount_for_aggregate_parent_with_transfer_mosaic(self):
+	def test_to_dict_serializes_empty_aggregate_cosignatures(self):
 		# Arrange:
-		parent = _create_transaction(
-			TransactionType.AGGREGATE_BONDED.value,
-			{'transactionsHash': 'AA' * 32},
-			mosaics=(TransactionMosaicRecord('72C0212E67A08BCE', 1000000, 'transfer', 0, None, ()),))
+		parent = _create_transaction(TransactionType.AGGREGATE_COMPLETE.value, {'transactionsHash': 'AA' * 32})
 
-		# Act + Assert:
+		# Act:
 		result = SymbolTransactionDetailView(_create_detail(parent)).to_dict(NATIVE_MOSAIC_INFO, Network.TESTNET)
 
 		# Assert:
-		self.assertEqual(0, result['info']['amount'])
+		self.assertEqual([], result['cosignatures'])
 
 	def test_to_dict_derives_cosigner_address_from_saved_public_key(self):
 		# Arrange:
 		cosignature = {'signerPublicKey': '02' * 32, 'signature': 'AB' * 64}
-		parent = _create_transaction(16705, {'transactionsHash': 'AA' * 32, 'cosignatures': [cosignature]})
+		parent = _create_transaction(TransactionType.AGGREGATE_COMPLETE.value, {'transactionsHash': 'AA' * 32, 'cosignatures': [cosignature]})
 
-		# Act + Assert:
+		# Act:
 		result = SymbolTransactionDetailView(_create_detail(parent, cosignatures=[cosignature])).to_dict(
 			NATIVE_MOSAIC_INFO, Network.TESTNET)
 
 		# Assert:
-		self.assertEqual({
+		self.assertEqual([{
 			'signer': str(Network.TESTNET.public_key_to_address(PublicKey(bytes.fromhex('02' * 32)))),
 			'signature': 'AB' * 64
-		}, result['aggregate']['cosignatures'][0])
+		}], result['cosignatures'])
 
 	def test_to_dict_rejects_cosignature_with_invalid_signature_hex(self):
 		# Arrange:
 		cosignature = {'signerPublicKey': '02' * 32, 'signature': 'bad'}
 		parent = _create_transaction(16705, {'transactionsHash': 'AA' * 32, 'cosignatures': [cosignature]})
 
-		# Act + Assert:
+		# Act:
 		with self.assertRaises(SymbolDataInvalid) as error:
 			SymbolTransactionDetailView(_create_detail(parent, cosignatures=[cosignature])).to_dict(
 				NATIVE_MOSAIC_INFO, Network.TESTNET)
-		self.assertEqual('transaction.cosignatures.signature', error.exception.field_path)
-		self.assertEqual('expected 128-character hexadecimal value', error.exception.reason)
+
+		# Assert:
+		self.assertEqual('transaction.cosignatures.signature: expected 128-character hexadecimal value', str(error.exception))
 
 	def test_to_dict_rejects_malformed_cosignature(self):
 		# Arrange:
@@ -460,7 +488,7 @@ class SymbolTransactionDetailViewTest(TestCase):  # pylint: disable=too-many-pub
 		graphic = result['graphic']['transactions'][0]
 		self.assertEqual('TABQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAY', result['detail']['address'])
 		self.assertEqual('TABQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAY', graphic['sender'])
-		self.assertEqual('TAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAI', result['info']['sender'])
+		self.assertEqual('TAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAI', result['fromAddress'])
 		self.assertEqual('TAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAI', graphic['recipient'])
 
 	def test_to_dict_preserves_exact_message_types_and_payloads(self):
@@ -785,11 +813,12 @@ class SymbolTransactionDetailViewAdditionalTest(TestCase):
 	def test_transaction_detail_rejects_an_unsupported_transaction_type(self):
 		# Arrange:
 		transaction = _create_transaction(99999, {})
-		view = SymbolTransactionDetailView(_create_detail(transaction))
+		view = SymbolTransactionDetailView(TransactionDetailRecord(None, transaction, (), (), None, {}), 'unconfirmed')
 
 		# Act + Assert:
 		with self.assertRaises(SymbolDataInvalid) as error:
-			view.to_dict(NATIVE_MOSAIC_INFO, Network.TESTNET)
+			view.to_detail_fields(NATIVE_MOSAIC_INFO, Network.TESTNET)
+
 		self.assertEqual('transaction.type', error.exception.field_path)
 		self.assertEqual('unsupported transaction type', error.exception.reason)
 
@@ -996,7 +1025,7 @@ class SymbolTransactionDetailViewAdditionalTest(TestCase):
 		result = SymbolTransactionDetailView(_create_detail(transaction)).to_dict(NATIVE_MOSAIC_INFO, Network.TESTNET)
 
 		# Assert:
-		self.assertEqual('MOSAIC_GLOBAL_RESTRICTION', result['type'])
+		self.assertEqual('MOSAIC_GLOBAL_RESTRICTION', result['transactionType'])
 		self.assertEqual({
 			'mosaicId': '0000000000000001', 'referenceMosaicId': '0000000000000000', 'mosaicAliasNames': ['current'],
 			'restrictionKey': '0000000000000002', 'previousRestrictionType': 'NONE', 'previousRestrictionValue': '3',
@@ -1055,6 +1084,22 @@ class SymbolTransactionDetailViewAdditionalTest(TestCase):
 
 		# Assert:
 		self.assertEqual('0000000000000002', result['detail']['referenceMosaicId'])
+
+	def test_to_dict_preserves_the_selected_group(self):
+		# Arrange:
+		transaction = _create_transaction(TransactionType.TRANSFER.value, {})
+		confirmed_record = _create_view_record(transaction)
+		pending_record = confirmed_record._replace(fee=None, height=0, timestamp=None)
+		cases = (('confirmed', confirmed_record), ('unconfirmed', pending_record), ('partial', pending_record))
+
+		for group, record in cases:
+			with self.subTest(group=group):
+				# Act:
+				result = SymbolTransactionDetailView(_create_detail(transaction, view=record), group).to_dict(
+					NATIVE_MOSAIC_INFO, Network.TESTNET)
+
+				# Assert:
+				self.assertEqual(group, result['group'])
 
 	def test_to_dict_includes_confirmed_bonded_hash_lock_by_aggregate_hash(self):
 		# Arrange:

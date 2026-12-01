@@ -20,12 +20,11 @@ TransactionDetailTransactionRecord = namedtuple(
 		'source_address', 'effective_fee', 'timestamp', 'deadline', 'max_fee', 'size', 'signature', 'message_type',
 		'message_payload', 'body', 'raw_payload', 'mosaics'])
 TransactionDetailRecord = namedtuple(
-	'TransactionDetailRecord', ['transaction', 'block', 'children', 'cosignatures', 'hash_lock', 'namespace_names'])
+	'TransactionDetailRecord', ['view', 'transaction', 'children', 'cosignatures', 'hash_lock', 'namespace_names'])
 TransactionDetailRelationContext = namedtuple(
 	'TransactionDetailRelationContext', ['hash_lock', 'namespace_names', 'sync_state'])
 TransactionDetailReadResult = namedtuple(
 	'TransactionDetailReadResult', ['record', 'status', 'last_synced_height', 'readable_height'])
-TransactionDetailBlockRecord = namedtuple('TransactionDetailBlockRecord', ['height', 'hash', 'timestamp', 'fee_multiplier'])
 TransactionHashLockRecord = namedtuple(
 	'TransactionHashLockRecord',
 	['hash', 'owner_address', 'mosaic_id', 'amount', 'end_height', 'status', 'divisibility', 'alias_names', 'updated_at_height'])
@@ -139,24 +138,15 @@ class SymbolTransactionDetailMixin:
 		return transaction
 
 	def _assemble_transaction_detail(self, cursor, transaction, sync_state, readable_height):
-		transaction, block, children, cosignatures, hash_lock = self._fetch_transaction_detail_structure(
+		transaction, children, cosignatures, hash_lock = self._fetch_transaction_detail_structure(
 			cursor, transaction, sync_state, readable_height)
 		namespace_names = self._fetch_transaction_detail_namespace_names(cursor, transaction, children)
 		transaction, children, hash_lock = self._fetch_transaction_detail_current_relations(
 			cursor, transaction, children, TransactionDetailRelationContext(hash_lock, namespace_names, sync_state))
-		return TransactionDetailRecord(transaction, block, children, cosignatures, hash_lock, namespace_names)
+		view = self._fetch_transaction_detail_view_record(cursor, transaction.transaction_id, sync_state)
+		return TransactionDetailRecord(view, transaction, children, cosignatures, hash_lock, namespace_names)
 
 	def _fetch_transaction_detail_structure(self, cursor, transaction, sync_state, readable_height):
-		cursor.execute(
-			'''SELECT height, hash, timestamp, fee_multiplier
-			FROM symbol_blocks WHERE height = %s''',
-			(transaction.height,))
-		block_row = cursor.fetchone()
-		if not block_row:
-			raise SymbolDataUnavailable('Symbol transaction detail data is unavailable: block is missing')
-
-		block = TransactionDetailBlockRecord(
-			height=block_row[0], hash=bytes_or_none(block_row[1]), timestamp=block_row[2], fee_multiplier=block_row[3])
 		children = self._fetch_transaction_detail_children(cursor, transaction.hash, transaction.height)
 		addresses = self._fetch_transaction_detail_addresses(cursor, (transaction, *children))
 		transaction = self._replace_transaction_detail_addresses(transaction, addresses)
@@ -188,7 +178,7 @@ class SymbolTransactionDetailMixin:
 			raise SymbolDataUnavailable('Symbol transaction detail data is unavailable: hash lock is unsafe')
 
 		hash_lock = self._fetch_transaction_detail_hash_lock(cursor, transaction, readable_height)
-		return transaction, block, tuple(children), cosignatures, hash_lock
+		return transaction, tuple(children), cosignatures, hash_lock
 
 	def _fetch_transaction_detail_current_relations(self, cursor, transaction, children, relation_context):
 		hash_lock = relation_context.hash_lock
