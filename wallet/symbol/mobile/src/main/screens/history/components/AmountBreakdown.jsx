@@ -1,6 +1,4 @@
-import { AccountBalanceRow } from '@/app/components';
-import { Sizes } from '@/app/styles';
-import { StyleSheet, View } from 'react-native';
+import { AccountBalanceRow, RowListStack } from '@/app/components';
 
 /** @typedef {import('@/app/screens/history/types/AmountBreakdown').BreakdownDisplayRow} BreakdownDisplayRow */
 
@@ -13,7 +11,7 @@ import { StyleSheet, View } from 'react-native';
  */
 export const AmountBreakdown = ({ breakdown }) => {
 	return (
-		<View style={styles.root}>
+		<RowListStack>
 			{breakdown.map(item => (
 				<AccountBalanceRow
 					key={item.account.address}
@@ -27,13 +25,6 @@ export const AmountBreakdown = ({ breakdown }) => {
 					}))}
 				/>
 			))}
-		</View>
+		</RowListStack>
 	);
 };
-
-const styles = StyleSheet.create({
-	root: {
-		gap: Sizes.Semantic.layoutSpacing.m,
-		width: '100%'
-	}
-});

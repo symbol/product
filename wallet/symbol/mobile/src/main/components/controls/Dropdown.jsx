@@ -224,7 +224,7 @@ const styles = StyleSheet.create({
 		alignItems: 'center',
 		minHeight: Sizes.Semantic.selectHeight.m,
 		paddingHorizontal: Sizes.Semantic.spacing.m,
-		paddingVertical: Sizes.Semantic.spacing.s,
+		paddingVertical: Sizes.Components.rowListStack.gap / 2,
 		borderRadius: Sizes.Semantic.borderRadius.s,
 		backgroundColor: Colors.Components.select.default.default.background
 	},

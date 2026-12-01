@@ -645,6 +645,9 @@ export const requiredStyleTokens = {
 			listItem: {
 				borderRadius: StyleTokenType.SIZE
 			},
+			rowListStack: {
+				gap: StyleTokenType.SIZE
+			},
 			settingsListItem: {
 				borderRadius: StyleTokenType.SIZE
 			},

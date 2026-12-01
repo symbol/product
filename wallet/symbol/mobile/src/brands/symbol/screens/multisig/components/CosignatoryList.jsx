@@ -1,4 +1,4 @@
-import { AccountRow, ActionRow, ButtonCircle, Stack } from '@/app/components';
+import { AccountRow, ActionRow, ButtonCircle, RowListStack } from '@/app/components';
 import { useAccountDisplayData } from '@/app/hooks';
 import React from 'react';
 import { View } from 'react-native';
@@ -30,7 +30,7 @@ export const CosignatoryList = ({
 	};
 
 	return (
-		<Stack gap="s">
+		<RowListStack>
 			{cosignatories.map((address, index) => (
 				<View key={address}>
 					<ActionRow
@@ -50,6 +50,6 @@ export const CosignatoryList = ({
 					</ActionRow>
 				</View>
 			))}
-		</Stack>
+		</RowListStack>
 	);
 };
