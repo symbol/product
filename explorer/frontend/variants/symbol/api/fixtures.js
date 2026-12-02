@@ -117,12 +117,6 @@ export const stubNamespaces = [
 	}
 ];
 
-export const stubNodes = [
-	{ balance: 0, endpoint: 'http://symbol-node-1.example:7890', finalizedHeight: 4695000, height: 4695085, mainPublicKey: 'D13199221E62A97C65EEE5E3A8799FE353D11918A003ABE3F32F79D68B94608F', name: 'Sym1', nodePublicKey: 'A0D322205AC7374AAEBD8C913AFFB4A2A316C55FC5E1CF137468F2D524398C33', roles: 255, version: '1.0.3.5' },
-	{ balance: 0, endpoint: 'http://symbol-node-2.example:7890', finalizedHeight: 4694900, height: 4695084, mainPublicKey: 'A7DA03C7ADC8AC430DA2332AD3D68C24D911C0A3E68D5A61CBF99D710DBCFEE8', name: 'Sym2', nodePublicKey: '3F04D922B36FCE9101D14D71547C3F1DA76D9271AF57902BB11E1EC53C7A0A52', roles: 255, version: '1.0.3.5' },
-	{ balance: 0, endpoint: 'http://symbol-node-3.example:7890', finalizedHeight: 4694800, height: 4695083, mainPublicKey: 'CF2105FBDE6724B3826CE70FDD15671F6FA74B6EC040AE051A1B73B68D507D07', name: 'Sym3', nodePublicKey: 'C03C3C381D2ADFE865FF2168D3BDCEE1756F14B0B57611606910514EA0801976', roles: 255, version: '1.0.3.5' }
-];
-
 export const stubAccountStats = {
 	total: 984546, harvesting: 1875, eligibleForHarvesting: 9093, top10AccountsImportance: 69.1, harvestingAccountsPercentage: 20.62,
 	importanceBreakdown: [
