@@ -1,6 +1,7 @@
 import { CosignatoryList, CosignatureCounter } from './components';
 import { useCosignatureInput, useMultisigTransaction, useMultisigTransactionState } from './hooks';
 import { createCosignatoryInputAlertData } from './utils/cosignatory-input-alert';
+import { FeeSelector } from '../../components/FeeSelector';
 import { SymbolRouter } from '../../router/SymbolRouter';
 import {
 	AccountListItem,
@@ -9,7 +10,6 @@ import {
 	ButtonPlain,
 	DialogBox,
 	Divider,
-	FeeSelector,
 	Field,
 	FlexContainer,
 	InputAddress,

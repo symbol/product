@@ -37,11 +37,6 @@ export const requiredConfigs = [
 		typeName: 'CreateWalletScreenConfig' 
 	},
 	{ 
-		path: 'config/fee-selector-config', 
-		exportName: 'feeSelectorConfig', 
-		typeName: 'FeeSelectorConfig' 
-	},
-	{ 
 		path: 'config/history-screen-config', 
 		exportName: 'historyScreenConfig', 
 		typeName: 'HistoryScreenConfig' 
@@ -70,6 +65,11 @@ export const requiredConfigs = [
 		path: 'config/send-receive-buttons-config', 
 		exportName: 'sendReceiveButtonsConfig', 
 		typeName: 'SendReceiveButtonsConfig'
+	},
+	{
+		path: 'config/send-screen-config',
+		exportName: 'sendScreenConfig',
+		typeName: 'SendScreenConfig'
 	},
 	{
 		path: 'config/settings-network-screen-config',

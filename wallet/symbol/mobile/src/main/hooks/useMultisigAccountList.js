@@ -2,14 +2,14 @@ import { useAsyncManager } from './useAsyncManager';
 import { useCallback } from 'react';
 
 /** @typedef {import('@/app/types/Wallet').MainWalletController} MainWalletController */
-/** @typedef {import('@/app/types/Account').SymbolAccountInfo} SymbolAccountInfo */
+/** @typedef {import('@/app/types/Account').AccountInfo} AccountInfo */
 
 /**
  * Return type for useMultisigAccountList hook.
  * @typedef {object} UseMultisigAccountListReturnType
  * @property {() => void} load - Fetches the latest multisig account list.
  * @property {() => void} reset - Resets the multisig account list state.
- * @property {SymbolAccountInfo[]} data - The list of multisig accounts.
+ * @property {AccountInfo[]} data - The list of multisig accounts.
  * @property {boolean} isLoading - Whether data is currently being fetched.
  */
 

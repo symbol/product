@@ -1,10 +1,10 @@
 import { SupplyDeltaView } from './components';
 import { useModifyMosaicFormState, useModifyMosaicTransaction, useMosaicInfo } from './hooks';
 import { calculateSupplyDelta, validateMosaicSupply, validateSupplyChanged } from './utils';
+import { FeeSelector } from '../../components/FeeSelector';
 import { SymbolRouter } from '../../router/SymbolRouter';
 import {
 	Divider,
-	FeeSelector,
 	Field,
 	Spacer,
 	Stack,
