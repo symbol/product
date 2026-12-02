@@ -249,7 +249,7 @@ describe('utils/fee', () => {
 		const runCalculateReservedFeeAmountTest = (description, config, expected) => {
 			it(description, () => {
 				// Act:
-				const result = calculateReservedFeeAmount(config.transactionFeeAmount, config.senderAccountInfo, networkProperties);
+				const result = calculateReservedFeeAmount(config.fees, networkProperties, config.senderAccountInfo);
 
 				// Assert:
 				expect(result).toBe(expected.feeAmount);
@@ -260,7 +260,7 @@ describe('utils/fee', () => {
 			{
 				description: 'returns transaction fee for non-multisig sender',
 				config: { 
-					transactionFeeAmount: '0.05',
+					fees: [createTransactionFee(networkProperties, '0.05')],
 					senderAccountInfo: { isMultisig: false } 
 				},
 				expected: { feeAmount: '0.05' }
@@ -268,7 +268,7 @@ describe('utils/fee', () => {
 			{
 				description: 'returns transaction fee for multisig sender without required cosignatures',
 				config: { 
-					transactionFeeAmount: '0.2', 
+					fees: [createTransactionFee(networkProperties, '0.15', '0.05')],
 					senderAccountInfo: { isMultisig: true, minApproval: 0 } 
 				},
 				expected: { feeAmount: '0.2' }
@@ -276,7 +276,7 @@ describe('utils/fee', () => {
 			{
 				description: 'returns transaction fee for multisig sender including required cosignature fees',
 				config: { 
-					transactionFeeAmount: '0.2', 
+					fees: [createTransactionFee(networkProperties, '0.15', '0.05')],
 					senderAccountInfo: { isMultisig: true, minApproval: 2 } 
 				},
 				expected: { feeAmount: '0.35' }

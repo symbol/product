@@ -67,11 +67,6 @@ export const requiredConfigs = [
 		typeName: 'SendReceiveButtonsConfig'
 	},
 	{
-		path: 'config/send-screen-config',
-		exportName: 'sendScreenConfig',
-		typeName: 'SendScreenConfig'
-	},
-	{
 		path: 'config/settings-network-screen-config',
 		exportName: 'settingsNetworkScreenConfig',
 		typeName: 'SettingsNetworkScreenConfig'

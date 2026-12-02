@@ -27,9 +27,8 @@ import {
 	filterActiveTokens,
 	getSelectedTokenPrice
 } from '@/app/screens/send/utils';
-import { formatAmountInput, validateRecipient } from '@/app/utils';
+import { calculateReservedFeeAmount, formatAmountInput, validateRecipient } from '@/app/utils';
 import { FeeSelector } from '@/brand/components/FeeSelector';
-import { sendScreenConfig } from '@/brand/config/send-screen-config';
 import React, { useEffect, useMemo } from 'react';
 import Animated, { FadeInDown, FadeOut } from 'react-native-reanimated';
 
@@ -165,13 +164,14 @@ export const Send = props => {
 		if (!transactionFees || !senderAccountInfo)
 			return null;
 
-		return sendScreenConfig.calculateReservedFeeAmount({
-			transactionFeeTiers: transactionFees,
+		return calculateReservedFeeAmount(
+			walletController.chainName,
+			transactionFees,
 			transactionSpeed,
-			senderAccountInfo,
-			networkProperties
-		});
-	}, [transactionFees, transactionSpeed, senderAccountInfo, networkProperties]);
+			networkProperties,
+			senderAccountInfo
+		);
+	}, [walletController.chainName, transactionFees, transactionSpeed, senderAccountInfo, networkProperties]);
 	const availableBalance = useMemo(
 		() => calculateTokenAvailableBalance(selectedToken, nativeTokenId, reservedFeeAmount),
 		[selectedToken, nativeTokenId, reservedFeeAmount]
