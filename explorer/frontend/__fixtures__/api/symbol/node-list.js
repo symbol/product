@@ -1,70 +1,61 @@
-// Contract-based fixture; these values were not fetched from the live Nodewatch API.
+// Captured from Nodewatch GET /api/symbol/nodes/peer on testnet, 2026-12-02.
 export const peerNodeListResponse = [
 	{
-		balance: 82375.5549761234,
-		endpoint: 'https://symbol.shizuilab.com:3001',
-		finalizedEpoch: 3020,
-		finalizedHash: 'E29E5695EB269B7DD1D76DBF05FDA1731AB24F561D2032248434FA36A27AFB4C',
-		finalizedHeight: 1486740,
-		finalizedPoint: 4,
-		geoLocation: {
-			city: 'Chiyoda',
-			continent: 'Asia',
-			country: 'Japan',
-			lat: 12,
-			lon: 15,
-			region: '13',
-			isp: 'Internet Inc.'
-		},
-		height: 1486760,
+		balance: 804048.972079,
+		endpoint: 'https://testnet2.symbol-mikun.net:3001',
+		finalizedEpoch: 5476,
+		finalizedHash: '442D78DEACEBC094FA3BFD477D9959977D15B4DBD89DF922C17A78E1F40E4C3C',
+		finalizedHeight: 3941988,
+		finalizedPoint: 43,
+		geoLocation: null,
+		height: 3942008,
 		isHealthy: true,
 		isSslEnabled: true,
-		mainPublicKey: '7dfb0d690bffa4a4979c7466c7b669ae8fbafd419daa10de948604cd9be65f0b',
-		name: 'ibone74',
-		nodePublicKey: 'd561824bd4e3053c39a8d5a4ab00583a4d99302c541f046d3a1e6ff023006d7c',
-		restVersion: '2.4.4',
+		mainPublicKey: 'D20C4BFCE4AA22D8C9FDC5952BA36F41EE2226241362A963223A077FB1942192',
+		name: 'mikun_test2',
+		nodePublicKey: '205037C8B7BAC22D2AEB1B26039F87C5293802CCFC006D74D5D99294DF548A39',
+		restVersion: '2.5.2',
 		roles: 3,
-		version: '1.0.3.5'
+		version: '1.0.3.11'
 	},
 	{
-		balance: 0,
+		balance: 83.898027,
 		endpoint: '',
-		finalizedEpoch: 0,
-		finalizedHash: null,
-		finalizedHeight: 0,
-		finalizedPoint: 0,
+		finalizedEpoch: 5430,
+		finalizedHash: 'BA484FD71340057F311191A3DD6DBA85599EE8BAED35AA4A843A9642DB68C384',
+		finalizedHeight: 3908592,
+		finalizedPoint: 26,
 		geoLocation: null,
-		height: 0,
-		isHealthy: null,
-		isSslEnabled: null,
-		mainPublicKey: 'A0AA48B6417BDB1845EB55FB0B1E13255EA8BD0D8FA29AD2D8A906E220571F21',
-		name: 'Peer without endpoint',
-		nodePublicKey: null,
-		restVersion: null,
-		roles: 1,
-		version: '0.0.0.0'
-	}
-];
-
-export const apiNodeListResponse = [
-	{
-		balance: 120000.123456,
-		endpoint: 'http://api.symbol.example:3000',
-		finalizedEpoch: 3020,
-		finalizedHash: 'E29E5695EB269B7DD1D76DBF05FDA1731AB24F561D2032248434FA36A27AFB4C',
-		finalizedHeight: 1486740,
-		finalizedPoint: 4,
-		geoLocation: null,
-		height: 1486761,
+		height: 3908606,
 		isHealthy: true,
 		isSslEnabled: false,
-		mainPublicKey: 'B26D01FC006EAC09B740A3C8F12C1055AE24AFD3268F0364C92D51800FC07361',
-		name: 'API-only node',
-		nodePublicKey: null,
-		restVersion: '2.4.4',
-		roles: 2,
-		version: '1.0.3.5'
+		mainPublicKey: '119C3736D185D00AD0CA6101E21408F009FB49B410D3B7548509BD7F2B413D8E',
+		name: '119C373',
+		nodePublicKey: '0F0D0F3C30A8357F0BD7BADE741A839A9F3AB9D5DA369430C72A8B53ADFE9267',
+		restVersion: '2.5.2',
+		roles: 3,
+		version: '1.0.3.11'
 	}
 ];
 
-export const emptyNodeListResponse = [];
+// Contract-based: no API-only node was available to capture.
+export const apiNodeListResponse = [
+	{
+		balance: 0,
+		endpoint: 'https://api-only-node.example:3001',
+		finalizedEpoch: 5476,
+		finalizedHash: '442D78DEACEBC094FA3BFD477D9959977D15B4DBD89DF922C17A78E1F40E4C3C',
+		finalizedHeight: 3941988,
+		finalizedPoint: 43,
+		geoLocation: null,
+		height: 3942008,
+		isHealthy: true,
+		isSslEnabled: true,
+		mainPublicKey: 'E594C21357928A365767BDB75549A538B885BB961C7C10D7411F643DEED50A61',
+		name: 'api-only-node',
+		nodePublicKey: 'B31F709225F5737FEFA316DDC773C71341A6B29A360D9FE84FD4A824130C9DD1',
+		restVersion: '2.5.2',
+		roles: 2,
+		version: '1.0.3.11'
+	}
+];

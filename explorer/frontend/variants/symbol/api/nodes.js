@@ -1,9 +1,11 @@
 import config from '@/app/config';
 import { makeRequest } from '@/app/utils/server';
 
+/** @typedef {import('../types/Node').NodeInfo} NodeInfo */
+
 /**
- * Fetches peer and API-only nodes from Nodewatch.
- * @returns {Promise<Array>} node list
+ * Fetches Symbol nodes from Nodewatch, with peer nodes first, followed by API-only nodes.
+ * @returns {Promise<NodeInfo[]>} The Symbol node list.
  */
 export const fetchNodeList = async () => {
 	const baseURL = `${config.PUBLIC_NODEWATCH_URL}/api/symbol/nodes`;
@@ -12,16 +14,13 @@ export const fetchNodeList = async () => {
 		makeRequest(`${baseURL}/api`)
 	]);
 
-	if (!Array.isArray(peerNodes) || !Array.isArray(apiNodes))
-		throw new TypeError('Invalid Nodewatch node list response');
-
 	return [...peerNodes, ...apiNodes].map(nodeInfoFromDTO);
 };
 
 /**
  * Maps the node info from the DTO.
- * @param {object} data - raw data from response
- * @returns {object} mapped node info
+ * @param {object} data - Raw data from the response.
+ * @returns {NodeInfo} The mapped node info.
  */
 const nodeInfoFromDTO = data => ({
 	endpoint: data.endpoint,

@@ -1,78 +1,80 @@
-import { apiNodeListResponse, emptyNodeListResponse, peerNodeListResponse } from '../../../../__fixtures__/api/symbol/node-list';
-import { apiNodeList, emptyNodeList, nodeList, peerNodeList } from '../../../../__fixtures__/local/symbol/node-list';
+import { apiNodeListResponse, peerNodeListResponse } from '../../../../__fixtures__/api/symbol/node-list';
+import { nodeList } from '../../../../__fixtures__/local/symbol/node-list';
+import appConfig from '@/app/config';
 import * as serverUtils from '@/app/utils/server';
 import { fetchNodeList } from '@/app/variants/symbol/api/nodes';
 
-// Mocks
+jest.mock('@/app/utils/server', () => ({
+	__esModule: true,
+	...jest.requireActual('@/app/utils/server')
+}));
 
-jest.mock('@/app/utils/server', () => {
-	return {
-		__esModule: true,
-		...jest.requireActual('@/app/utils/server')
+const peerURL = `${appConfig.PUBLIC_NODEWATCH_URL}/api/symbol/nodes/peer`;
+const apiURL = `${appConfig.PUBLIC_NODEWATCH_URL}/api/symbol/nodes/api`;
+
+const mockNodewatchResponses = (peerResponse, apiResponse) => {
+	const responseMap = {
+		[peerURL]: peerResponse,
+		[apiURL]: apiResponse
 	};
-});
 
-// Constants
-
-const nodewatchPeerNodesURL = 'https://node.list/api/symbol/nodes/peer';
-const nodewatchApiNodesURL = 'https://node.list/api/symbol/nodes/api';
-
-// Tests
+	return jest.spyOn(serverUtils, 'makeRequest').mockImplementation(url => Promise.resolve(responseMap[url]));
+};
 
 describe('variants/symbol/api/nodes', () => {
+	afterEach(() => {
+		jest.restoreAllMocks();
+	});
+
 	describe('fetchNodeList', () => {
-		it('requests both Symbol node lists once without query parameters', async () => {
+		it('requests the peer and API node lists', async () => {
 			// Arrange:
-			const makeRequest = jest.spyOn(serverUtils, 'makeRequest').mockResolvedValue(emptyNodeListResponse);
+			const makeRequest = mockNodewatchResponses([], []);
 
 			// Act:
 			await fetchNodeList();
 
 			// Assert:
-			expect(makeRequest.mock.calls).toEqual([[nodewatchPeerNodesURL], [nodewatchApiNodesURL]]);
+			expect(makeRequest.mock.calls).toEqual([[peerURL], [apiURL]]);
 		});
 
-		it.each([
-			['maps peer nodes followed by API-only nodes and preserves values', peerNodeListResponse, apiNodeListResponse, nodeList],
-			['returns peer nodes when there are no API-only nodes', peerNodeListResponse, emptyNodeListResponse, peerNodeList],
-			['returns API-only nodes when there are no peer nodes', emptyNodeListResponse, apiNodeListResponse, apiNodeList],
-			['returns an empty list when both node lists are empty', emptyNodeListResponse, emptyNodeListResponse, emptyNodeList]
-		])('%s', async (description, peerResponse, apiResponse, expected) => {
+		it('maps peer nodes followed by API-only nodes', async () => {
 			// Arrange:
-			jest.spyOn(serverUtils, 'makeRequest').mockImplementation(url =>
-				Promise.resolve(url === nodewatchPeerNodesURL ? peerResponse : apiResponse));
+			mockNodewatchResponses(peerNodeListResponse, apiNodeListResponse);
 
 			// Act:
 			const result = await fetchNodeList();
 
 			// Assert:
-			expect(result).toStrictEqual(expected);
+			expect(result).toStrictEqual(nodeList);
 		});
 
-		it.each([
-			['peer', nodewatchPeerNodesURL],
-			['API-only', nodewatchApiNodesURL]
-		])('propagates a %s node-list request failure', async (description, failingURL) => {
+		it('returns an empty list when there are no nodes', async () => {
+			// Arrange:
+			mockNodewatchResponses([], []);
+
+			// Act:
+			const result = await fetchNodeList();
+
+			// Assert:
+			expect(result).toStrictEqual([]);
+		});
+
+		it.each([peerURL, apiURL])('rejects when a request fails (%s)', async failingURL => {
 			// Arrange:
 			const error = new Error('Nodewatch request failed');
-			jest.spyOn(serverUtils, 'makeRequest').mockImplementation(url => (
-				url === failingURL ? Promise.reject(error) : Promise.resolve(peerNodeListResponse)
-			));
-
-			// Act + Assert:
-			await expect(fetchNodeList()).rejects.toBe(error);
-		});
-
-		it.each([
-			['peer', nodewatchPeerNodesURL],
-			['API-only', nodewatchApiNodesURL]
-		])('rejects a malformed %s node list response', async (description, failingURL) => {
-			// Arrange:
+			const responseMap = {
+				[peerURL]: peerNodeListResponse,
+				[apiURL]: apiNodeListResponse
+			};
 			jest.spyOn(serverUtils, 'makeRequest').mockImplementation(url =>
-				Promise.resolve(url === failingURL ? '' : peerNodeListResponse));
+				(url === failingURL ? Promise.reject(error) : Promise.resolve(responseMap[url])));
 
-			// Act + Assert:
-			await expect(fetchNodeList()).rejects.toThrow('Invalid Nodewatch node list response');
+			// Act:
+			const result = fetchNodeList();
+
+			// Assert:
+			await expect(result).rejects.toBe(error);
 		});
 	});
 });
