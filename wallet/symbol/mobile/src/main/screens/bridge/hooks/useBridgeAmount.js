@@ -1,4 +1,4 @@
-import { formatAmountInput, getAvailableBalance } from '@/app/utils';
+import { formatAmountInput, getAvailableBalance, getTotalFeeAmount } from '@/app/utils';
 import { useState } from 'react';
 
 /** @typedef {import('@/app/screens/bridge/types/Bridge').StepFees} StepFees */
@@ -45,7 +45,7 @@ const calculateAvailableBalance = (source, stepFees, transactionFeeTierLevel) =>
 	if (!feeTiers.length)
 		return '0';
 
-	return getAvailableBalance(source.token, nativeCurrencyId, feeTiers, transactionFeeTierLevel);
+	return getAvailableBalance(source.token, nativeCurrencyId, getTotalFeeAmount(feeTiers, transactionFeeTierLevel));
 };
 
 /**

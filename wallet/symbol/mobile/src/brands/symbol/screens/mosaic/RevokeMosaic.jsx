@@ -7,10 +7,10 @@ import {
 	useRevokeMosaicTransaction
 } from './hooks';
 import { createNoHoldersAlertData, getPaddedSupplyText } from './utils';
+import { FeeSelector } from '../../components/FeeSelector';
 import { SymbolRouter } from '../../router/SymbolRouter';
 import {
 	Alert,
-	FeeSelector,
 	Field,
 	InputAmount,
 	Spacer,

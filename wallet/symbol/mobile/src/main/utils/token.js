@@ -74,11 +74,10 @@ export const getTotalFeeAmount = (transactionFeeTiers, speed) => {
  * Calculates the available balance for a token after accounting for transaction fees.
  * @param {import('wallet-common-core/src/types/Token').Token} token - The token with amount (balance).
  * @param {string} nativeTokenId - The native currency token ID of the blockchain.
- * @param {import('wallet-common-core/src/types/Transaction').TransactionFeeTiers[]} transactionFeeTiers - Array of transaction fee tiers.
- * @param {import('wallet-common-core/src/types/Transaction').TransactionFeeTierLevel} speed - The selected transaction speed.
+ * @param {string} feeAmount - The fee amount to deduct from the balance.
  * @returns {string} The available balance as a string.
  */
-export const getAvailableBalance = (token, nativeTokenId, transactionFeeTiers, speed) => {
+export const getAvailableBalance = (token, nativeTokenId, feeAmount) => {
 	const isNativeCurrencyToken = token.id === nativeTokenId;
 	const tokenTotalBalance = token.amount || '0';
 
@@ -87,11 +86,10 @@ export const getAvailableBalance = (token, nativeTokenId, transactionFeeTiers, s
 		return tokenTotalBalance;
 
 	const divisibility = token.divisibility || 0;
-	const totalFee = getTotalFeeAmount(transactionFeeTiers, speed);
 
 	return safeOperationWithRelativeAmounts(
 		divisibility,
-		[tokenTotalBalance, totalFee],
+		[tokenTotalBalance, feeAmount],
 		(balance, fee) => (balance > fee ? balance - fee : 0n)
 	);
 };
