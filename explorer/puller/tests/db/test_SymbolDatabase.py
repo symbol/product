@@ -102,6 +102,11 @@ TRANSACTION_MOSAIC_LIST_ORDER_INDEX = (
 	'(mosaic_id, role, height DESC, transaction_id DESC) INCLUDE ("position")'
 )
 BLOCK_STORAGE_PARAMETERS = ['autovacuum_vacuum_insert_threshold=20000', 'autovacuum_vacuum_insert_scale_factor=0']
+BLOCK_TRANSACTION_STATISTICS_INDEX = (
+	'idx_symbol_blocks_tx_statistics_cover',
+	'CREATE INDEX idx_symbol_blocks_tx_statistics_cover ON public.symbol_blocks USING btree (height) '
+	'INCLUDE ("timestamp", transactions_count, total_transactions_count)'
+)
 
 
 def _expected_account_refresh_state(**overrides):
@@ -3464,6 +3469,20 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 			('symbol_sync_state_status', 'unhealthy')
 		], enum_values)
 
+	@staticmethod
+	def _fetch_block_transaction_statistics_index(database):
+		cursor = database.connection.cursor()
+		cursor.execute(
+			'''
+			SELECT indexname, indexdef
+			FROM pg_indexes
+			WHERE schemaname = 'public'
+				AND indexname = 'idx_symbol_blocks_tx_statistics_cover'
+			'''
+		)
+
+		return cursor.fetchall()
+
 	def test_create_tables_creates_symbol_block_indexes(self):
 		# Arrange:
 		database = self._create_uninitialized_database()
@@ -3487,6 +3506,7 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 		self.assertIn('idx_symbol_blocks_height_desc', indexes)
 		self.assertIn('idx_symbol_blocks_signer_address', indexes)
 		self.assertIn('idx_symbol_blocks_timestamp', indexes)
+		self.assertIn('idx_symbol_blocks_tx_statistics_cover', indexes)
 
 	@staticmethod
 	def _fetch_block_beneficiary_index(database):
@@ -3529,6 +3549,39 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 
 		# Assert:
 		self.assertEqual([BLOCK_BENEFICIARY_INDEX], self._fetch_block_beneficiary_index(database))
+
+	def test_create_tables_creates_block_transaction_statistics_index_with_expected_definition(self):
+		# Arrange:
+		database = self._create_uninitialized_database()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		self.assertEqual([BLOCK_TRANSACTION_STATISTICS_INDEX], self._fetch_block_transaction_statistics_index(database))
+
+	def test_create_tables_adds_missing_block_transaction_statistics_index(self):
+		# Arrange:
+		database = self._create_database()
+		cursor = database.connection.cursor()
+		cursor.execute('DROP INDEX idx_symbol_blocks_tx_statistics_cover')
+		database.connection.commit()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		self.assertEqual([BLOCK_TRANSACTION_STATISTICS_INDEX], self._fetch_block_transaction_statistics_index(database))
+
+	def test_create_tables_preserves_block_transaction_statistics_index_when_run_again(self):
+		# Arrange:
+		database = self._create_database()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		self.assertEqual([BLOCK_TRANSACTION_STATISTICS_INDEX], self._fetch_block_transaction_statistics_index(database))
 
 	def test_create_tables_declares_block_autovacuum_insert_settings(self):
 		# Arrange:

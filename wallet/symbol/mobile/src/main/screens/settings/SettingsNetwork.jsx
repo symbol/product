@@ -5,7 +5,6 @@ import { useAsyncManager, useProp, useWalletController } from '@/app/hooks';
 import { $t } from '@/app/localization';
 import { settingsNetworkScreenConfig } from '@/brand/config/settings-network-screen-config';
 import { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { createNetworkMap } from 'wallet-common-core';
 
@@ -117,11 +116,7 @@ export const SettingsNetwork = () => {
 									style={tableStyle}
 								/>
 							</Animated.View>
-							{isConnectingToNode && (
-								<View style={styles.tableLoadingContainer}>
-									<LoadingIndicator size="lg" />
-								</View>
-							)}
+							{isConnectingToNode && <LoadingIndicator size="lg" />}
 						</Spacer>
 					</Card>
 				</Stack>
@@ -129,15 +124,3 @@ export const SettingsNetwork = () => {
 		</Screen>
 	);
 };
-
-const styles = StyleSheet.create({
-	tableLoadingContainer: {
-		position: 'absolute',
-		top: 0,
-		left: 0,
-		width: '100%',
-		height: '100%',
-		justifyContent: 'center',
-		alignItems: 'center'
-	}
-});

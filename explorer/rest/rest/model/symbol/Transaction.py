@@ -13,8 +13,8 @@ from symbolchain.sc import (
 )
 from symbolchain.symbol.Network import Address
 
-from rest.model.format import format_timestamp
 from rest.model.symbol.format import format_amount, to_hex_or_none
+from rest.model.symbol.TransactionView import SymbolTransactionView
 from rest.model.symbol.validation import UINT64_MAX, SymbolDataInvalid
 
 # Symbol source client/catapult/plugins/txes/mosaic/src/model/MosaicFlags.h at
@@ -157,12 +157,6 @@ def _create_mosaic(mosaic, native_mosaic_info):
 class SymbolTransactionDetailView:
 	"""Formats confirmed, unconfirmed, and partial transaction detail DTOs."""
 
-	TOP_LEVEL_KEYS = (
-		'hash', 'isEmbedded', 'aggregateHash', 'embeddedIndex', 'group', 'type', 'version', 'info', 'detail',
-		'aggregate', 'hashLock', 'graphic')
-	INFO_KEYS = (
-		'height', 'timestamp', 'fee', 'value', 'amount', 'maxFee', 'deadline', 'sender', 'recipient',
-		'signerPublicKey', 'signature', 'size', 'block')
 	TRANSACTION_DETAIL_HANDLERS = {
 		TransactionType.TRANSFER.value: '_transfer_detail',
 		TransactionType.AGGREGATE_COMPLETE.value: '_aggregate_detail',
@@ -198,92 +192,37 @@ class SymbolTransactionDetailView:
 	def to_dict(self, native_mosaic_info, network):
 		"""Returns the exact transaction detail envelope for the selected group."""
 
+		result = SymbolTransactionView(self.detail.view).to_dict()
+		result.update(self.to_detail_fields(native_mosaic_info, network))
+		return result
+
+	def to_detail_fields(self, native_mosaic_info, network):
+		"""Formats the Symbol detail fields, which Node backing validates before caching."""
+
 		transaction = self.detail.transaction
-		is_aggregate = is_aggregate_transaction_type(transaction.transaction_type)
-		result = self._to_item(transaction, native_mosaic_info, network, include_envelope=True)
-		if is_aggregate:
-			children = [
-				self._to_item(child, native_mosaic_info, network, include_envelope=False)
+		graphic_item = self._format_graphic_item(transaction, native_mosaic_info, network)
+		cosignatures = None
+		graphic_transactions = [graphic_item]
+		if is_aggregate_transaction_type(transaction.transaction_type):
+			graphic_transactions = [
+				self._format_graphic_item(child, native_mosaic_info, network)
 				for child in self.detail.children
 			]
-			result['aggregate'] = {
-				'hash': to_hex_or_none(transaction.hash),
-				'embeddedTransactions': children,
-				'cosignatures': [self._cosignature(item, network) for item in self.detail.cosignatures]
-			}
-			graphic_transactions = [child['graphic'] for child in children]
-		else:
-			graphic_transactions = [result['graphic']]
+			cosignatures = [self._cosignature(item, network) for item in self.detail.cosignatures]
 
-		result['hashLock'] = self._hash_lock(native_mosaic_info)
-		result['graphic'] = {'transactions': graphic_transactions}
-		return {key: result[key] for key in self.TOP_LEVEL_KEYS}
-
-	def _to_item(self, transaction, native_mosaic_info, network, include_envelope):
-		is_embedded = transaction.is_embedded
-		is_pending = self.group != 'confirmed'
-		transaction_type = self._transaction_type(transaction.transaction_type)
-		value = [_create_mosaic(mosaic, native_mosaic_info) for mosaic in transaction.mosaics if mosaic.role != 'metadata_target']
-		info = {
-			'height': transaction.height,
-			'timestamp': None if is_pending else format_timestamp(self.detail.block.timestamp if is_embedded else transaction.timestamp),
-			'fee': None if is_pending or is_embedded else format_amount(transaction.effective_fee, native_mosaic_info.divisibility),
-			'value': None if is_pending else value,
-			'amount': None if is_pending else self._native_transfer_amount(transaction, native_mosaic_info),
-			'maxFee': None if is_embedded else format_amount(transaction.max_fee, native_mosaic_info.divisibility),
-			'deadline': None if is_embedded else format_timestamp(transaction.deadline),
-			'sender': _address_value(transaction.signer_address),
-			'recipient': _address_value(transaction.recipient_address),
-			'signerPublicKey': to_hex_or_none(transaction.signer_public_key),
-			'signature': None if is_embedded else _hex_or_none(transaction.signature),
-			'size': None if is_embedded else transaction.size,
-			'block': None if self.detail.block is None else self._block()
-		}
-
-		detail = self._transaction_detail(transaction, native_mosaic_info, network)
-		item = {
-			'hash': None if is_embedded else to_hex_or_none(transaction.hash),
-			'isEmbedded': is_embedded,
-			'aggregateHash': to_hex_or_none(transaction.aggregate_hash) if is_embedded else None,
-			'embeddedIndex': transaction.embedded_index if is_embedded else None,
-			'group': self.group,
-			'type': transaction_type.name,
-			'version': transaction.version,
-			'info': {key: info[key] for key in self.INFO_KEYS},
-			'detail': detail,
-			'graphic': self._graphic_item(transaction, detail)
-		}
-		if include_envelope:
-			item['aggregate'] = None
-			item['hashLock'] = None
-
-		return item
-
-	@staticmethod
-	def _transaction_type(value):
-		try:
-			return TransactionType(value)
-		except (ValueError, TypeError):
-			raise SymbolDataInvalid('transaction.type', 'unsupported transaction type') from None
-
-	def _block(self):
-		block = self.detail.block
 		return {
-			'height': block.height,
-			'hash': to_hex_or_none(block.hash),
-			'timestamp': format_timestamp(block.timestamp),
-			'feeMultiplier': block.fee_multiplier
+			'group': self.group,
+			'cosignatures': cosignatures,
+			'hashLock': self._hash_lock(native_mosaic_info),
+			'detail': graphic_item['detail'],
+			'graphic': {'transactions': graphic_transactions}
 		}
 
-	@staticmethod
-	def _native_transfer_amount(transaction, native_mosaic_info):
-		if is_aggregate_transaction_type(transaction.transaction_type):
-			return 0
+	def _format_graphic_item(self, transaction, native_mosaic_info, network):
+		if transaction.transaction_type not in self.TRANSACTION_DETAIL_HANDLERS:
+			raise SymbolDataInvalid('transaction.type', 'unsupported transaction type')
 
-		return sum(
-			format_amount(mosaic.amount, native_mosaic_info.divisibility)
-			for mosaic in transaction.mosaics
-			if mosaic.role == 'transfer' and normalize_mosaic_id(mosaic.mosaic_id) == native_mosaic_info.id)
+		return self._graphic_item(transaction, self._transaction_detail(transaction, native_mosaic_info, network))
 
 	def _transaction_detail(self, transaction, native_mosaic_info, network):
 		if not isinstance(transaction.body, Mapping):

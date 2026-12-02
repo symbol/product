@@ -375,7 +375,7 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 
 		return False
 
-	def get_transactions(self, query):  # pylint: disable=too-many-locals
+	def get_transactions(self, query):
 		"""Gets a confirmed transaction page and its display relations from one database snapshot."""
 
 		with self.connection() as connection:
@@ -391,29 +391,7 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 				if not transaction_rows:
 					return []
 
-				aggregate_hashes = [bytes(row[1]) for row in transaction_rows if not row[2] and row[6] in AGGREGATE_TYPE_IDS]
-				embedded_transaction_rows = self._fetch_embedded_transactions(cursor, aggregate_hashes)
-
-				all_rows_by_id_map = {row[0]: row for row in (*transaction_rows, *embedded_transaction_rows)}
-				mosaics_by_transaction_map = self._fetch_transaction_mosaics(
-					cursor, list(all_rows_by_id_map), sync_state)
-				records_by_id_map = {
-					row[0]: create_confirmed_record(row, tuple(mosaics_by_transaction_map[row[0]]), self.native_mosaic_info)
-					for row in all_rows_by_id_map.values()
-				}
-
-				embedded_transactions_by_hash_map = {}
-				for row in embedded_transaction_rows:
-					record = records_by_id_map[row[0]]
-					embedded_transactions_by_hash_map.setdefault(record.aggregate_hash, []).append(record)
-
-				transactions = []
-				for row in transaction_rows:
-					record = records_by_id_map[row[0]]
-					embedded_records = embedded_transactions_by_hash_map.get(record.transaction_hash)
-					transactions.append(record._replace(embedded_transactions=tuple(embedded_records)) if embedded_records else record)
-
-				return transactions
+				return self._create_transaction_view_records(cursor, transaction_rows, sync_state)
 
 	def get_transaction_statistics(self, cache=None):
 		"""Gets statistics, validating publication before cache lookup in the aggregation snapshot."""
@@ -1006,7 +984,7 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 		last_synced_height = sync_state['last_synced_height']
 		relation_filter = SymbolDatabase._create_transaction_relation_filter(query)
 		if relation_filter:
-			relation_table, relation_clause, duplicate_clause, relation_value = relation_filter
+			relation_table, relation_clause, duplicate_clause, relation_values = relation_filter
 			# Walk the relation's (key, height) index and keep one relation row per transaction.
 			# NOT EXISTS keeps the index order; DISTINCT ON sorts every row of the key on PostgreSQL 15.
 			# Relation rows store their transaction's height, so ordering by them keeps the list order.
@@ -1020,7 +998,7 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 				ORDER BY relations.height DESC, relations.transaction_id DESC
 				LIMIT %s OFFSET %s
 				''',
-				(relation_value, last_synced_height, query.limit, query.offset))
+				(*relation_values, last_synced_height, query.limit, query.offset))
 		else:
 			transaction_types = sorted(set(query.transaction_types))
 			where_clauses, parameters = SymbolDatabase._create_transaction_filter(query, last_synced_height, transaction_types)
@@ -1053,6 +1031,43 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 				'Symbol transaction data is unavailable: confirmed top-level effective fee is missing')
 
 		return transaction_rows
+
+	def _fetch_transaction_detail_view_record(self, cursor, transaction_id, sync_state):
+		"""Builds the list-format record for the candidate already selected in this snapshot."""
+
+		cursor.execute(
+			f'''SELECT {TRANSACTION_COLUMNS}
+			FROM symbol_transactions AS transactions
+			WHERE transactions.id = %s''',
+			(transaction_id,))
+		return self._create_transaction_view_records(cursor, [cursor.fetchone()], sync_state)[0]
+
+	def _create_transaction_view_records(self, cursor, transaction_rows, sync_state):
+		"""Builds top-level TransactionViewRecords with nested embedded records."""
+
+		aggregate_hashes = [bytes(row[1]) for row in transaction_rows if not row[2] and row[6] in AGGREGATE_TYPE_IDS]
+		embedded_transaction_rows = self._fetch_embedded_transactions(cursor, aggregate_hashes)
+
+		all_rows_by_id_map = {row[0]: row for row in (*transaction_rows, *embedded_transaction_rows)}
+		mosaics_by_transaction_map = self._fetch_transaction_mosaics(
+			cursor, list(all_rows_by_id_map), sync_state)
+		records_by_id_map = {
+			row[0]: create_confirmed_record(row, tuple(mosaics_by_transaction_map[row[0]]), self.native_mosaic_info)
+			for row in all_rows_by_id_map.values()
+		}
+
+		embedded_transactions_by_hash_map = {}
+		for row in embedded_transaction_rows:
+			record = records_by_id_map[row[0]]
+			embedded_transactions_by_hash_map.setdefault(record.aggregate_hash, []).append(record)
+
+		transactions = []
+		for row in transaction_rows:
+			record = records_by_id_map[row[0]]
+			embedded_records = embedded_transactions_by_hash_map.get(record.transaction_hash)
+			transactions.append(record._replace(embedded_transactions=tuple(embedded_records)) if embedded_records else record)
+
+		return transactions
 
 	@staticmethod
 	def _fetch_embedded_transactions(cursor, aggregate_hashes):
@@ -1105,28 +1120,39 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 
 	@staticmethod
 	def _create_transaction_relation_filter(query):
-		"""Returns the relation table, key clause, duplicate clause and key value when an address or transfer Mosaic is the only filter."""
+		"""Returns the relation table, key clause, duplicate clause and key values when only address and/or transfer Mosaic filters are set."""
 
 		# With another filter, EXISTS lets PostgreSQL start from whichever index is more selective.
 		other_filters = (query.height, query.sender_address, query.signer_public_key, query.recipient_address)
 		if query.transaction_types or any(value is not None for value in other_filters):
 			return None
 
-		if query.address is not None and query.transfer_mosaic_id is None:
+		if query.address is not None:
+			relation_clause = 'relations.address = %s'
+			relation_values = [query.address]
+			if query.transfer_mosaic_id is not None:
+				# Walk the address relation in list order and check the transfer Mosaic of each row's transaction.
+				relation_clause += ''' AND EXISTS (
+					SELECT 1 FROM symbol_transaction_mosaics AS transfer_mosaics
+					WHERE transfer_mosaics.transaction_id = relations.transaction_id
+						AND transfer_mosaics.mosaic_id = %s
+						AND transfer_mosaics.role = 'transfer'::symbol_transaction_mosaic_role)'''
+				relation_values.append(query.transfer_mosaic_id)
+
 			return (
 				'symbol_transaction_addresses',
-				'relations.address = %s',
+				relation_clause,
 				'duplicates.transaction_id = relations.transaction_id AND duplicates.address = relations.address'
 				' AND duplicates.role < relations.role',
-				query.address)
+				relation_values)
 
-		if query.transfer_mosaic_id is not None and query.address is None:
+		if query.transfer_mosaic_id is not None:
 			return (
 				'symbol_transaction_mosaics',
 				"relations.mosaic_id = %s AND relations.role = 'transfer'::symbol_transaction_mosaic_role",
 				'duplicates.transaction_id = relations.transaction_id AND duplicates.mosaic_id = relations.mosaic_id'
 				' AND duplicates.role = relations.role AND duplicates.position < relations.position',
-				query.transfer_mosaic_id)
+				[query.transfer_mosaic_id])
 
 		return None
 

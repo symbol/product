@@ -1,4 +1,14 @@
-import { AccountRow, BooleanView, CopyButtonContainer, Field, MessageView, Stack, StyledText, TokenBalanceRow } from '@/app/components';
+import {
+	AccountRow,
+	BooleanView,
+	CopyButtonContainer,
+	Field,
+	MessageView,
+	RowListStack,
+	Stack,
+	StyledText,
+	TokenBalanceRow
+} from '@/app/components';
 import { useAccountDisplayData, useTokenDisplayData } from '@/app/hooks';
 import { getTransactionTypeInfo } from '@/app/lib/transaction';
 import { $t } from '@/app/localization';
@@ -68,14 +78,18 @@ const renderRowValue = (row, accountsDisplayMap, tokensDisplayMap, translate, ch
 	const isArrayValue = Array.isArray(row.value);
 
 	if (isArrayValue && row.value.length > 0) {
-		return row.value.map((value, index) => renderRowValue(
-			{ ...row, value },
-			accountsDisplayMap,
-			tokensDisplayMap,
-			translate,
-			chainName,
-			`${row.title}-${index}`
-		));
+		return (
+			<RowListStack key={key}>
+				{row.value.map((value, index) => renderRowValue(
+					{ ...row, value },
+					accountsDisplayMap,
+					tokensDisplayMap,
+					translate,
+					chainName,
+					`${row.title}-${index}`
+				))}
+			</RowListStack>
+		);
 	}
 	else if (isArrayValue) {
 		return <StyledText key={key}>-</StyledText>;

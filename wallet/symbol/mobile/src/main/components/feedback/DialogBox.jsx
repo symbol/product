@@ -1,4 +1,4 @@
-import { StyledText, TextBox } from '@/app/components';
+import { KeyboardAvoidingContainer, StyledText, TextBox } from '@/app/components';
 import { useValidation } from '@/app/hooks';
 import { PlatformUtils } from '@/app/lib/platform/PlatformUtils';
 import { $t } from '@/app/localization';
@@ -149,42 +149,44 @@ export const DialogBox = props => {
 			onRequestClose={onCancel}
 		>
 			<View style={styles.overlay}>
-				<SafeAreaView style={styles.safeArea}>
-					<View style={[styles.modal, style]}>
-						<View style={[styles.content, contentContainerStyle]}>
-							<StyledText type="title">
-								{title}
-							</StyledText>
-							{!!text && !isPrompt && (
-								<StyledText type="body">
-									{text}
+				<KeyboardAvoidingContainer style={styles.keyboardContainer}>
+					<SafeAreaView style={styles.safeArea}>
+						<View style={[styles.modal, style]}>
+							<View style={[styles.content, contentContainerStyle]}>
+								<StyledText type="title">
+									{title}
 								</StyledText>
-							)}
-							<ScrollView style={styles.scrollArea}>
-								{children}
-							</ScrollView>
-							{isPrompt && (
-								<TextBox
-									label={text}
-									errorMessage={promptErrorMessage}
-									value={promptValue}
-									onChange={setPromptValue}
-								/>
-							)}
+								{!!text && !isPrompt && (
+									<StyledText type="body">
+										{text}
+									</StyledText>
+								)}
+								<ScrollView style={styles.scrollArea}>
+									{children}
+								</ScrollView>
+								{isPrompt && (
+									<TextBox
+										label={text}
+										errorMessage={promptErrorMessage}
+										value={promptValue}
+										onChange={setPromptValue}
+									/>
+								)}
+							</View>
+							<View style={styles.buttonContainer}>
+								{buttons.map((button, index) => (
+									<DialogButton
+										key={`dialog-btn-${index}`}
+										isDisabled={isDisabled && button.type !== 'cancel'}
+										type={button.type}
+										variant={button.variant}
+										onPress={button.handler}
+									/>
+								))}
+							</View>
 						</View>
-						<View style={styles.buttonContainer}>
-							{buttons.map((button, index) => (
-								<DialogButton
-									key={`dialog-btn-${index}`}
-									isDisabled={isDisabled && button.type !== 'cancel'}
-									type={button.type}
-									variant={button.variant}
-									onPress={button.handler}
-								/>
-							))}
-						</View>
-					</View>
-				</SafeAreaView>
+					</SafeAreaView>
+				</KeyboardAvoidingContainer>
 			</View>
 		</Modal>
 	);
@@ -199,6 +201,9 @@ const styles = StyleSheet.create({
 		top: 0,
 		backgroundColor: Colors.Semantic.overlay.primary.default,
 		padding: Sizes.Semantic.layoutPadding.m
+	},
+	keyboardContainer: {
+		flex: 1
 	},
 	safeArea: {
 		flex: 1,
