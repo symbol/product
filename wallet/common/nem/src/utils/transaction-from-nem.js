@@ -243,6 +243,7 @@ const cosignatureTransactionFromNem = (transaction, config) => {
 
 const multisigTransactionFromNem = (transaction, config) => {
 	const baseTransaction = baseTransactionFromNem(transaction, config);
+	const { divisibility } = config.networkProperties.networkCurrency;
 	const innerTransaction = transaction.innerTransaction
 		? transactionFromNem(transaction.innerTransaction, { ...config, isEmbedded: true })
 		: null;
@@ -254,6 +255,11 @@ const multisigTransactionFromNem = (transaction, config) => {
 
 	return {
 		...baseTransaction,
+		fee: createTransactionFee(
+			config.networkProperties,
+			absoluteToRelativeAmount(Number(transaction.fee.value), divisibility),
+			absoluteToRelativeAmount(Number(transaction.innerTransaction.fee.value), divisibility)
+		),
 		innerTransaction,
 		innerTransactions: innerTransaction ? [innerTransaction] : [],
 		recipientAddress: innerTransaction?.recipientAddress || null,

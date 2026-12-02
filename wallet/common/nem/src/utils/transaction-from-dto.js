@@ -200,6 +200,7 @@ const transferTransactionFromDTO = (transactionDTO, config) => {
 const multisigTransactionFromDTO = (transactionDTO, config) => {
 	const { transaction, meta } = transactionDTO;
 	const { networkProperties } = config;
+	const { divisibility } = networkProperties.networkCurrency;
 	const baseTransaction = baseTransactionFromDTO(transactionDTO, config);
 	const innerTransactionHash = meta?.innerHash?.data ?? meta?.data ?? null;
 
@@ -219,6 +220,11 @@ const multisigTransactionFromDTO = (transactionDTO, config) => {
 
 	return {
 		...baseTransaction,
+		fee: createTransactionFee(
+			networkProperties,
+			absoluteToRelativeAmount(transaction.fee, divisibility),
+			absoluteToRelativeAmount(transaction.otherTrans.fee, divisibility)
+		),
 		innerTransactionHash,
 		multisigAddress: innerTransaction?.signerAddress ?? null,
 		innerTransaction,

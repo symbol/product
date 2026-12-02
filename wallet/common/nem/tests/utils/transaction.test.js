@@ -54,7 +54,11 @@ const signableTransfer = {
 	recipientAddress: recipientAccount.address,
 	tokens: [{ id: 'nem.xem', name: 'XEM', amount: '10', divisibility: 6 }],
 	message: null,
-	fee: { token: { amount: '0.1', divisibility: 6, id: 'nem.xem', name: 'XEM' } },
+	fee: {
+		token: { amount: '0.1', divisibility: 6, id: 'nem.xem', name: 'XEM' },
+		transactionFee: '0.1',
+		innerTransactionFee: null
+	},
 	deadline: createDeadline(NETWORK_TIME)
 };
 
