@@ -140,3 +140,15 @@ export const createTransactionFeeTiers = (networkProperties, gasLimit) => {
 		fast: createFee(transactionFees.fast, gasLimit, networkCurrency)
 	};
 };
+
+/**
+ * Calculates the expected total fee amount needed to complete the transaction operation.
+ * @param {TransactionFee[]} fees - The fee of each transaction to send.
+ * @returns {string} The relative fee amount.
+ */
+export const calculateReservedFeeAmount = fees =>
+	safeOperationWithRelativeAmounts(
+		fees[0].token.divisibility,
+		fees.map(fee => fee.token.amount),
+		(...amounts) => amounts.reduce((sum, amount) => sum + amount, 0n)
+	);

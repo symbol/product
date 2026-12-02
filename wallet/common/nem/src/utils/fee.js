@@ -143,23 +143,25 @@ export const calculateCosignatureFee = (cosignatureCount, networkProperties) => 
 };
 
 /**
- * Calculates the fee amount a transaction sender must keep, including the cosignature fees of a multisig sender.
- * @param {string} transactionFeeAmount - The fee amount of the transaction. Relative amount.
+ * Calculates the expected total fee amount needed to complete the transaction operation.
+ * @param {TransactionFeeTier[]} fees - The fee of each transaction to send.
+ * @param {NetworkProperties} networkProperties - The network properties.
  * @param {AccountInfo} senderAccountInfo - The account info of the transaction sender. 
  * In case of a multisig transaction this is sender of an inner transaction, not the wrapper.
- * @param {NetworkProperties} networkProperties - The network properties.
  * @returns {string} The relative fee amount.
  */
-export const calculateReservedFeeAmount = (transactionFeeAmount, senderAccountInfo, networkProperties) => {
-	if (!senderAccountInfo.isMultisig)
-		return transactionFeeAmount;
-
-	const cosignatureCount = senderAccountInfo.minApproval === 0 ? 0 : senderAccountInfo.minApproval - 1;
+export const calculateReservedFeeAmount = (fees, networkProperties, senderAccountInfo) => {
+	const cosignatureCount = !senderAccountInfo.isMultisig || senderAccountInfo.minApproval === 0
+		? 0
+		: senderAccountInfo.minApproval - 1;
 	const cosignatureFeeAmount = calculateCosignatureFee(cosignatureCount, networkProperties);
+	const feeAmounts = fees.flatMap(fee => [fee.transactionFee, fee.innerTransactionFee ?? '0', cosignatureFeeAmount]);
 
+	// For multisig transaction: wrapper + inner + required cosignatures.
+	// For the rest: transaction fee.
 	return safeOperationWithRelativeAmounts(
 		networkProperties.networkCurrency.divisibility,
-		[transactionFeeAmount, cosignatureFeeAmount],
-		(transactionFee, cosignatureFee) => transactionFee + cosignatureFee
+		feeAmounts,
+		(...amounts) => amounts.reduce((sum, amount) => sum + amount, 0n)
 	);
 };

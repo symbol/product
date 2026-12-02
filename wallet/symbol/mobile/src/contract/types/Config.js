@@ -1,11 +1,7 @@
 /** @typedef {import('react')} React */
-/** @typedef {import('@/app/types/Account').AccountInfo} AccountInfo */
 /** @typedef {import('@/app/types/Button').ButtonType} ButtonType */
 /** @typedef {import('@/app/types/ColorVariants').IconColorVariants} IconColorVariants */
 /** @typedef {import('@/app/types/ColorVariants').InverseColorVariants} InverseColorVariants */
-/** @typedef {import('@/app/types/Network').NetworkProperties} NetworkProperties */
-/** @typedef {import('@/app/types/Transaction').TransactionFeeTierLevel} TransactionFeeTierLevel */
-/** @typedef {import('@/app/types/Transaction').TransactionFeeTiers} TransactionFeeTiers */
 /** @typedef {import('./Component').HomeWidgetProps} HomeWidgetProps */
 /** @typedef {import('./Component').TokenDetailsActionProps} TokenDetailsActionProps */
 
@@ -115,17 +111,6 @@
  * SendReceiveButtons config.
  * @typedef {object} SendReceiveButtonsConfig
  * @property {IconColorVariants} iconVariant - Icon variant of the receive and send buttons.
- */
-
-/**
- * Send screen config.
- * @typedef {object} SendScreenConfig
- * @property {function({
- *   transactionFeeTiers: TransactionFeeTiers[],
- *   transactionSpeed: TransactionFeeTierLevel,
- *   senderAccountInfo: AccountInfo,
- *   networkProperties: NetworkProperties
- * }): string} calculateReservedFeeAmount - Calculates the fee amount that must stay on the sender account.
  */
 
 /**
