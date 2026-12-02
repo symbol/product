@@ -1,26 +1,39 @@
 import { tokenIdToRaw } from './token';
 import { transactionToNem } from './transaction-to-nem';
-import { NETWORK_CURRENCY_SUPPLY, TransactionType } from '../constants';
-import { calculateTransactionFee as calculateNemTransactionFee } from 'symbol-sdk/nem';
-import { absoluteToRelativeAmount } from 'wallet-common-core';
+import { NETWORK_CURRENCY_SUPPLY } from '../constants';
+import { NemFacade, calculateTransactionFee as calculateNemTransactionFee } from 'symbol-sdk/nem';
+import { absoluteToRelativeAmount, safeOperationWithRelativeAmounts } from 'wallet-common-core';
 
 /** @typedef {import('../types/Transaction').Transaction} Transaction */
+/** @typedef {import('../types/Account').AccountInfo} AccountInfo */
 /** @typedef {import('../types/Network').NetworkProperties} NetworkProperties */
+/** @typedef {import('../types/Network').TransactionFeeTier} TransactionFeeTier */
 
 /**
  * Creates a fee object for a transaction.
  * @param {object} networkProperties - The network properties.
- * @param {string} amount - The fee amount in relative units (string).
- * @returns {object} The fee object containing a token descriptor.
+ * @param {string} transactionFee - The fee of the transaction itself. Relative amount.
+ * @param {string|null} [innerTransactionFee=null] - The fee of the inner transaction. Relative amount.
+ * @returns {TransactionFeeTier} The fee object.
  */
-export const createTransactionFee = (networkProperties, amount) => {
+export const createTransactionFee = (networkProperties, transactionFee, innerTransactionFee = null) => {
+	const amount = innerTransactionFee === null
+		? transactionFee
+		: safeOperationWithRelativeAmounts(
+			networkProperties.networkCurrency.divisibility,
+			[transactionFee, innerTransactionFee],
+			(transactionFeeAmount, innerTransactionFeeAmount) => transactionFeeAmount + innerTransactionFeeAmount
+		);
+
 	return {
 		token: {
 			amount,
 			divisibility: networkProperties.networkCurrency.divisibility,
 			id: networkProperties.networkCurrency.id,
 			name: networkProperties.networkCurrency.name
-		}
+		},
+		transactionFee,
+		innerTransactionFee
 	};
 };
 
@@ -28,11 +41,12 @@ export const createTransactionFee = (networkProperties, amount) => {
  * Creates a fee tiers object for a NEM transaction.
  * NEM fees are deterministic, so all tiers (fast, medium, slow) are equal.
  * @param {object} networkProperties - The network properties.
- * @param {string} amount - The fee amount in relative units (string).
+ * @param {string} transactionFee - The fee of the transaction itself. Relative amount.
+ * @param {string|null} [innerTransactionFee=null] - The fee of the inner transaction. Relative amount.
  * @returns {object} The fee tiers object with fast, medium, slow tiers.
  */
-export const createTransactionFeeTiers = (networkProperties, amount) => {
-	const tier = createTransactionFee(networkProperties, amount);
+export const createTransactionFeeTiers = (networkProperties, transactionFee, innerTransactionFee = null) => {
+	const tier = createTransactionFee(networkProperties, transactionFee, innerTransactionFee);
 
 	return {
 		fast: tier,
@@ -114,19 +128,38 @@ export const calculateTransactionFee = (transaction, networkProperties) => {
 };
 
 /**
- * Calculates the total on-chain fee a sender pays for a transaction, including the fee of any wrapped
- * inner transaction. For a multisig transfer this is the wrapper fee plus the inner transfer fee.
- * @param {Transaction} transaction - The transaction to price.
- * @param {NetworkProperties} networkProperties - The network properties (networkCurrency, networkIdentifier).
- * @returns {string} The relative total fee amount (e.g. "0.2").
+ * Calculates the fee of the cosignature transactions.
+ * @param {number} cosignatureCount - The number of cosignature transactions.
+ * @param {NetworkProperties} networkProperties - The network properties.
+ * @returns {string} The relative fee amount.
  */
-export const calculateTotalTransactionFee = (transaction, networkProperties) => {
-	const { divisibility } = networkProperties.networkCurrency;
+export const calculateCosignatureFee = (cosignatureCount, networkProperties) => {
+	const { networkIdentifier, networkCurrency } = networkProperties;
+	const facade = new NemFacade(networkIdentifier);
+	const cosignatureTransaction = facade.transactionFactory.create({ type: 'cosignature_v1' });
+	const absoluteFee = calculateNemTransactionFee(cosignatureTransaction) * BigInt(cosignatureCount);
 
-	let absoluteFee = calculateFeeAbsolute(transaction, networkProperties);
+	return absoluteToRelativeAmount(absoluteFee.toString(), networkCurrency.divisibility);
+};
 
-	if (transaction.type === TransactionType.MULTISIG && transaction.innerTransaction)
-		absoluteFee += calculateFeeAbsolute(transaction.innerTransaction, networkProperties);
+/**
+ * Calculates the fee amount a transaction sender must keep, including the cosignature fees of a multisig sender.
+ * @param {string} transactionFeeAmount - The fee amount of the transaction. Relative amount.
+ * @param {AccountInfo} senderAccountInfo - The account info of the transaction sender. 
+ * In case of a multisig transaction this is sender of an inner transaction, not the wrapper.
+ * @param {NetworkProperties} networkProperties - The network properties.
+ * @returns {string} The relative fee amount.
+ */
+export const calculateReservedFeeAmount = (transactionFeeAmount, senderAccountInfo, networkProperties) => {
+	if (!senderAccountInfo.isMultisig)
+		return transactionFeeAmount;
 
-	return absoluteToRelativeAmount(absoluteFee.toString(), divisibility);
+	const cosignatureCount = senderAccountInfo.minApproval === 0 ? 0 : senderAccountInfo.minApproval - 1;
+	const cosignatureFeeAmount = calculateCosignatureFee(cosignatureCount, networkProperties);
+
+	return safeOperationWithRelativeAmounts(
+		networkProperties.networkCurrency.divisibility,
+		[transactionFeeAmount, cosignatureFeeAmount],
+		(transactionFee, cosignatureFee) => transactionFee + cosignatureFee
+	);
 };
