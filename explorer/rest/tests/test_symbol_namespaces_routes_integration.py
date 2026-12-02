@@ -1,10 +1,10 @@
 # pylint: disable=too-many-lines  # Namespace list and detail share one HTTP/PostgreSQL integration fixture.
 import tempfile
 from datetime import datetime, timezone
-from pathlib import Path
 
 import pytest
 from common.symbol.NativeMosaic import NativeMosaicInfo
+from common.symbol.NodeConfiguration import SymbolNodeConfiguration
 from puller.db.SymbolDatabase import SymbolDatabase as PullerSymbolDatabase
 from symbolchain.symbol.Network import Address, Network
 
@@ -26,6 +26,7 @@ from .test.SymbolNamespaceTestUtils import (
 	create_symbol_namespace,
 	expected_symbol_namespace_child_dto
 )
+from .test.SymbolRestConfigTestUtils import write_symbol_rest_config
 
 _namespace = create_symbol_namespace
 
@@ -39,32 +40,6 @@ THIRD_ROOT_ID = 'B95F1F8A96159516'
 MOSAIC_ID = '1234567890ABCDEF'
 UNRELATED_MOSAIC_ID = '2234567890ABCDEF'
 MOSAIC_OWNER = bytes.fromhex('9889432DE263BB8FE88444A4DA28D3609BD8BB8FAE18AE95')
-
-
-def _write_config(directory, database_config):
-	db_path = Path(directory) / 'db.ini'
-	db_path.write_text(
-		'[symbol_db]\n'
-		f'database = {database_config.database}\n'
-		f'user = {database_config.user}\n'
-		'password = \n'
-		f'host = {database_config.host}\n'
-		f'port = {database_config.port}\n',
-		encoding='utf8')
-	app_path = Path(directory) / 'app.config'
-	app_path.write_text(
-		'REST_CHAIN="symbol"\n'
-		'NETWORK_NAME="testnet"\n'
-		f'DATABASE_CONFIG_FILEPATH="{db_path}"\n'
-		f'SYMBOL_NATIVE_MOSAIC_ID={NATIVE_MOSAIC_INFO.id!r}\n'
-		'SYMBOL_ACCOUNT_REFRESH_MAX_AGE_SECONDS=7200\n'
-		'SYMBOL_HARVESTING_ACTIVE_WINDOW_DAYS=7\n'
-		'SYMBOL_NODE_URL="http://127.0.0.1:1"\n'
-		'SYMBOL_NODE_ALLOWED_HOSTS="127.0.0.1:1"\n'
-		'SYMBOL_NODE_ALLOW_LOOPBACK="true"\n'
-		'SYMBOL_NODE_ALLOW_PRIVATE="false"\n',
-		encoding='utf8')
-	return app_path
 
 
 def _create_symbol_client(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -81,9 +56,10 @@ def _create_symbol_client(  # pylint: disable=too-many-arguments,too-many-positi
 			database.upsert_namespace(row, alias_name_rows)
 
 	with tempfile.TemporaryDirectory() as temp_directory:
-		config_path = _write_config(temp_directory, database_config)
+		config_path = write_symbol_rest_config(temp_directory, database_config, NATIVE_MOSAIC_INFO.id)
 		with rest_settings_env(config_path):
 			app = create_app()
+
 	return app.test_client()
 
 
@@ -116,21 +92,24 @@ def test_http_items_and_empty_filters():
 			'id': ROOT_ID,
 			'name': ROOT_ID,
 			'namespaceName': 'foo',
+			'rootNamespace': 'foo',
 			'namespaceLevels': [{'name': 'foo', 'namespaceId': ROOT_ID, 'parentId': None}],
 			'aliasType': 'none',
 			'aliasMosaicId': None,
 			'aliasAddress': None,
-			'creator': str(Address(OWNER)),
-			'registrationHeight': 1,
-			'startTimestamp': '2026-01-01 00:00:00',
+			'owner': str(Address(OWNER)),
+			'registeredHeight': 1,
+			'registeredTimestamp': '2026-01-01 00:00:00',
 			'registrationType': 'root',
-			'expirationHeight': None,
-			'isUnlimitedDuration': True,
+			'expirationHeight': 0,
 			'subNamespaceCount': 1
 		},
 		expected_symbol_namespace_child_dto(
 			ROOT_ID, CHILD_ID, str(Address(OWNER)), NATIVE_MOSAIC_INFO.id)
 	] == response.json
+	# JSON false compares equal to zero in Python.
+	# pylint: disable-next=unidiomatic-typecheck
+	assert all(type(item['expirationHeight']) is int for item in response.json)
 
 
 def test_http_filter_precedes_offset():
@@ -460,35 +439,60 @@ def _detail_alias_names():
 
 def _expected_detail_mosaic():
 	return {
-		'id': MOSAIC_ID, 'creator': str(Address(MOSAIC_OWNER)), 'aliasNames': ['leaf.alias', 'saved.alias', 'unrelated.name'],
-		'supply': 123456789, 'divisibility': 3, 'registrationHeight': 4, 'expirationHeight': 9, 'value': 123456.789,
-		'isUnlimitedDuration': False, 'isSupplyMutable': True, 'isTransferable': True, 'isRestrictable': True, 'isRevokable': True,
-		'startTimestamp': '2026-01-04 00:00:00'
+		'id': MOSAIC_ID,
+		'creator': str(Address(MOSAIC_OWNER)),
+		'aliasNames': ['leaf.alias', 'saved.alias', 'unrelated.name'],
+		'supply': 123456789,
+		'divisibility': 3,
+		'mosaicRegisteredHeight': 4,
+		'mosaicExpirationHeight': 9,
+		'totalSupply': 123456.789,
+		'unlimitedDuration': False,
+		'supplyMutable': True,
+		'transferable': True,
+		'restrictable': True,
+		'revokable': True,
+		'mosaicRegisteredTimestamp': '2026-01-04 00:00:00'
 	}
 
 
 # Namespace detail test names intentionally spell out the contract condition and result.
 # pylint: disable=invalid-name
-def test_namespace_detail_returns_root_and_child_fields():
+def test_namespace_mosaic_matches_list_and_detail_contract():
 	# Arrange:
-	sync_state = create_symbol_sync_state(last_synced_height=10, finalized_height=10)
-	blocks = [create_symbol_block(height) for height in (1, 2, 3, 4, 10)]
+	with symbol_test_database() as (database_config, _):
+		client = _create_symbol_client(
+			database_config, create_symbol_sync_state(last_synced_height=10, finalized_height=10),
+			[create_symbol_block(height) for height in (1, 2, 3, 4, 10)],
+			_detail_rows(), _detail_mosaics(), _detail_alias_names())
+		expected = _expected_detail_mosaic()
+
+		# Act:
+		namespace_response = client.get(f'/api/symbol/namespace/{ROOT_ID}')
+		list_response = client.get('/api/symbol/mosaics')
+		detail_response = client.get(f'/api/symbol/mosaic/{MOSAIC_ID}')
+
+	# Assert: every route exposes the same fields, values and unchanged supply units.
+	assert 200 == namespace_response.status_code
+	assert 200 == list_response.status_code
+	assert 200 == detail_response.status_code
+	assert expected == namespace_response.json['namespaceMosaics'][0]['data'][0]
+	assert expected == next(mosaic for mosaic in list_response.json if mosaic['id'] == MOSAIC_ID)
+	assert expected == detail_response.json
+
+
+def test_namespace_list_and_detail_return_root_and_child_fields():
+	# Arrange:
 	rows = _detail_rows()
+	root_level = {'name': 'root', 'namespaceId': ROOT_ID, 'parentId': None}
 	expected_mosaic = _expected_detail_mosaic()
-
-	# Act:
-	root_response, child_response = _request_namespace_details(
-		sync_state, blocks, rows, [ROOT_ID, CHILD_ID], _detail_mosaics(), _detail_alias_names())
-
-	# Assert:
-	assert 200 == root_response.status_code
-	assert {
-		'id': ROOT_ID, 'name': ROOT_ID, 'namespaceName': 'root',
-		'namespaceLevels': [{'name': 'root', 'namespaceId': ROOT_ID, 'parentId': None}],
+	expected_root = {
+		'id': ROOT_ID, 'name': ROOT_ID, 'namespaceName': 'root', 'rootNamespace': 'root',
+		'namespaceLevels': [root_level],
 		'aliasType': 'none', 'aliasMosaicId': None, 'aliasAddress': None,
-		'creator': str(Address(OWNER)),
-		'registrationHeight': 1, 'startTimestamp': '2026-01-01 00:00:00', 'registrationType': 'root',
-		'expirationHeight': 2, 'isUnlimitedDuration': False, 'subNamespaceCount': 3,
+		'owner': str(Address(OWNER)),
+		'registeredHeight': 1, 'registeredTimestamp': '2026-01-01 00:00:00', 'registrationType': 'root',
+		'expirationHeight': 2, 'subNamespaceCount': 3,
 		'subNamespaces': [
 			{'namespaceId': CHILD_ID, 'namespaceName': 'root.aaa', 'parentId': ROOT_ID},
 			{'namespaceId': LEAF_ID, 'namespaceName': 'root.aaa.leaf', 'parentId': CHILD_ID},
@@ -498,24 +502,79 @@ def test_namespace_detail_returns_root_and_child_fields():
 			{'namespaceId': CHILD_ID, 'namespaceName': 'root.aaa', 'data': [expected_mosaic]},
 			{'namespaceId': LEAF_ID, 'namespaceName': 'root.aaa.leaf', 'data': [expected_mosaic]}
 		]
-	} == root_response.json
-	assert 200 == child_response.status_code
-	assert {
-		'id': CHILD_ID, 'name': CHILD_ID, 'namespaceName': 'root.aaa',
+	}
+	expected_child = {
+		'id': CHILD_ID, 'name': CHILD_ID, 'namespaceName': 'root.aaa', 'rootNamespace': 'root',
 		'namespaceLevels': [
-			{'name': 'root', 'namespaceId': ROOT_ID, 'parentId': None},
+			root_level,
 			{'name': 'aaa', 'namespaceId': CHILD_ID, 'parentId': ROOT_ID}
 		],
 		'aliasType': 'mosaic', 'aliasMosaicId': MOSAIC_ID, 'aliasAddress': None,
-		'creator': str(Address(OWNER)),
-		'registrationHeight': 2, 'startTimestamp': '2026-01-02 00:00:00', 'registrationType': 'child',
-		'expirationHeight': 2, 'isUnlimitedDuration': False, 'subNamespaceCount': 1,
+		'owner': str(Address(OWNER)),
+		'registeredHeight': 2, 'registeredTimestamp': '2026-01-02 00:00:00', 'registrationType': 'child',
+		'expirationHeight': 2, 'subNamespaceCount': 1,
 		'subNamespaces': [{'namespaceId': LEAF_ID, 'namespaceName': 'root.aaa.leaf', 'parentId': CHILD_ID}],
 		'namespaceMosaics': [
 			{'namespaceId': CHILD_ID, 'namespaceName': 'root.aaa', 'data': [expected_mosaic]},
 			{'namespaceId': LEAF_ID, 'namespaceName': 'root.aaa.leaf', 'data': [expected_mosaic]}
 		]
-	} == child_response.json
+	}
+
+	with symbol_test_database() as (database_config, _):
+		client = _create_symbol_client(
+			database_config, create_symbol_sync_state(last_synced_height=10, finalized_height=10),
+			[create_symbol_block(height) for height in (1, 2, 3, 4, 10)], rows, _detail_mosaics(), _detail_alias_names())
+
+		# Act:
+		list_response = client.get('/api/symbol/namespaces')
+		detail_responses = [client.get(f'/api/symbol/namespace/{namespace_id}') for namespace_id in (ROOT_ID, CHILD_ID)]
+
+	# Assert:
+	assert 200 == list_response.status_code
+	list_by_id = {item['id']: item for item in list_response.json}
+	for response, expected in zip(detail_responses, (expected_root, expected_child), strict=True):
+		assert 200 == response.status_code
+		assert expected == response.json
+		list_item = list_by_id[expected['id']]
+		assert {key: value for key, value in expected.items() if key not in ('subNamespaces', 'namespaceMosaics')} == list_item
+		assert isinstance(list_item['expirationHeight'], int)
+		assert isinstance(response.json['expirationHeight'], int)
+
+
+@pytest.mark.parametrize(('stored_root_name', 'stored_root_id', 'expected_root_level_name'), [
+	pytest.param(None, ROOT_ID, ROOT_ID, id='missing-root-name-uses-id-fallback'),
+	pytest.param('root', ROOT_ID.lower(), 'root', id='lowercase-stored-root-id-returns-root-name')
+])
+def test_namespace_list_and_detail_resolve_root_names(stored_root_name, stored_root_id, expected_root_level_name):
+	# Arrange:
+	rows = [
+		_namespace(ROOT_ID, root_id=stored_root_id, name=stored_root_name, full_name=stored_root_name),
+		_namespace(
+			CHILD_ID, parent_id=ROOT_ID, root_id=stored_root_id, name='aaa', full_name='root.aaa', depth=2,
+			registration_type='child')
+	]
+	root_level = {'name': expected_root_level_name, 'namespaceId': ROOT_ID, 'parentId': None}
+
+	with symbol_test_database() as (database_config, _):
+		client = _create_symbol_client(
+			database_config, create_symbol_sync_state(last_synced_height=10, finalized_height=10),
+			[create_symbol_block(1), create_symbol_block(10)], rows)
+
+		# Act:
+		list_response = client.get('/api/symbol/namespaces')
+		root_response = client.get(f'/api/symbol/namespace/{ROOT_ID}')
+		child_response = client.get(f'/api/symbol/namespace/{CHILD_ID}')
+
+	# Assert:
+	assert 200 == list_response.status_code
+	assert 200 == root_response.status_code
+	assert 200 == child_response.status_code
+	list_by_id = {item['id']: item for item in list_response.json}
+	for root, child in ((list_by_id[ROOT_ID], list_by_id[CHILD_ID]), (root_response.json, child_response.json)):
+		assert stored_root_name == root['rootNamespace'] == child['rootNamespace']
+		assert expected_root_level_name == root['namespaceName']
+		assert 'root.aaa' == child['namespaceName']
+		assert root_level == root['namespaceLevels'][0] == child['namespaceLevels'][0]
 
 
 def test_namespace_detail_name_and_lowercase_id_return_same_json():
@@ -523,12 +582,12 @@ def test_namespace_detail_name_and_lowercase_id_return_same_json():
 	sync_state = create_symbol_sync_state(last_synced_height=10, finalized_height=10)
 	row = _namespace(ROOT_ID, name='symbol', full_name='symbol')
 	expected = {
-		'id': ROOT_ID, 'name': ROOT_ID, 'namespaceName': 'symbol',
+		'id': ROOT_ID, 'name': ROOT_ID, 'namespaceName': 'symbol', 'rootNamespace': 'symbol',
 		'namespaceLevels': [{'name': 'symbol', 'namespaceId': ROOT_ID, 'parentId': None}],
 		'aliasType': 'none', 'aliasMosaicId': None, 'aliasAddress': None,
-		'creator': str(Address(OWNER)),
-		'registrationHeight': 1, 'startTimestamp': '2026-01-01 00:00:00', 'registrationType': 'root',
-		'expirationHeight': None, 'isUnlimitedDuration': True, 'subNamespaceCount': 0,
+		'owner': str(Address(OWNER)),
+		'registeredHeight': 1, 'registeredTimestamp': '2026-01-01 00:00:00', 'registrationType': 'root',
+		'expirationHeight': 0, 'subNamespaceCount': 0,
 		'subNamespaces': [], 'namespaceMosaics': []
 	}
 
@@ -539,6 +598,8 @@ def test_namespace_detail_name_and_lowercase_id_return_same_json():
 	# Assert:
 	assert 200 == name_response.status_code
 	assert expected == name_response.json
+	# pylint: disable-next=unidiomatic-typecheck
+	assert type(name_response.json['expirationHeight']) is int
 	assert 200 == id_response.status_code
 	assert expected == id_response.json
 
@@ -558,16 +619,16 @@ def test_namespace_detail_uses_id_when_leaf_name_is_missing():
 	# Assert:
 	assert 200 == response.status_code
 	assert {
-		'id': LEAF_ID, 'name': LEAF_ID, 'namespaceName': LEAF_ID,
+		'id': LEAF_ID, 'name': LEAF_ID, 'namespaceName': LEAF_ID, 'rootNamespace': 'root',
 		'namespaceLevels': [
 			{'name': 'root', 'namespaceId': ROOT_ID, 'parentId': None},
 			{'name': 'aaa', 'namespaceId': CHILD_ID, 'parentId': ROOT_ID},
 			{'name': LEAF_ID, 'namespaceId': LEAF_ID, 'parentId': CHILD_ID}
 		],
 		'aliasType': 'mosaic', 'aliasMosaicId': MOSAIC_ID, 'aliasAddress': None,
-		'creator': str(Address(OWNER)),
-		'registrationHeight': 3, 'startTimestamp': '2026-01-03 00:00:00', 'registrationType': 'child',
-		'expirationHeight': None, 'isUnlimitedDuration': True, 'subNamespaceCount': 0, 'subNamespaces': [],
+		'owner': str(Address(OWNER)),
+		'registeredHeight': 3, 'registeredTimestamp': '2026-01-03 00:00:00', 'registrationType': 'child',
+		'expirationHeight': 0, 'subNamespaceCount': 0, 'subNamespaces': [],
 		'namespaceMosaics': [
 			{'namespaceId': LEAF_ID, 'namespaceName': LEAF_ID, 'data': [_expected_detail_mosaic()]}
 		]
@@ -627,13 +688,13 @@ def test_namespace_detail_returns_null_for_missing_start_blocks():
 
 	# Assert:
 	assert 200 == root_response.status_code
-	assert '2026-01-02 00:00:00' == root_response.json['startTimestamp']
+	assert '2026-01-02 00:00:00' == root_response.json['registeredTimestamp']
 	assert ['2026-01-04 00:00:00', None] == [
-		group['data'][0]['startTimestamp'] for group in root_response.json['namespaceMosaics']]
+		group['data'][0]['mosaicRegisteredTimestamp'] for group in root_response.json['namespaceMosaics']]
 	assert 200 == child_response.status_code
-	assert None is child_response.json['startTimestamp']
-	assert '2026-01-04 00:00:00' == child_response.json['namespaceMosaics'][0]['data'][0]['startTimestamp']
-	assert None is child_response.json['namespaceMosaics'][1]['data'][0]['startTimestamp']
+	assert None is child_response.json['registeredTimestamp']
+	assert '2026-01-04 00:00:00' == child_response.json['namespaceMosaics'][0]['data'][0]['mosaicRegisteredTimestamp']
+	assert None is child_response.json['namespaceMosaics'][1]['data'][0]['mosaicRegisteredTimestamp']
 
 
 def test_namespace_detail_preserves_zero_mosaic_supply():
@@ -656,15 +717,15 @@ def test_namespace_detail_preserves_zero_mosaic_supply():
 		'aliasNames': ['foo.bar'],
 		'supply': 0,
 		'divisibility': 6,
-		'registrationHeight': 4,
-		'expirationHeight': None,
-		'value': 0.0,
-		'isUnlimitedDuration': True,
-		'isSupplyMutable': False,
-		'isTransferable': False,
-		'isRestrictable': False,
-		'isRevokable': False,
-		'startTimestamp': '2026-01-04 00:00:00'
+		'mosaicRegisteredHeight': 4,
+		'mosaicExpirationHeight': None,
+		'totalSupply': 0.0,
+		'unlimitedDuration': True,
+		'supplyMutable': False,
+		'transferable': False,
+		'restrictable': False,
+		'revokable': False,
+		'mosaicRegisteredTimestamp': '2026-01-04 00:00:00'
 	}] == response.json['namespaceMosaics'][0]['data']
 
 
@@ -699,7 +760,7 @@ def test_namespace_detail_returns_404_when_target_is_deleted():
 		puller_database.upsert_blocks([create_symbol_block(1), create_symbol_block(10)])
 		puller_database.upsert_namespace(rows[0], [])
 		with tempfile.TemporaryDirectory() as temp_directory:
-			config_path = _write_config(temp_directory, database_config)
+			config_path = write_symbol_rest_config(temp_directory, database_config, NATIVE_MOSAIC_INFO.id)
 			with rest_settings_env(config_path):
 				app = create_app()
 			client = app.test_client()
@@ -737,7 +798,7 @@ def test_namespace_detail_excludes_deleted_descendant():
 		for row in rows:
 			puller_database.upsert_namespace(row, [])
 		with tempfile.TemporaryDirectory() as temp_directory:
-			config_path = _write_config(temp_directory, database_config)
+			config_path = write_symbol_rest_config(temp_directory, database_config, NATIVE_MOSAIC_INFO.id)
 			with rest_settings_env(config_path):
 				client = create_app().test_client()
 			puller_database.delete_namespace(LEAF_ID)
@@ -996,7 +1057,7 @@ def test_namespace_detail_keeps_related_data_in_one_repeatable_read_snapshot():
 		try:
 			def setup_facade(app):
 				app.extensions['symbol_database'] = database
-				return SymbolRestFacade(database, object(), NATIVE_MOSAIC_INFO, Network.TESTNET)
+				return SymbolRestFacade(database, SymbolNodeConfiguration.from_url('http://node.test:3000'), NATIVE_MOSAIC_INFO, Network.TESTNET)
 
 			def update_related_data():
 				# pylint: disable=protected-access
@@ -1012,7 +1073,7 @@ def test_namespace_detail_keeps_related_data_in_one_repeatable_read_snapshot():
 				# pylint: enable=protected-access
 
 			with tempfile.TemporaryDirectory() as temp_directory:
-				config_path = _write_config(temp_directory, database_config)
+				config_path = write_symbol_rest_config(temp_directory, database_config, NATIVE_MOSAIC_INFO.id)
 				with rest_settings_env(config_path):
 					app = create_app({'symbol': (setup_facade, setup_symbol_routes)})
 					client = app.test_client()
@@ -1029,27 +1090,69 @@ def test_namespace_detail_keeps_related_data_in_one_repeatable_read_snapshot():
 	# Assert:
 	assert 200 == old_response.status_code
 	assert {
-		'id': ROOT_ID, 'namespaceName': 'old', 'startTimestamp': '2026-01-01 00:00:00', 'aliasMosaicId': MOSAIC_ID,
+		'id': ROOT_ID,
+		'namespaceName': 'old',
+		'registeredTimestamp': '2026-01-01 00:00:00',
+		'aliasMosaicId': MOSAIC_ID,
 		'subNamespaceCount': 1,
-		'subNamespaces': [{'namespaceId': CHILD_ID, 'namespaceName': 'old.child', 'parentId': ROOT_ID}],
-		'namespaceMosaics': [{'namespaceId': ROOT_ID, 'namespaceName': 'old', 'data': [{
-			'id': MOSAIC_ID, 'creator': str(Address(MOSAIC_OWNER)), 'aliasNames': ['old'],
-			'supply': 111, 'divisibility': 1, 'registrationHeight': 2, 'expirationHeight': None, 'value': 11.1,
-			'isUnlimitedDuration': True, 'isSupplyMutable': False, 'isTransferable': False,
-			'isRestrictable': False, 'isRevokable': False,
-			'startTimestamp': '2026-01-02 00:00:00'}]}]
+		'subNamespaces': [{
+			'namespaceId': CHILD_ID,
+			'namespaceName': 'old.child',
+			'parentId': ROOT_ID
+		}],
+		'namespaceMosaics': [{
+			'namespaceId': ROOT_ID,
+			'namespaceName': 'old',
+			'data': [{
+				'id': MOSAIC_ID,
+				'creator': str(Address(MOSAIC_OWNER)),
+				'aliasNames': ['old'],
+				'supply': 111,
+				'divisibility': 1,
+				'mosaicRegisteredHeight': 2,
+				'mosaicExpirationHeight': None,
+				'totalSupply': 11.1,
+				'unlimitedDuration': True,
+				'supplyMutable': False,
+				'transferable': False,
+				'restrictable': False,
+				'revokable': False,
+				'mosaicRegisteredTimestamp': '2026-01-02 00:00:00'
+			}]
+		}]
 	} == {key: old_response.json[key] for key in (
-		'id', 'namespaceName', 'startTimestamp', 'aliasMosaicId', 'subNamespaceCount', 'subNamespaces', 'namespaceMosaics')}
+		'id', 'namespaceName', 'registeredTimestamp', 'aliasMosaicId', 'subNamespaceCount', 'subNamespaces', 'namespaceMosaics')}
 	assert 200 == new_response.status_code
 	assert {
-		'id': ROOT_ID, 'namespaceName': 'new', 'startTimestamp': '2027-02-03 00:00:00', 'aliasMosaicId': UNRELATED_MOSAIC_ID,
+		'id': ROOT_ID,
+		'namespaceName': 'new',
+		'registeredTimestamp': '2027-02-03 00:00:00',
+		'aliasMosaicId': UNRELATED_MOSAIC_ID,
 		'subNamespaceCount': 1,
-		'subNamespaces': [{'namespaceId': SIBLING_ID, 'namespaceName': 'new.fresh', 'parentId': ROOT_ID}],
-		'namespaceMosaics': [{'namespaceId': ROOT_ID, 'namespaceName': 'new', 'data': [{
-			'id': UNRELATED_MOSAIC_ID, 'creator': str(Address(MOSAIC_OWNER)), 'aliasNames': ['new'],
-			'supply': 9876, 'divisibility': 2, 'registrationHeight': 3, 'expirationHeight': None, 'value': 98.76,
-			'isUnlimitedDuration': True, 'isSupplyMutable': False, 'isTransferable': False,
-			'isRestrictable': False, 'isRevokable': False,
-			'startTimestamp': '2026-01-03 00:00:00'}]}]
+		'subNamespaces': [{
+			'namespaceId': SIBLING_ID,
+			'namespaceName': 'new.fresh',
+			'parentId': ROOT_ID
+		}],
+		'namespaceMosaics': [{
+			'namespaceId': ROOT_ID,
+			'namespaceName': 'new',
+			'data': [{
+				'id': UNRELATED_MOSAIC_ID,
+				'creator': str(Address(MOSAIC_OWNER)),
+				'aliasNames': ['new'],
+				'supply': 9876,
+				'divisibility': 2,
+				'mosaicRegisteredHeight': 3,
+				'mosaicExpirationHeight': None,
+				'totalSupply': 98.76,
+				'unlimitedDuration': True,
+				'supplyMutable': False,
+				'transferable': False,
+				'restrictable': False,
+				'revokable': False,
+				'mosaicRegisteredTimestamp': '2026-01-03 00:00:00'
+			}]
+		}]
 	} == {key: new_response.json[key] for key in (
-		'id', 'namespaceName', 'startTimestamp', 'aliasMosaicId', 'subNamespaceCount', 'subNamespaces', 'namespaceMosaics')}
+		'id', 'namespaceName', 'registeredTimestamp', 'aliasMosaicId', 'subNamespaceCount', 'subNamespaces', 'namespaceMosaics')}

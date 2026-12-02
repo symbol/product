@@ -5,6 +5,7 @@ import {
 	HASH_LOCK_DURATION,
 	MULTISIG_BUNDLE_TYPES,
 	MULTISIG_TRANSACTION_DEADLINE_HOURS,
+	MessageKind,
 	MessageType,
 	SINGLE_TRANSACTION_DEADLINE_HOURS,
 	TransactionType
@@ -13,6 +14,7 @@ import { Hash256, PrivateKey, PublicKey, utils } from 'symbol-sdk';
 import { MessageEncoder, SymbolFacade, models } from 'symbol-sdk/symbol';
 import { SdkError, TransactionBundle, absoluteToRelativeAmount } from 'wallet-common-core';
 
+/** @typedef {import('wallet-common-core/src/types/Transaction').MessageKind} MessageKind */
 /** @typedef {import('../types/Account').PublicAccount} PublicAccount */
 /** @typedef {import('../types/Account').UnresolvedAddressWithLocation} UnresolvedAddressWithLocation */
 /** @typedef {import('wallet-common-core/src/types/Token').Token} BaseToken */
@@ -185,6 +187,21 @@ export const decodePlainMessage = messagePayloadHex => {
 	const messageBytes = Buffer.from(messagePayloadHex, 'hex');
 
 	return Buffer.from(messageBytes.subarray(1)).toString();
+};
+
+/**
+ * Maps the Symbol  transaction message type to a generic message kind.
+ * @param {number} type - The message type.
+ * @returns {MessageKind} The message kind.
+ */
+export const getMessageKind = type => {
+	if (type === MessageType.PlainText)
+		return MessageKind.PLAIN;
+
+	if (type === MessageType.EncryptedText)
+		return MessageKind.ENCRYPTED;
+
+	return MessageKind.RAW;
 };
 
 /**
@@ -390,11 +407,12 @@ export const signTransaction = (networkIdentifier, transaction, privateKey, cosi
 
 /**
  * Cosigns a partial transaction with a private key.
+ * @param {NetworkProperties} networkProperties - Network properties.
  * @param {Transaction|SignedTransaction|CosignedTransaction} transaction - The transaction object.
  * @param {string} privateKey - The cosigner account private key.
  * @returns {CosignedTransaction} The cosigned transaction.
  */
-export const cosignTransaction = (transaction, privateKey) => {
+export const cosignTransaction = (networkProperties, transaction, privateKey) => {
 	const keyPair = new SymbolFacade.KeyPair(new PrivateKey(privateKey));
 	const hash256 = new Hash256(transaction.hash);
 	const signature = SymbolFacade.cosignTransactionHash(keyPair, hash256, true);

@@ -1,0 +1,68 @@
+import { usePagination, useWalletController } from '@/app/hooks';
+import { showError } from '@/app/utils';
+import { useCallback, useRef } from 'react';
+
+const PAGE_SIZE = 15;
+
+/**
+ * Return type of the useReceiptHistory hook.
+ * @typedef {object} UseReceiptHistoryResult
+ * @property {object[]} receipts - Harvested receipts/blocks.
+ * @property {boolean} isLoading - Whether initial loading is in progress.
+ * @property {boolean} isPageLoading - Whether next page is loading.
+ * @property {boolean} isLastPage - Whether the last page has been reached.
+ * @property {function(): void} refresh - Function to refresh all data.
+ * @property {function(): void} resetAndRefresh - Function to reset and refresh all data.
+ * @property {function(): void} fetchNextPage - Function to fetch the next page.
+ */
+
+/**
+ * React hook for managing harvested blocks/receipts history with pagination.
+ * @returns {UseReceiptHistoryResult} Receipt history state and controls.
+ */
+export const useReceiptHistory = () => {
+	const walletController = useWalletController();
+	const { currentAccount } = walletController;
+	
+	// Track the account we're fetching for
+	const requestedAccountPublicKey = useRef(null);
+
+	// Pagination for harvested blocks
+	const pagination = usePagination({
+		callback: async ({ cursor, pageSize }) => {
+			const harvestedBlockPage = await walletController.modules.harvesting.fetchAccountHarvestedBlocks({
+				cursor,
+				pageSize
+			});
+			
+			// Skip if account changed
+			if (requestedAccountPublicKey.current !== currentAccount.publicKey)
+				return { data: [], nextCursor: null };
+
+			return harvestedBlockPage;
+		},
+		pageSize: PAGE_SIZE,
+		onError: showError
+	});
+
+	// Refresh harvested data
+	const refresh = useCallback(() => {
+		requestedAccountPublicKey.current = currentAccount.publicKey;
+		pagination.fetchFirstPage();
+	}, [currentAccount?.publicKey, pagination]);
+
+	const resetAndRefresh = useCallback(() => {
+		pagination.reset();
+		refresh();
+	}, [pagination, refresh]);
+
+	return {
+		receipts: pagination.data,
+		isLoading: pagination.isLoading && pagination.loadedPageCount === 0,
+		isPageLoading: pagination.isLoading && pagination.loadedPageCount > 0,
+		isLastPage: pagination.isLastPage,
+		refresh,
+		resetAndRefresh,
+		fetchNextPage: pagination.fetchNextPage
+	};
+};

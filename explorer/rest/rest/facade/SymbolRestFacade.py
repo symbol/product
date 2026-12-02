@@ -1,23 +1,35 @@
 from common.symbol.NativeMosaic import NativeMosaicInfo
 from psycopg2 import Error as PsycopgError
+from symbolchain.sc import TransactionType
+from symbollightapi.connector.SymbolConnector import SymbolConnector
 from zenlog import log
 
-from rest.model.symbol.Account import SymbolAccountListView, SymbolAccountView
-from rest.model.symbol.format import format_timestamp
+from rest.db.SymbolDatabaseCommon import SymbolDataUnavailable
+from rest.facade.SymbolTransactionNodeBacking import SymbolNodeNotFound, SymbolNodeUnavailable
+from rest.facade.TtlCache import TtlCache
+from rest.model.common import STATISTICS_CACHE_MAX_ENTRIES, STATISTICS_CACHE_TTL_SECONDS
+from rest.model.format import format_timestamp
+from rest.model.symbol.Account import SymbolAccountListView, SymbolAccountStatisticsView, SymbolAccountView
+from rest.model.symbol.Block import SymbolBlockStatisticsView
+from rest.model.symbol.HarvestingBalanceRange import HarvestingBalanceRange
+from rest.model.symbol.Metadata import SymbolMetadataView
+from rest.model.symbol.MosaicRestriction import create_mosaic_restriction_dto
 from rest.model.symbol.Receipt import SymbolReceiptView
-from rest.model.symbol.Transaction import SymbolTransactionView
+from rest.model.symbol.Transaction import SymbolTransactionDetailView
+from rest.model.symbol.TransactionView import SymbolTransactionView
+from rest.model.symbol.validation import SymbolDataInvalid
 
 DATABASE_UNAVAILABLE_MESSAGE = 'Symbol database is unavailable'
 
 
-class SymbolRestFacade:
+class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes
 	"""Symbol Rest Facade."""
 
-	# The facade constructor owns each independently configured REST dependency.
+	# The facade owns independent REST dependencies, account settings and the statistics cache.
 	def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
 		self, symbol_db, node_config, native_mosaic_info, network, account_refresh_max_age_seconds=None,
-		harvesting_active_window_days=None):
-		"""Creates a Symbol facade with its required database and node dependencies."""
+		harvesting_active_window_days=None, harvesting_balance_range=None, node_backing=None):
+		"""Creates a Symbol facade with its database, node dependencies, and account settings."""
 
 		if symbol_db is None:
 			raise ValueError('Symbol database is required')
@@ -36,6 +48,11 @@ class SymbolRestFacade:
 		self.network = network
 		self.account_refresh_max_age_seconds = account_refresh_max_age_seconds
 		self.harvesting_active_window_days = harvesting_active_window_days
+		self.harvesting_balance_range = harvesting_balance_range
+		self.statistics_cache = TtlCache(STATISTICS_CACHE_TTL_SECONDS, STATISTICS_CACHE_MAX_ENTRIES)
+		self.node_backing = node_backing
+		self.symbol_connector = SymbolConnector(node_config.base_url)
+		self.symbol_connector.timeout_seconds = node_config.timeout_seconds
 
 	def get_health(self):
 		"""Gets health of the Symbol backend core foundation."""
@@ -108,11 +125,32 @@ class SymbolRestFacade:
 		blocks = self.symbol_db.get_blocks(from_height, limit, sort)
 		return [block.to_dict(self.native_mosaic_info) for block in blocks]
 
+	def get_block_statistics(self):
+		"""Gets Symbol block statistics."""
+
+		blocks = self.symbol_db.get_block_statistics()
+		return SymbolBlockStatisticsView(blocks).to_dict(self.native_mosaic_info)
+
+	def try_get_related_metadata(self, query):
+		"""Returns a metadata page, or None when its parent is absent."""
+
+		rows = self.symbol_db.try_get_related_metadata(query)
+		return [SymbolMetadataView(row).to_dict() for row in rows] if rows is not None else None
+
 	def get_mosaics(self, limit, offset, sort):
 		"""Gets a current mosaic page."""
 
 		mosaics = self.symbol_db.get_mosaics(limit, offset, sort)
 		return [mosaic.to_dict() for mosaic in mosaics]
+
+	def try_get_mosaic_restrictions(self, query):
+		"""Returns restriction DTOs, or None when a required parent is missing.
+
+		An empty list indicates that the search succeeded without matching rows.
+		"""
+
+		rows = self.symbol_db.try_get_mosaic_restrictions(query)
+		return None if rows is None else [create_mosaic_restriction_dto(row, self.network) for row in rows]
 
 	def get_namespaces(self, query):
 		"""Gets a persisted Symbol namespace page."""
@@ -133,13 +171,7 @@ class SymbolRestFacade:
 			{
 				'namespaceId': group.namespace_id,
 				'namespaceName': group.namespace_name,
-				'data': [
-					{key: value for key, value in {
-						**mosaic.view.to_dict(),
-						'startTimestamp': format_timestamp(mosaic.start_timestamp)
-					}.items() if key != 'registrationTimestamp'}
-					for mosaic in group.data
-				]
+				'data': [mosaic.to_dict() for mosaic in group.data]
 			}
 			for group in detail.namespace_mosaics
 		]
@@ -172,7 +204,61 @@ class SymbolRestFacade:
 		"""Gets a confirmed transaction page."""
 
 		transactions = self.symbol_db.get_transactions(query)
-		return [SymbolTransactionView(transaction).to_dict(self.native_mosaic_info) for transaction in transactions]
+		return [SymbolTransactionView(transaction).to_dict() for transaction in transactions]
+
+	def get_transaction_statistics(self):
+		"""Gets Symbol transaction statistics."""
+
+		statistics = self.symbol_db.get_transaction_statistics(self.statistics_cache)
+		return {
+			'total': statistics.total,
+			'last30Days': statistics.last30_day,
+			'last24Hours': statistics.last24_hours,
+			'averagePerBlock': statistics.average_per_block
+		}
+
+	def get_transaction_statistics_range(self, start_date, end_date, period_type):
+		"""Gets transaction totals for the requested calendar range."""
+
+		rows = self.symbol_db.get_transaction_statistics_range(start_date, end_date, period_type)
+		return {
+			'periodType': period_type.lower(),
+			'data': [{'period': row.period, 'totalTransactions': row.total_transactions} for row in rows]
+		}
+
+	async def get_transaction_detail(self, transaction_hash):
+		"""Gets a confirmed or Node-backed Symbol transaction detail DTO."""
+
+		try:
+			db_result = self.symbol_db.get_transaction_detail(bytes.fromhex(transaction_hash))
+			if db_result.status == 'hit':
+				return SymbolTransactionDetailView(db_result.record, 'confirmed').to_dict(self.native_mosaic_info, self.network)
+
+			if db_result.status not in ('miss', 'confirmed_lag'):
+				raise SymbolDataUnavailable('Symbol transaction detail data is unavailable: confirmed row is not readable')
+
+			status = await self.node_backing.get_status(transaction_hash)
+			group = status['group']
+			if group == 'confirmed':
+				raise SymbolDataUnavailable('Symbol transaction detail data is unavailable: confirmed transaction is not in the database')
+
+			try:
+				payload = await self.node_backing.get_transaction(group, transaction_hash)
+			except SymbolNodeNotFound as error:
+				# The transaction can leave this group after the status lookup.
+				raise SymbolDataUnavailable('Symbol transaction detail data is unavailable: pending detail is missing') from error
+			record = self.node_backing.to_detail_record(payload, group, transaction_hash)
+			if record.transaction.transaction_type == TransactionType.AGGREGATE_BONDED.value:
+				lock_payload = await self.node_backing.try_get_hash_lock(transaction_hash)
+				record = record._replace(hash_lock=self.node_backing.to_hash_lock_record(lock_payload))
+
+			view_items = self.node_backing.to_view_items(payload, transaction_hash)
+			views = self.symbol_db.get_unconfirmed_transactions(view_items, self.network)
+			record = record._replace(view=views[0])
+			record = self.symbol_db.supplement_transaction_detail(bytes.fromhex(transaction_hash), record)
+			return SymbolTransactionDetailView(record, group).to_dict(self.native_mosaic_info, self.network)
+		except (SymbolNodeUnavailable, SymbolDataInvalid) as error:
+			raise SymbolDataUnavailable('Symbol transaction detail data is unavailable') from error
 
 	def try_get_account(self, address=None, public_key=None):
 		"""Gets a Symbol account detail DTO by address or public key."""
@@ -191,3 +277,27 @@ class SymbolRestFacade:
 		accounts = self.symbol_db.get_account_list(
 			query, self.account_refresh_max_age_seconds, self.harvesting_active_window_days)
 		return [SymbolAccountListView(account, self.network, self.native_mosaic_info).to_dict() for account in accounts]
+
+	def get_account_statistics(self):
+		"""Gets aggregate statistics from the configured account refresh snapshot."""
+
+		if self.account_refresh_max_age_seconds is None:
+			raise ValueError('Symbol account refresh max age is required')
+
+		if self.harvesting_active_window_days is None:
+			raise ValueError('Symbol harvesting active window is required')
+
+		if not isinstance(self.harvesting_balance_range, HarvestingBalanceRange):
+			raise ValueError('Symbol harvesting balance range is required')
+
+		statistics = self.symbol_db.get_account_statistics(
+			self.account_refresh_max_age_seconds, self.harvesting_active_window_days, self.harvesting_balance_range)
+		return SymbolAccountStatisticsView(statistics).to_dict()
+
+	async def get_unconfirmed_transactions(self):
+		"""Gets pending Symbol transactions."""
+
+		unconfirmed_transactions = await self.symbol_connector.get_unconfirmed_transactions()
+		transactions = self.symbol_db.get_unconfirmed_transactions(unconfirmed_transactions, self.network)
+
+		return [SymbolTransactionView(transaction).to_dict() for transaction in transactions]

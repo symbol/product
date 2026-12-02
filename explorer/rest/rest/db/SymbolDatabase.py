@@ -1,6 +1,7 @@
 # pylint: disable=too-many-lines  # Namespace REST data access remains owned by this database facade.
 import re
 from collections import namedtuple
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 
@@ -9,12 +10,24 @@ from symbolchain.symbol.IdGenerator import is_mosaic_alias
 from symbolchain.symbol.Network import Address
 from zenlog import log
 
-from rest.model.symbol.Block import SymbolBlockView
+from rest.model.symbol.Block import BLOCK_STATISTICS_WINDOW, SymbolBlockView
 from rest.model.symbol.Mosaic import SymbolMosaicView
+from rest.model.symbol.MosaicRestriction import MosaicRestrictionEntryType
 from rest.model.symbol.Namespace import SymbolNamespaceView
+from rest.model.symbol.TransactionView import (
+	AGGREGATE_TYPES,
+	TransactionMosaicRecord,
+	create_confirmed_record,
+	create_unconfirmed_record,
+	resolve_transaction_mosaics
+)
 from rest.model.symbol.validation import SymbolDataInvalid
 
 from .DatabaseConnection import DatabaseConnectionPool
+from .SymbolDatabaseCommon import SymbolDataUnavailable, bytes_or_none, is_non_public_state, try_get_readable_height
+from .SymbolTransactionDetail import SymbolTransactionDetailMixin
+
+AGGREGATE_TYPE_IDS = tuple(transaction_type.value for transaction_type in AGGREGATE_TYPES)
 
 BLOCK_COLUMNS = '''
 	height,
@@ -23,7 +36,7 @@ BLOCK_COLUMNS = '''
 	timestamp,
 	network_timestamp,
 	total_fee,
-	transactions_count,
+	total_transactions_count,
 	statements_count,
 	difficulty,
 	fee_multiplier,
@@ -43,7 +56,8 @@ BLOCK_COLUMNS = '''
 	harvesting_eligible_accounts_count,
 	total_voting_balance,
 	previous_importance_block_hash,
-	block_reward
+	block_reward,
+	transactions_count
 '''
 
 MOSAIC_COLUMNS = '''
@@ -60,6 +74,26 @@ MOSAIC_COLUMNS = '''
 	revokable,
 	alias_names
 '''
+
+TRANSACTION_COLUMNS = ', '.join(f'transactions.{column}' for column in (
+	'id',
+	'hash',
+	'is_embedded',
+	'aggregate_hash',
+	'embedded_index',
+	'height',
+	'type',
+	'signer_address',
+	'recipient_address',
+	'effective_fee',
+	'timestamp',
+	'message_type',
+	'message_payload',
+	'deadline',
+	'size',
+	'body',
+))
+
 SYMBOL_ID_PATTERN = re.compile(r'[0-9A-Fa-f]{16}', re.ASCII)
 
 SYNC_STATE_COLUMNS = [
@@ -74,7 +108,14 @@ SYNC_STATE_COLUMNS = [
 	'dirty_state_from_height',
 	'updated_at'
 ]
-READABLE_BLOCK_STATUSES = frozenset(['healthy', 'repairing'])
+TRANSACTION_STATISTICS_WINDOW = 240
+TransactionStatisticsHead = namedtuple('TransactionStatisticsHead', ['height', 'timestamp', 'block_hash', 'published_hash', 'updated_at'])
+MetadataQuery = namedtuple('MetadataQuery', ['kind', 'target', 'metadata_type', 'limit', 'offset'])
+METADATA_PARENT_QUERIES = {
+	'account': ('symbol_accounts', 'address', 'last_seen_height'),
+	'mosaic': ('symbol_mosaics', 'mosaic_id', 'updated_at_height, start_height'),
+	'namespace': ('symbol_namespaces', 'namespace_id', 'updated_at_height, start_height')
+}
 ReceiptQuery = namedtuple(
 	'ReceiptQuery',
 	['limit', 'offset', 'height', 'receipt_group', 'receipt_type', 'included_receipt_types', 'target_address', 'sender_address'],
@@ -83,10 +124,6 @@ ReceiptRecord = namedtuple(
 	'ReceiptRecord',
 	['height', 'receipt_type', 'receipt_group', 'version', 'sender_address', 'recipient_address', 'target_address',
 		'mosaic_id', 'amount', 'artifact_id', 'mosaic_divisibility'])
-
-
-class SymbolDataUnavailable(RuntimeError):
-	"""Raised when Symbol block data is not safely readable."""
 
 
 class SymbolMosaicAliasNotFound(RuntimeError):
@@ -110,22 +147,24 @@ class SortOrder(str, Enum):
 TransactionQuery = namedtuple(
 	'TransactionQuery',
 	['limit', 'offset', 'height', 'transaction_types', 'address', 'signer_public_key', 'recipient_address',
-		'transfer_mosaic_id', 'include_embedded', 'sender_address'],
-	defaults=(10, 0, None, (), None, None, None, None, False, None))
-TransactionMosaicRecord = namedtuple(
-	'TransactionMosaicRecord',
-	['mosaic_id', 'amount', 'role', 'position', 'divisibility', 'alias_names'])
+		'transfer_mosaic_id', 'sender_address'],
+	defaults=(10, 0, None, (), None, None, None, None, None))
+TransactionStatisticsRecord = namedtuple(
+	'TransactionStatisticsRecord', ['total', 'last30_day', 'last24_hours', 'average_per_block'])
+TransactionRangeRecord = namedtuple('TransactionRangeRecord', ['period', 'total_transactions'])
 NamespaceQuery = namedtuple(
 	'NamespaceQuery',
 	['limit', 'offset', 'sort', 'alias_type', 'registration_type', 'owner_address'],
 	defaults=(10, 0, SortOrder.DESC, None, None, None))
-MosaicDetailRecord = namedtuple('MosaicDetailRecord', ['view', 'start_timestamp'])
+MosaicRestrictionQuery = namedtuple(
+	'MosaicRestrictionQuery', ['limit', 'offset', 'mosaic_id', 'target_address', 'entry_type', 'should_check_parent'],
+	defaults=(10, 0, None, None, None, False))
+MosaicRestrictionRecord = namedtuple(
+	'MosaicRestrictionRecord', ['composite_hash', 'mosaic_id', 'entry_type', 'target_address', 'restrictions'])
 NamespaceMosaicGroupRecord = namedtuple('NamespaceMosaicGroupRecord', ['namespace_id', 'namespace_name', 'data'])
 NamespaceDetailRecord = namedtuple('NamespaceDetailRecord', ['namespace', 'sub_namespaces', 'namespace_mosaics'])
-TransactionRecord = namedtuple(
-	'TransactionRecord',
-	['transaction_id', 'hash', 'is_embedded', 'aggregate_hash', 'embedded_index', 'height', 'transaction_type',
-		'signer_address', 'recipient_address', 'effective_fee', 'timestamp', 'message_type', 'message_payload', 'mosaics'])
+NamespaceHierarchy = namedtuple('NamespaceHierarchy', ['levels', 'root_name'])
+BlockStatisticsRecord = namedtuple('BlockStatisticsRecord', ['height', 'timestamp', 'total_fee', 'difficulty'])
 AccountRecord = namedtuple(
 	'AccountRecord',
 	['address', 'public_key', 'account_type', 'address_height', 'importance_percentage', 'linked_public_key',
@@ -146,36 +185,13 @@ AccountListPageContext = namedtuple(
 	'AccountListPageContext', ['last_synced_height', 'now', 'harvesting_active_window_days'])
 AccountListEnrichment = namedtuple(
 	'AccountListEnrichment', ['display_relations', 'harvesting_by_address', 'multisig_rows'])
-INT64_MAX = 9223372036854775807
-
-
-def _bytes_or_none(value):
-	return bytes(value) if value else None
+AccountStatisticsRecord = namedtuple(
+	'AccountStatisticsRecord',
+	['total', 'harvesting', 'eligible_for_harvesting', 'harvesting_eligible', 'total_importance', 'top_accounts'])
 
 
 def _address(value):
 	return str(Address(bytes(value)))
-
-
-def _get_readable_height(sync_state):
-	if not sync_state or sync_state.get('status') not in READABLE_BLOCK_STATUSES:
-		return None
-
-	last_synced_height = sync_state.get('last_synced_height')
-	if not isinstance(last_synced_height, int) or last_synced_height < 1:
-		return None
-
-	dirty_state_from_height = sync_state.get('dirty_state_from_height')
-	if dirty_state_from_height is not None:
-		if not isinstance(dirty_state_from_height, int) or dirty_state_from_height < 1:
-			return None
-		last_synced_height = min(last_synced_height, dirty_state_from_height - 1)
-
-	return last_synced_height if last_synced_height >= 1 else None
-
-
-def _is_non_public_state(sync_state):
-	return sync_state['status'] == 'repairing' or sync_state['dirty_state_from_height'] is not None
 
 
 def _is_generic_page_range_unavailable(sync_state):
@@ -195,7 +211,8 @@ def _create_sync_state(columns, result):
 	return dict(zip(columns, result))
 
 
-class SymbolDatabase(DatabaseConnectionPool):
+# Symbol REST queries share this pool and its snapshot helpers.
+class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # pylint: disable=too-many-public-methods
 	"""Database access for Symbol Explorer data."""
 
 	def __init__(self, db_config, native_mosaic_info=None, clock=None):
@@ -250,13 +267,13 @@ class SymbolDatabase(DatabaseConnectionPool):
 			with connection.cursor() as cursor:
 				self._start_read_transaction(cursor)
 				sync_state = self._fetch_sync_state(cursor)
-				readable_height = _get_readable_height(sync_state)
+				readable_height = try_get_readable_height(sync_state)
 				if readable_height is None:
 					raise SymbolDataUnavailable('Symbol block data is unavailable')
 				if height > readable_height:
 					# Clean state returns None outside the published range, so HTTP returns 404.
 					# Dirty or repairing state raises because it cannot be safely served, so HTTP returns 503.
-					if _is_non_public_state(sync_state):
+					if is_non_public_state(sync_state):
 						raise SymbolDataUnavailable('Symbol block data is unavailable')
 					return None
 
@@ -273,13 +290,13 @@ class SymbolDatabase(DatabaseConnectionPool):
 			with connection.cursor() as cursor:
 				self._start_read_transaction(cursor)
 				sync_state = self._fetch_sync_state(cursor)
-				readable_height = _get_readable_height(sync_state)
+				readable_height = try_get_readable_height(sync_state)
 				if readable_height is None:
 					raise SymbolDataUnavailable('Symbol receipt data is unavailable: sync state is unreadable')
 
 				if query.height is not None:
 					if query.height > readable_height:
-						if _is_non_public_state(sync_state):
+						if is_non_public_state(sync_state):
 							raise SymbolDataUnavailable(
 								'Symbol receipt data is unavailable: requested height is above the readable height '
 								'in dirty or repairing state')
@@ -339,7 +356,7 @@ class SymbolDatabase(DatabaseConnectionPool):
 				if query.height is None and _is_generic_page_range_unavailable(sync_state):
 					raise SymbolDataUnavailable(
 						'Symbol receipt data is unavailable: unbounded receipt query range is unsafe')
-				if _is_non_public_state(sync_state) and self._requires_current_receipt_metadata(results):
+				if is_non_public_state(sync_state) and self._requires_current_receipt_metadata(results):
 					raise SymbolDataUnavailable(
 						'Symbol receipt data is unavailable: non-native mosaic metadata is unsafe '
 						'in dirty or repairing state')
@@ -365,7 +382,7 @@ class SymbolDatabase(DatabaseConnectionPool):
 			with connection.cursor() as cursor:
 				self._start_read_transaction(cursor)
 				sync_state = self._fetch_sync_state(cursor)
-				readable_height = _get_readable_height(sync_state)
+				readable_height = try_get_readable_height(sync_state)
 				if readable_height is None:
 					raise SymbolDataUnavailable('Symbol transaction data is unavailable: sync state is unreadable')
 
@@ -374,7 +391,160 @@ class SymbolDatabase(DatabaseConnectionPool):
 				if not transaction_rows:
 					return []
 
-				return self._fetch_transaction_records(cursor, transaction_rows, sync_state)
+				return self._create_transaction_view_records(cursor, transaction_rows, sync_state)
+
+	def get_transaction_statistics(self, cache=None):
+		"""Gets statistics, validating publication before cache lookup in the aggregation snapshot."""
+
+		with self._read_snapshot() as cursor:
+			head = self._fetch_transaction_statistics_head(cursor)
+			if cache is None:
+				return self._fetch_transaction_statistics(cursor, head)
+
+			# The key and loader share this snapshot: a concurrent publication cannot label old totals with a new head.
+			return cache.get_or_load(head, lambda: self._fetch_transaction_statistics(cursor, head))
+
+	@staticmethod
+	def _fetch_transaction_statistics(cursor, head):
+		"""Aggregates totals and the latest block average independently within the published bounds."""
+
+		cursor.execute(
+			'''
+			WITH bounded_blocks AS NOT MATERIALIZED (
+				SELECT blocks.height, blocks.timestamp AS block_timestamp,
+					blocks.transactions_count, blocks.total_transactions_count
+				FROM symbol_blocks AS blocks
+				WHERE blocks.height <= %s
+			), totals AS (
+				SELECT
+					COALESCE(SUM(total_transactions_count), 0)::bigint AS total,
+					COALESCE(SUM(total_transactions_count) FILTER (
+						WHERE block_timestamp > %s::timestamp - %s
+							AND block_timestamp <= %s), 0)::bigint AS last30_day,
+					COALESCE(SUM(total_transactions_count) FILTER (
+						WHERE block_timestamp > %s::timestamp - %s
+							AND block_timestamp <= %s), 0)::bigint AS last24_hours
+				FROM bounded_blocks
+			), avg_latest AS (
+				SELECT COALESCE(AVG(transactions_count)::double precision, 0.0) AS average_per_block
+				FROM (
+					SELECT transactions_count
+					FROM bounded_blocks
+					ORDER BY height DESC
+					LIMIT %s
+				) AS latest_blocks
+			)
+			SELECT totals.total, totals.last30_day, totals.last24_hours, avg_latest.average_per_block
+			FROM totals, avg_latest
+			''',
+			(head.height, head.timestamp, timedelta(days=30), head.timestamp,
+				head.timestamp, timedelta(hours=24), head.timestamp, TRANSACTION_STATISTICS_WINDOW))
+		return TransactionStatisticsRecord(*cursor.fetchone())
+
+	def get_transaction_statistics_range(self, start_date, end_date, period_type):
+		"""Aggregates existing blocks in the requested period and published snapshot."""
+
+		if period_type not in ('DAY', 'MONTH'):
+			raise ValueError('Invalid transaction statistics period')
+
+		period_format = 'YYYY-MM-DD' if period_type == 'DAY' else 'YYYY-MM'
+		with self._read_snapshot() as cursor:
+			head = self._fetch_transaction_statistics_head(cursor)
+			cursor.execute(
+				"""
+				SELECT to_char(date_trunc(%s, blocks.timestamp), %s),
+					SUM(blocks.transactions_count)::bigint
+				FROM symbol_blocks AS blocks
+				WHERE blocks.height <= %s
+					AND blocks.timestamp >= %s::date
+					AND blocks.timestamp < %s::date + INTERVAL '1 day'
+					AND blocks.timestamp <= %s
+				GROUP BY 1
+				ORDER BY 1
+				""",
+				(period_type, period_format, head.height, start_date, end_date, head.timestamp))
+			return [TransactionRangeRecord(*row) for row in cursor.fetchall()]
+
+	@contextmanager
+	def _read_snapshot(self):
+		"""Provides one read-only repeatable-read cursor and resets failed connections."""
+
+		with self.connection() as connection:
+			try:
+				with connection.cursor() as cursor:
+					self._start_read_transaction(cursor)
+					cursor.execute('SET TRANSACTION READ ONLY')
+					yield cursor
+			except Exception:
+				connection.rollback()
+				raise
+			connection.commit()
+
+	def try_get_mosaic_restrictions(self, query):
+		"""Returns a restriction page, or None when a required parent is missing.
+
+		An empty list indicates that the search succeeded without matching rows.
+		"""
+
+		with self._read_snapshot() as cursor:
+			sync_state = self._fetch_sync_state(cursor)
+			self._assert_current_state_readable(sync_state)
+			published_height = sync_state['last_synced_height']
+			if query.should_check_parent:
+				cursor.execute('SELECT start_height, updated_at_height FROM symbol_mosaics WHERE mosaic_id = %s', (query.mosaic_id,))
+				parent = cursor.fetchone()
+				if parent is None:
+					return None
+
+				if parent[0] > published_height or parent[1] > published_height:
+					raise SymbolDataUnavailable('Symbol mosaic restriction data is unavailable')
+
+			clauses = ['updated_at_height <= %s']
+			parameters = [published_height]
+			for value, clause in (
+				(query.mosaic_id, 'mosaic_id = %s'),
+				(query.target_address, 'target_address = %s'),
+				(query.entry_type.value if query.entry_type is not None else None, 'entry_type = %s')
+			):
+				if value is not None:
+					clauses.append(clause)
+					parameters.append(value)
+
+			parameters.extend((query.limit, query.offset))
+			where_clause = ' AND '.join(clauses)
+			statement = (
+				'SELECT composite_hash, mosaic_id, entry_type, target_address, restrictions FROM symbol_mosaic_restrictions '
+				f'WHERE {where_clause} ORDER BY mosaic_id ASC, entry_type ASC, target_address ASC LIMIT %s OFFSET %s')
+			cursor.execute(statement, parameters)
+			return [
+				MosaicRestrictionRecord(row[0], row[1], MosaicRestrictionEntryType(row[2]), *row[3:])
+				for row in cursor.fetchall()
+			]
+
+	def _fetch_transaction_statistics_head(self, cursor):
+		"""Returns the validated published head and revision used to identify cached statistics."""
+
+		sync_state = self._fetch_sync_state(cursor)
+		if not sync_state:
+			raise SymbolDataUnavailable('Symbol transaction statistics are unavailable')
+
+		if sync_state['status'] != 'healthy' or sync_state['dirty_state_from_height'] is not None:
+			raise SymbolDataUnavailable('Symbol transaction statistics are unavailable')
+
+		last_synced_height = sync_state['last_synced_height']
+		if isinstance(last_synced_height, bool) or not isinstance(last_synced_height, int) or last_synced_height < 1:
+			raise SymbolDataUnavailable('Symbol transaction statistics are unavailable')
+
+		cursor.execute('SELECT timestamp, hash FROM symbol_blocks WHERE height = %s', (last_synced_height,))
+		result = cursor.fetchone()
+		if not result or not isinstance(result[0], datetime):
+			raise SymbolDataUnavailable('Symbol transaction statistics are unavailable')
+
+		# Include both block identity and publication revision, so same-height replacement and republishing miss the cache.
+		return TransactionStatisticsHead(
+			last_synced_height, result[0], bytes(result[1]),
+			bytes(sync_state['last_synced_block_hash']) if sync_state['last_synced_block_hash'] is not None else None,
+			sync_state['updated_at'])
 
 	def try_get_account(self, address=None, public_key=None):
 		"""Gets one current-state Symbol account and its detail relations."""
@@ -439,22 +609,86 @@ class SymbolDatabase(DatabaseConnectionPool):
 					query.mosaic_id or self.native_mosaic_info.id, page_addresses, account_rows, mosaic_rows,
 					AccountListEnrichment((namespaces, mosaic_aliases), harvesting_by_address, multisig_rows))
 
+	def get_account_statistics(self, max_age_seconds, harvesting_active_window_days, harvesting_balance_range):
+		"""Gets account statistics from one successful refresh run and read snapshot."""
+
+		with self.connection() as connection:
+			with connection.cursor() as cursor:
+				self._start_read_transaction(cursor)
+				cursor.execute('SET TRANSACTION READ ONLY')
+				sync_state = self._fetch_sync_state(cursor)
+				self._assert_current_state_readable(sync_state)
+				refresh_state = self._fetch_account_refresh_state(cursor)
+				now = self._clock()
+				now = now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc)
+				run_id = self._assert_account_refresh_readable(refresh_state, max_age_seconds, now)
+				cutoff = now - timedelta(days=harvesting_active_window_days)
+				cutoff = cutoff.replace(tzinfo=None)
+
+				cursor.execute(
+					'''WITH snapshot AS (
+						SELECT address, address_text, importance_percentage
+						FROM symbol_account_refresh_accounts
+						WHERE refresh_run_id = %s
+					), active_beneficiaries AS MATERIALIZED (
+						SELECT DISTINCT beneficiary_address
+						FROM symbol_blocks
+						WHERE timestamp >= %s
+							AND height <= %s
+					), classified AS (
+						SELECT snapshot.address, snapshot.importance_percentage,
+							active.beneficiary_address IS NOT NULL AS is_active,
+							COALESCE(harvesting_mosaics.amount, 0) >= %s
+								AND COALESCE(harvesting_mosaics.amount, 0) <= %s AS is_eligible
+						FROM snapshot
+						LEFT JOIN active_beneficiaries AS active
+							ON active.beneficiary_address = snapshot.address
+						LEFT JOIN symbol_account_refresh_mosaics AS harvesting_mosaics
+							ON harvesting_mosaics.refresh_run_id = %s
+							AND harvesting_mosaics.address = snapshot.address
+							AND harvesting_mosaics.mosaic_id = %s
+					), statistics AS (
+					SELECT COUNT(*) AS total,
+						COUNT(*) FILTER (WHERE is_active) AS harvesting,
+						COUNT(*) FILTER (WHERE is_eligible) AS eligible_for_harvesting,
+						COUNT(*) FILTER (WHERE is_active AND is_eligible) AS harvesting_eligible,
+						COALESCE(SUM(importance_percentage), 0) AS total_importance
+					FROM classified
+					)
+					SELECT statistics.*, top_accounts.importance_percentage, top_accounts.address_text
+					FROM statistics
+					LEFT JOIN LATERAL (
+						SELECT importance_percentage, address_text, address
+						FROM snapshot
+						ORDER BY importance_percentage DESC, address ASC
+						LIMIT 10
+					) AS top_accounts ON TRUE
+					ORDER BY top_accounts.importance_percentage DESC, top_accounts.address ASC''',
+					(run_id, cutoff, sync_state['last_synced_height'], harvesting_balance_range.minimum_balance,
+						harvesting_balance_range.maximum_balance, run_id, self.native_mosaic_info.id))
+				rows = cursor.fetchall()
+				top_accounts = tuple((row[5], row[6]) for row in rows if row[6] is not None)
+				return AccountStatisticsRecord(*rows[0][:5], top_accounts)
+
 	@staticmethod
 	def _fetch_account_refresh_state(cursor):
 		cursor.execute(
-			'''SELECT status, last_successful_run_id, last_completed_at
+			'''SELECT status, last_successful_run_id, last_completed_at, valid_run_id, height_ready_run_id
 			FROM symbol_account_refresh_state WHERE id = 1''')
 		row = cursor.fetchone()
-		return dict(zip(('status', 'last_successful_run_id', 'last_completed_at'), row)) if row else None
+		return dict(zip(('status', 'last_successful_run_id', 'last_completed_at', 'valid_run_id', 'height_ready_run_id'), row)) if row else None
 
 	@staticmethod
 	def _assert_account_refresh_readable(refresh_state, max_age_seconds, now):
-		if not refresh_state or refresh_state['status'] != 'healthy':
+		if not refresh_state or refresh_state['status'] not in ('healthy', 'refreshing'):
 			raise SymbolDataUnavailable('Symbol account refresh data is unavailable')
 
 		run_id = refresh_state['last_successful_run_id']
 		completed_at = refresh_state['last_completed_at']
 		if not isinstance(run_id, str) or not run_id or completed_at is None:
+			raise SymbolDataUnavailable('Symbol account refresh data is unavailable')
+
+		if refresh_state['valid_run_id'] != run_id or refresh_state['height_ready_run_id'] != run_id:
 			raise SymbolDataUnavailable('Symbol account refresh data is unavailable')
 
 		completed_at = completed_at.replace(tzinfo=timezone.utc) if completed_at.tzinfo is None else completed_at
@@ -476,16 +710,10 @@ class SymbolDatabase(DatabaseConnectionPool):
 	@staticmethod
 	def _assert_account_list_height_population(cursor, run_id):
 		cursor.execute(
-			'''SELECT accounts.address, current_accounts.address, current_accounts.address_height
-			FROM symbol_account_refresh_accounts AS accounts
-			LEFT JOIN symbol_accounts AS current_accounts ON current_accounts.address = accounts.address
-			WHERE accounts.refresh_run_id = %s''',
+			'''SELECT EXISTS (SELECT 1 FROM symbol_account_refresh_accounts
+			WHERE refresh_run_id = %s AND address_height < 0)''',
 			(run_id,))
-		rows = cursor.fetchall()
-		if any(row[1] is None for row in rows) or any(
-			row[2] is not None and (
-				isinstance(row[2], bool) or not isinstance(row[2], int) or row[2] < 0 or row[2] > INT64_MAX)
-			for row in rows):
+		if cursor.fetchone()[0]:
 			raise SymbolDataUnavailable('Symbol account height data is unavailable')
 
 	@staticmethod
@@ -544,9 +772,8 @@ class SymbolDatabase(DatabaseConnectionPool):
 		elif query.sort_field == AccountSortField.HEIGHT:
 			query_text = f'''SELECT accounts.address, {harvesting_expression} AS is_harvesting_active
 				FROM symbol_account_refresh_accounts AS accounts
-				JOIN symbol_accounts AS current_accounts ON current_accounts.address = accounts.address
 				WHERE accounts.refresh_run_id = %s{harvesting_filter}
-				ORDER BY current_accounts.address_height DESC NULLS LAST, accounts.address ASC
+				ORDER BY accounts.address_height DESC NULLS LAST, accounts.address ASC
 				LIMIT %s OFFSET %s'''
 			parameters = (*harvesting_parameters, run_id, *filter_parameters, query.limit, query.offset)
 		else:
@@ -717,7 +944,7 @@ class SymbolDatabase(DatabaseConnectionPool):
 		if not is_mosaic_alias(int(mosaic_id, 16)):
 			return mosaic_id.upper()
 
-		if _is_non_public_state(sync_state):
+		if is_non_public_state(sync_state):
 			raise SymbolDataUnavailable(
 				'Symbol data is unavailable: Mosaic alias state is unsafe in dirty or repairing state')
 
@@ -743,7 +970,7 @@ class SymbolDatabase(DatabaseConnectionPool):
 	@staticmethod
 	def _fetch_transaction_rows(cursor, query, sync_state, readable_height):
 		if query.height is not None and query.height > readable_height:
-			if _is_non_public_state(sync_state):
+			if is_non_public_state(sync_state):
 				raise SymbolDataUnavailable(
 					'Symbol transaction data is unavailable: requested height is above the readable height '
 					'in dirty or repairing state')
@@ -754,30 +981,50 @@ class SymbolDatabase(DatabaseConnectionPool):
 			raise SymbolDataUnavailable(
 				'Symbol transaction data is unavailable: generic transaction page crosses an unsafe boundary')
 
-		where_clauses, parameters = SymbolDatabase._create_transaction_filter(query)
-		cursor.execute(
-			f'''
-			SELECT
-				transactions.id,
-				transactions.hash,
-				transactions.is_embedded,
-				transactions.aggregate_hash,
-				transactions.embedded_index,
-				transactions.height,
-				transactions.type,
-				transactions.signer_address,
-				transactions.recipient_address,
-				transactions.effective_fee,
-				transactions.timestamp,
-				transactions.message_type,
-				transactions.message_payload
-			FROM symbol_transactions AS transactions
-			JOIN symbol_sync_state AS sync_state ON sync_state.id = 1
-			WHERE {' AND '.join(where_clauses)}
-			ORDER BY transactions.height DESC, transactions.id DESC
-			LIMIT %s OFFSET %s
-			''',
-			(*parameters, query.limit, query.offset))
+		last_synced_height = sync_state['last_synced_height']
+		relation_filter = SymbolDatabase._create_transaction_relation_filter(query)
+		if relation_filter:
+			relation_table, relation_clause, duplicate_clause, relation_values = relation_filter
+			# Walk the relation's (key, height) index and keep one relation row per transaction.
+			# NOT EXISTS keeps the index order; DISTINCT ON sorts every row of the key on PostgreSQL 15.
+			# Relation rows store their transaction's height, so ordering by them keeps the list order.
+			cursor.execute(
+				f'''
+				SELECT {TRANSACTION_COLUMNS}
+				FROM {relation_table} AS relations
+				JOIN symbol_transactions AS transactions ON transactions.id = relations.transaction_id
+				WHERE {relation_clause} AND relations.height <= %s AND transactions.is_embedded = false
+					AND NOT EXISTS (SELECT 1 FROM {relation_table} AS duplicates WHERE {duplicate_clause})
+				ORDER BY relations.height DESC, relations.transaction_id DESC
+				LIMIT %s OFFSET %s
+				''',
+				(*relation_values, last_synced_height, query.limit, query.offset))
+		else:
+			transaction_types = sorted(set(query.transaction_types))
+			where_clauses, parameters = SymbolDatabase._create_transaction_filter(query, last_synced_height, transaction_types)
+			ordered_transactions_query = f'''
+				SELECT {TRANSACTION_COLUMNS}
+				FROM symbol_transactions AS transactions
+				WHERE {' AND '.join(where_clauses)}
+				ORDER BY transactions.height DESC, transactions.id DESC
+			'''
+			if len(transaction_types) <= 1:
+				cursor.execute(
+					f'{ordered_transactions_query} LIMIT %s OFFSET %s',
+					(*parameters, query.limit, query.offset))
+			else:
+				# Each branch walks one type's (type, height, id) index in list order.
+				# With = ANY, PostgreSQL walks the height index instead.
+				cursor.execute(
+					f'''
+					SELECT page.*
+					FROM unnest(%s::integer[]) AS requested(type)
+					CROSS JOIN LATERAL ({ordered_transactions_query} LIMIT %s) AS page
+					ORDER BY page.height DESC, page.id DESC
+					LIMIT %s OFFSET %s
+					''',
+					(transaction_types, *parameters, query.limit + query.offset, query.limit, query.offset))
+
 		transaction_rows = cursor.fetchall()
 		if any(not row[2] and row[9] is None for row in transaction_rows):
 			raise SymbolDataUnavailable(
@@ -785,10 +1032,64 @@ class SymbolDatabase(DatabaseConnectionPool):
 
 		return transaction_rows
 
+	def _fetch_transaction_detail_view_record(self, cursor, transaction_id, sync_state):
+		"""Builds the list-format record for the candidate already selected in this snapshot."""
+
+		cursor.execute(
+			f'''SELECT {TRANSACTION_COLUMNS}
+			FROM symbol_transactions AS transactions
+			WHERE transactions.id = %s''',
+			(transaction_id,))
+		return self._create_transaction_view_records(cursor, [cursor.fetchone()], sync_state)[0]
+
+	def _create_transaction_view_records(self, cursor, transaction_rows, sync_state):
+		"""Builds top-level TransactionViewRecords with nested embedded records."""
+
+		aggregate_hashes = [bytes(row[1]) for row in transaction_rows if not row[2] and row[6] in AGGREGATE_TYPE_IDS]
+		embedded_transaction_rows = self._fetch_embedded_transactions(cursor, aggregate_hashes)
+
+		all_rows_by_id_map = {row[0]: row for row in (*transaction_rows, *embedded_transaction_rows)}
+		mosaics_by_transaction_map = self._fetch_transaction_mosaics(
+			cursor, list(all_rows_by_id_map), sync_state)
+		records_by_id_map = {
+			row[0]: create_confirmed_record(row, tuple(mosaics_by_transaction_map[row[0]]), self.native_mosaic_info)
+			for row in all_rows_by_id_map.values()
+		}
+
+		embedded_transactions_by_hash_map = {}
+		for row in embedded_transaction_rows:
+			record = records_by_id_map[row[0]]
+			embedded_transactions_by_hash_map.setdefault(record.aggregate_hash, []).append(record)
+
+		transactions = []
+		for row in transaction_rows:
+			record = records_by_id_map[row[0]]
+			embedded_records = embedded_transactions_by_hash_map.get(record.transaction_hash)
+			transactions.append(record._replace(embedded_transactions=tuple(embedded_records)) if embedded_records else record)
+
+		return transactions
+
 	@staticmethod
-	def _create_transaction_filter(query):
-		where_clauses = ['transactions.height <= sync_state.last_synced_height']
-		parameters = []
+	def _fetch_embedded_transactions(cursor, aggregate_hashes):
+		"""Loads aggregate children after page selection, without page filters."""
+
+		if not aggregate_hashes:
+			return []
+
+		cursor.execute(
+			f'''SELECT {TRANSACTION_COLUMNS}
+			FROM symbol_transactions AS transactions
+			WHERE aggregate_hash = ANY(%s::bytea[]) AND transactions.is_embedded = true
+			ORDER BY aggregate_hash, embedded_index''',
+			(aggregate_hashes,))
+
+		return cursor.fetchall()
+
+	@staticmethod
+	def _create_transaction_filter(query, last_synced_height, transaction_types):
+		# Binding the height from the current snapshot makes the range visible to the planner.
+		where_clauses = ['transactions.height <= %s', 'transactions.is_embedded = false']
+		parameters = [last_synced_height]
 		filters = [
 			(query.height, 'transactions.height = %s'),
 			(query.address, '''EXISTS (
@@ -808,41 +1109,97 @@ class SymbolDatabase(DatabaseConnectionPool):
 				where_clauses.append(clause)
 				parameters.append(value)
 
-		if query.transaction_types:
-			where_clauses.append('transactions.type = ANY(%s::integer[])')
-			parameters.append(list(query.transaction_types))
-
-		if not query.include_embedded:
-			where_clauses.append('transactions.is_embedded = false')
+		# Match either the single bound type or one type from the current LATERAL branch.
+		if 1 == len(transaction_types):
+			where_clauses.append('transactions.type = %s')
+			parameters.append(transaction_types[0])
+		elif transaction_types:
+			where_clauses.append('transactions.type = requested.type')
 
 		return where_clauses, parameters
 
-	def _fetch_transaction_records(self, cursor, transaction_rows, sync_state):
-		transaction_ids = [row[0] for row in transaction_rows]
+	@staticmethod
+	def _create_transaction_relation_filter(query):
+		"""Returns the relation table, key clause, duplicate clause and key values when only address and/or transfer Mosaic filters are set."""
+
+		# With another filter, EXISTS lets PostgreSQL start from whichever index is more selective.
+		other_filters = (query.height, query.sender_address, query.signer_public_key, query.recipient_address)
+		if query.transaction_types or any(value is not None for value in other_filters):
+			return None
+
+		if query.address is not None:
+			relation_clause = 'relations.address = %s'
+			relation_values = [query.address]
+			if query.transfer_mosaic_id is not None:
+				# Walk the address relation in list order and check the transfer Mosaic of each row's transaction.
+				relation_clause += ''' AND EXISTS (
+					SELECT 1 FROM symbol_transaction_mosaics AS transfer_mosaics
+					WHERE transfer_mosaics.transaction_id = relations.transaction_id
+						AND transfer_mosaics.mosaic_id = %s
+						AND transfer_mosaics.role = 'transfer'::symbol_transaction_mosaic_role)'''
+				relation_values.append(query.transfer_mosaic_id)
+
+			return (
+				'symbol_transaction_addresses',
+				relation_clause,
+				'duplicates.transaction_id = relations.transaction_id AND duplicates.address = relations.address'
+				' AND duplicates.role < relations.role',
+				relation_values)
+
+		if query.transfer_mosaic_id is not None:
+			return (
+				'symbol_transaction_mosaics',
+				"relations.mosaic_id = %s AND relations.role = 'transfer'::symbol_transaction_mosaic_role",
+				'duplicates.transaction_id = relations.transaction_id AND duplicates.mosaic_id = relations.mosaic_id'
+				' AND duplicates.role = relations.role AND duplicates.position < relations.position',
+				[query.transfer_mosaic_id])
+
+		return None
+
+	def _fetch_transaction_mosaics(self, cursor, transaction_ids, sync_state):
+		"""Loads confirmed transfer amounts and display metadata in one snapshot query."""
+
+		# Native-only reads during repair use configuration without depending on current mosaic state.
+		is_metadata_unsafe = is_non_public_state(sync_state)
+		divisibility_column = 'NULL' if is_metadata_unsafe else 'm.divisibility'
+		alias_name_column = 'NULL' if is_metadata_unsafe else 'm.alias_names->>0'
+		mosaic_join = '' if is_metadata_unsafe else 'LEFT JOIN symbol_mosaics AS m ON m.mosaic_id = tm.mosaic_id'
 		cursor.execute(
-			'''
-			SELECT transaction_id, mosaic_id, amount, role, position
-			FROM symbol_transaction_mosaics
-			WHERE transaction_id = ANY(%s::bigint[])
-				AND role <> 'metadata_target'::symbol_transaction_mosaic_role
-			ORDER BY transaction_id, position
+			f'''
+			SELECT
+				tm.transaction_id,
+				tm.mosaic_id,
+				tm.amount,
+				tm.role,
+				tm.position,
+				{divisibility_column},
+				{alias_name_column}
+			FROM symbol_transaction_mosaics AS tm
+			{mosaic_join}
+			WHERE tm.transaction_id = ANY(%s::bigint[])
+				AND tm.role <> 'metadata_target'::symbol_transaction_mosaic_role
+			ORDER BY tm.transaction_id, tm.position
 			''',
 			(transaction_ids,))
 		transaction_mosaic_rows = cursor.fetchall()
-		if _is_non_public_state(sync_state) and self._requires_current_transaction_metadata(transaction_mosaic_rows):
+
+		if is_metadata_unsafe and self._requires_current_transaction_metadata(transaction_mosaic_rows):
 			raise SymbolDataUnavailable(
 				'Symbol transaction data is unavailable: mosaic display depends on current state '
 				'in dirty or repairing state')
 
-		excluded_native_mosaic_id = None
-		if _is_non_public_state(sync_state) and self.native_mosaic_info:
-			excluded_native_mosaic_id = self.native_mosaic_info.id
+		mosaics_by_transaction_map = {transaction_id: [] for transaction_id in transaction_ids}
+		for row in transaction_mosaic_rows:
+			if row[3] != 'transfer':
+				continue
 
-		mosaic_state_by_id = SymbolDatabase._fetch_transaction_mosaic_state(
-			cursor, transaction_mosaic_rows, excluded_native_mosaic_id)
-		mosaics_by_transaction = SymbolDatabase._map_transaction_mosaics(
-			transaction_ids, transaction_mosaic_rows, mosaic_state_by_id)
-		return [TransactionRecord(*row, tuple(mosaics_by_transaction[row[0]])) for row in transaction_rows]
+			normalized_id = normalize_mosaic_id(row[1])
+			divisibility = (
+				self.native_mosaic_info.divisibility
+				if self.native_mosaic_info and normalized_id == self.native_mosaic_info.id else row[5])
+			mosaics_by_transaction_map[row[0]].append(TransactionMosaicRecord(normalized_id, row[2], divisibility, row[6]))
+
+		return mosaics_by_transaction_map
 
 	def _requires_current_transaction_metadata(self, transaction_mosaic_rows):
 		for row in transaction_mosaic_rows:
@@ -853,35 +1210,36 @@ class SymbolDatabase(DatabaseConnectionPool):
 
 		return False
 
-	@staticmethod
-	def _fetch_transaction_mosaic_state(cursor, transaction_mosaic_rows, excluded_mosaic_id=None):
-		mosaic_ids = list(dict.fromkeys(
-			row[1] for row in transaction_mosaic_rows
-			if excluded_mosaic_id is None or normalize_mosaic_id(row[1]) != excluded_mosaic_id))
-		if not mosaic_ids:
-			return {}
+	def try_get_related_metadata(self, query):
+		"""Reads sync state, exact parent and metadata from one snapshot."""
 
-		cursor.execute(
-			'''
-			SELECT mosaic_id, divisibility, alias_names
-			FROM symbol_mosaics
-			WHERE mosaic_id = ANY(%s::varchar[])
-			''',
-			(mosaic_ids,))
-		return {
-			mosaic_id: (divisibility, alias_names)
-			for mosaic_id, divisibility, alias_names in cursor.fetchall()
-		}
+		table, column, heights = METADATA_PARENT_QUERIES[query.kind]
+		with self._read_snapshot() as cursor:
+			sync_state = self._fetch_sync_state(cursor)
+			readable_height = self._validate_namespace_sync_state(cursor, sync_state)
+			# Identifiers are selected solely from the fixed table above.
+			cursor.execute(f'SELECT {heights} FROM {table} WHERE {column} = %s', (query.target,))
+			parent = cursor.fetchone()
+			if parent is None:
+				return None
 
-	@staticmethod
-	def _map_transaction_mosaics(transaction_ids, transaction_mosaic_rows, mosaic_state_by_id):
-		mosaics_by_transaction = {transaction_id: [] for transaction_id in transaction_ids}
-		for transaction_id, mosaic_id, amount, role, position in transaction_mosaic_rows:
-			divisibility, alias_names = mosaic_state_by_id.get(mosaic_id, (None, None))
-			mosaics_by_transaction[transaction_id].append(TransactionMosaicRecord(
-				mosaic_id, amount, role, position, divisibility, alias_names))
+			if any(not isinstance(height, int) or height < 0 or height > readable_height for height in parent):
+				raise SymbolDataUnavailable('Symbol metadata data is unavailable')
 
-		return mosaics_by_transaction
+			where = ['updated_at_height <= %s']
+			params = [readable_height]
+			where.append('target_address = %s' if query.kind == 'account' else 'target_id = %s')
+			params.append(query.target)
+			if query.metadata_type is not None:
+				where.append('metadata_type = %s::symbol_metadata_type')
+				params.append(query.metadata_type)
+
+			params.extend((query.limit, query.offset))
+			cursor.execute(
+				' SELECT scoped_metadata_key, target_id, metadata_type, source_address, target_address, value_utf8, value_hex'
+				f' FROM symbol_metadata WHERE {" AND ".join(where)}'
+				' ORDER BY updated_at_height DESC, composite_hash ASC LIMIT %s OFFSET %s', params)
+			return cursor.fetchall()
 
 	def get_mosaics(self, limit, offset, sort):
 		"""Gets current mosaics ordered by registration height, then mosaic ID, in the requested direction."""
@@ -891,7 +1249,7 @@ class SymbolDatabase(DatabaseConnectionPool):
 				self._start_read_transaction(cursor)
 				sync_state = self._fetch_sync_state(cursor)
 				# Current-state rows cannot be reconstructed from the clean block prefix during repair.
-				if _get_readable_height(sync_state) is None or _is_non_public_state(sync_state):
+				if try_get_readable_height(sync_state) is None or is_non_public_state(sync_state):
 					raise SymbolDataUnavailable('Symbol mosaic data is unavailable')
 
 				cursor.execute(
@@ -939,8 +1297,9 @@ class SymbolDatabase(DatabaseConnectionPool):
 				self._fetch_namespace_ancestors(cursor, row_by_id)
 				for row in row_by_id.values():
 					self._assert_namespace_row_is_safe(row, readable_height)
-				namespace_levels = {
-					row['namespace_id']: self._create_namespace_levels(row, row_by_id) for row in page_rows}
+
+				namespace_hierarchies = {
+					row['namespace_id']: self._create_namespace_hierarchy(row, row_by_id) for row in page_rows}
 				self._validate_namespace_families(cursor, page_rows, readable_height)
 
 				descendant_counts = self._fetch_namespace_descendant_counts(
@@ -950,10 +1309,87 @@ class SymbolDatabase(DatabaseConnectionPool):
 
 				return [self._create_namespace_view(
 					row,
-					namespace_levels[row['namespace_id']],
+					namespace_hierarchies[row['namespace_id']],
 					block_timestamps.get(row['start_height']),
 					descendant_counts[row['namespace_id']])
 					for row in page_rows]
+
+	def get_unconfirmed_transactions(self, transactions, network):
+		"""Builds pending transaction views and enriches transfer mosaics in one batch."""
+
+		records = [create_unconfirmed_record(item_map, network) for item_map in transactions]
+		embedded_by_hash_map = {}
+		aggregate_hashes = set()
+		mosaic_ids_map = {}
+		for record in records:
+			if record.aggregate_hash is not None:
+				embedded_by_hash_map.setdefault(record.aggregate_hash, []).append(record)
+
+			if record.transaction_type in AGGREGATE_TYPES:
+				aggregate_hashes.add(record.transaction_hash)
+
+			mosaic_ids_map.update({mosaic.mosaic_id: None for mosaic in record.mosaics})
+
+		mosaic_divisibility_map = self.get_mosaic_divisibility(list(mosaic_ids_map), self.native_mosaic_info)
+
+		transactions = []
+		for record in records:
+			if record.aggregate_hash in aggregate_hashes:
+				continue
+
+			record = record._replace(mosaics=resolve_transaction_mosaics(record.mosaics, mosaic_divisibility_map))
+			embedded_records = ()
+			if record.transaction_type in AGGREGATE_TYPES:
+				embedded_records = tuple(
+					embedded._replace(mosaics=resolve_transaction_mosaics(embedded.mosaics, mosaic_divisibility_map))
+					for embedded in sorted(
+						embedded_by_hash_map.get(record.transaction_hash, ()), key=lambda embedded: embedded.embedded_index))
+
+			transactions.append(record._replace(embedded_transactions=embedded_records))
+
+		return transactions
+
+	def get_mosaic_divisibility(self, mosaic_ids, native_mosaic_info=None):
+		"""Maps requested IDs to resolved IDs and divisibilities, querying only mosaics without configured metadata."""
+
+		divisibility_map = {native_mosaic_info.id: native_mosaic_info.divisibility} if native_mosaic_info is not None else {}
+		resolved_ids_map = {}
+		mosaic_ids_to_resolve = []
+
+		for mosaic_id in mosaic_ids:
+			upper_id = mosaic_id.upper()
+			if upper_id in divisibility_map:
+				resolved_ids_map[mosaic_id] = upper_id
+			else:
+				mosaic_ids_to_resolve.append(mosaic_id)
+
+		if mosaic_ids_to_resolve:
+			with self.connection() as connection:
+				with connection.cursor() as cursor:
+					self._start_read_transaction(cursor)
+					sync_state = self._fetch_sync_state(cursor)
+					if try_get_readable_height(sync_state) is None or is_non_public_state(sync_state):
+						raise SymbolDataUnavailable('Symbol mosaic data is unavailable')
+
+					for mosaic_id in mosaic_ids_to_resolve:
+						try:
+							resolved_ids_map[mosaic_id] = self._resolve_mosaic_id(cursor, mosaic_id, sync_state)
+						except SymbolMosaicAliasNotFound:
+							continue
+
+					resolved_ids = tuple(dict.fromkeys(
+						resolved_id for resolved_id in resolved_ids_map.values() if resolved_id not in divisibility_map))
+					if resolved_ids:
+						cursor.execute(
+							'SELECT mosaic_id, divisibility FROM symbol_mosaics WHERE mosaic_id IN %s',
+							(resolved_ids,))
+						divisibility_map.update(cursor.fetchall())
+
+		return {
+			requested_id: (resolved_id, divisibility_map[resolved_id])
+			for requested_id, resolved_id in resolved_ids_map.items()
+			if resolved_id in divisibility_map
+		}
 
 	def try_get_namespace(self, namespace_id):  # pylint: disable=too-many-locals
 		"""Gets one persisted namespace and its saved descendants and Mosaic aliases."""
@@ -987,11 +1423,11 @@ class SymbolDatabase(DatabaseConnectionPool):
 					descendant_rows = self._fetch_namespace_descendants(
 						cursor, target, row_by_id, readable_height)
 
-				namespace_levels = self._create_namespace_levels(target, row_by_id)
+				hierarchy = self._create_namespace_hierarchy(target, row_by_id)
 				block_timestamps = self._fetch_namespace_block_timestamps(
 					cursor, [target['start_height']])
 				namespace_view = self._create_namespace_view(
-					target, namespace_levels, block_timestamps.get(target['start_height']), len(descendant_rows))
+					target, hierarchy, block_timestamps.get(target['start_height']), len(descendant_rows))
 
 				all_selected_rows = [target, *descendant_rows]
 				alias_rows = [row for row in all_selected_rows if row['alias_type'] == 'mosaic']
@@ -1006,11 +1442,12 @@ class SymbolDatabase(DatabaseConnectionPool):
 					for row in descendant_rows]
 				return NamespaceDetailRecord(namespace_view, sub_namespaces, mosaic_groups)
 
-	def _create_namespace_view(self, row, namespace_levels, start_timestamp, sub_namespace_count):
+	def _create_namespace_view(self, row, hierarchy, start_timestamp, sub_namespace_count):
 		return SymbolNamespaceView(
 			namespace_id=row['namespace_id'],
 			full_name=row['full_name'],
-			levels=namespace_levels,
+			root_name=hierarchy.root_name,
+			levels=hierarchy.levels,
 			alias_type=row['alias_type'],
 			alias_mosaic_id=row['alias_mosaic_id'],
 			alias_address=self._format_namespace_address(row['alias_address']),
@@ -1052,7 +1489,8 @@ class SymbolDatabase(DatabaseConnectionPool):
 			frontier = next_frontier
 
 		for row in descendant_rows:
-			cls._create_namespace_levels(row, row_by_id)
+			cls._create_namespace_hierarchy(row, row_by_id)
+
 		descendant_rows.sort(key=lambda row: (cls._namespace_public_name(row), row['namespace_id'].upper()))
 		return descendant_rows
 
@@ -1083,7 +1521,8 @@ class SymbolDatabase(DatabaseConnectionPool):
 			row_by_id[row['namespace_id']] = row
 
 		for row in family_rows:
-			cls._create_namespace_levels(row, family_by_id)
+			cls._create_namespace_hierarchy(row, family_by_id)
+
 		return descendant_rows
 
 	@classmethod
@@ -1111,25 +1550,22 @@ class SymbolDatabase(DatabaseConnectionPool):
 			raise SymbolDataInvalid('symbol_namespaces.alias_mosaic_id', 'linked mosaic is missing')
 
 		mosaic_views = {}
-		start_heights = []
 		for mosaic_id in mosaic_ids:
 			row = mosaic_rows[mosaic_id]
 			if row[-1] > readable_height or row[2] > readable_height:
 				raise SymbolDataUnavailable('Symbol namespace data is unavailable')
 
 			try:
-				mosaic_views[mosaic_id] = cls._create_mosaic_view(row[:-1], require_registration_timestamp=False)
+				mosaic_views[mosaic_id] = cls._create_mosaic_view(row[:-1])
 			except (TypeError, ValueError) as error:
 				raise SymbolDataInvalid('symbol_mosaics', 'invalid persisted Mosaic row') from error
 
-			start_heights.append(mosaic_views[mosaic_id].start_height)
-		mosaic_timestamps = cls._fetch_namespace_block_timestamps(cursor, start_heights)
 		groups = []
 		for namespace in sorted(alias_rows, key=lambda row: (cls._namespace_public_name(row), row['namespace_id'].upper())):
 			view = mosaic_views[namespace['alias_mosaic_id']]
 			groups.append(NamespaceMosaicGroupRecord(
 				namespace['namespace_id'].upper(), cls._namespace_public_name(namespace),
-				[MosaicDetailRecord(view, mosaic_timestamps.get(view.start_height))]))
+				[view]))
 		return groups
 
 	@staticmethod
@@ -1300,7 +1736,7 @@ class SymbolDatabase(DatabaseConnectionPool):
 			raise SymbolDataUnavailable('Symbol namespace data is unavailable')
 
 	@staticmethod
-	def _create_namespace_levels(row, row_by_id):
+	def _create_namespace_hierarchy(row, row_by_id):
 		path = []
 		current = row
 		seen = set()
@@ -1333,7 +1769,7 @@ class SymbolDatabase(DatabaseConnectionPool):
 				'parentId': level['parent_id'].upper() if level['parent_id'] else None
 			})
 
-		return levels
+		return NamespaceHierarchy(levels, path[-1]['name'])
 
 	@staticmethod
 	def _format_namespace_address(value):
@@ -1351,7 +1787,7 @@ class SymbolDatabase(DatabaseConnectionPool):
 			with connection.cursor() as cursor:
 				self._start_read_transaction(cursor)
 				sync_state = self._fetch_sync_state(cursor)
-				if _get_readable_height(sync_state) is None or _is_non_public_state(sync_state):
+				if try_get_readable_height(sync_state) is None or is_non_public_state(sync_state):
 					raise SymbolDataUnavailable('Symbol mosaic data is unavailable')
 
 				try:
@@ -1380,13 +1816,13 @@ class SymbolDatabase(DatabaseConnectionPool):
 			with connection.cursor() as cursor:
 				self._start_read_transaction(cursor)
 				sync_state = self._fetch_sync_state(cursor)
-				readable_height = _get_readable_height(sync_state)
+				readable_height = try_get_readable_height(sync_state)
 				if readable_height is None:
 					raise SymbolDataUnavailable('Symbol block data is unavailable')
 
 				local_height = sync_state['last_synced_height']
 				finalized_height = sync_state['finalized_height']
-				is_non_public = _is_non_public_state(sync_state)
+				is_non_public = is_non_public_state(sync_state)
 				if is_non_public and from_height is not None and from_height > readable_height:
 					raise SymbolDataUnavailable('Symbol block data is unavailable')
 				start_height, end_height = self._calculate_height_range(
@@ -1411,6 +1847,33 @@ class SymbolDatabase(DatabaseConnectionPool):
 				results = cursor.fetchall()
 
 				return [self._create_block_view(result, finalized_height) for result in results]
+
+	def get_block_statistics(self):
+		"""Gets the latest statistics window and its preceding block, if present."""
+
+		with self.connection() as connection:
+			with connection.cursor() as cursor:
+				self._start_read_transaction(cursor)
+				sync_state = self._fetch_sync_state(cursor)
+				readable_height = try_get_readable_height(sync_state)
+				if readable_height is None:
+					raise SymbolDataUnavailable('Symbol block statistics are unavailable')
+
+				# Include the preceding block to calculate the first target block time, yielding at most 241 rows.
+				start_height = max(1, readable_height - BLOCK_STATISTICS_WINDOW)
+				cursor.execute(
+					'''
+					SELECT height, timestamp, total_fee, difficulty
+					FROM symbol_blocks
+					WHERE height BETWEEN %s AND %s
+					ORDER BY height ASC
+					''',
+					(start_height, readable_height))
+				results = cursor.fetchall()
+				if len(results) != readable_height - start_height + 1:
+					raise SymbolDataUnavailable('Symbol block statistics are unavailable')
+
+				return [BlockStatisticsRecord(*result) for result in results]
 
 	@staticmethod
 	def _start_read_transaction(cursor):
@@ -1447,45 +1910,43 @@ class SymbolDatabase(DatabaseConnectionPool):
 	def _create_block_view(result, finalized_height):
 		return SymbolBlockView(
 			height=result[0],
-			block_hash=_bytes_or_none(result[1]),
-			previous_hash=_bytes_or_none(result[2]),
+			block_hash=bytes_or_none(result[1]),
+			previous_hash=bytes_or_none(result[2]),
 			timestamp=result[3],
 			network_timestamp=result[4],
 			total_fee=result[5],
-			transaction_count=result[6],
+			total_transactions_count=result[6],
 			statement_count=result[7],
 			difficulty=result[8],
 			fee_multiplier=result[9],
 			block_type=result[10],
 			harvester=_address(result[11]),
 			beneficiary_address=_address(result[12]),
-			signature=_bytes_or_none(result[13]),
+			signature=bytes_or_none(result[13]),
 			size=result[14],
-			proof_gamma=_bytes_or_none(result[15]),
-			proof_verification_hash=_bytes_or_none(result[16]),
-			proof_scalar=_bytes_or_none(result[17]),
-			state_hash=_bytes_or_none(result[18]),
-			transactions_hash=_bytes_or_none(result[19]),
-			receipts_hash=_bytes_or_none(result[20]),
+			proof_gamma=bytes_or_none(result[15]),
+			proof_verification_hash=bytes_or_none(result[16]),
+			proof_scalar=bytes_or_none(result[17]),
+			state_hash=bytes_or_none(result[18]),
+			transactions_hash=bytes_or_none(result[19]),
+			receipts_hash=bytes_or_none(result[20]),
 			state_hash_sub_cache_roots=result[21],
 			voting_eligible_accounts_count=result[22],
 			harvesting_eligible_accounts_count=result[23],
 			total_voting_balance=result[24],
-			previous_importance_block_hash=_bytes_or_none(result[25]),
+			previous_importance_block_hash=bytes_or_none(result[25]),
 			block_reward=result[26],
+			transactions_count=result[27],
 			is_finalized=bool(finalized_height and result[0] <= finalized_height)
 		)
 
 	@staticmethod
-	def _create_mosaic_view(result, require_registration_timestamp=True):
+	def _create_mosaic_view(result):
 		(
 			mosaic_id, owner_address, start_height, expiration_height,
 			duration, supply, divisibility, supply_mutable,
 			transferable, restrictable, revokable, alias_names, registration_timestamp
 		) = result
-		if require_registration_timestamp and registration_timestamp is None:
-			raise SymbolDataUnavailable('Symbol mosaic data is unavailable')
-
 		return SymbolMosaicView(
 			mosaic_id=mosaic_id,
 			owner_address=_address(owner_address),

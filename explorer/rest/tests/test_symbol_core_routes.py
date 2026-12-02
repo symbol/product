@@ -13,6 +13,7 @@ from unittest.mock import patch
 import pytest
 from common.symbol.NativeMosaic import NativeMosaicInfo, NativeMosaicValidationError
 from common.symbol.NodeConfiguration import SymbolNodeConfiguration, SymbolNodeConfigurationError
+from common.tests.AccountRefreshTestUtils import seed_account_refresh_state
 from common.tests.PostgresTestUtils import PostgresTestDatabase, create_unreachable_db_configuration, drop_symbol_block_tables_if_present
 from flask import Flask
 from psycopg2 import OperationalError
@@ -24,7 +25,9 @@ from symbolchain.symbol.Network import Address, Network
 from rest import create_app, setup_symbol_facade
 from rest.db.SymbolDatabase import SymbolDatabase
 from rest.facade.SymbolRestFacade import SymbolRestFacade
+from rest.facade.SymbolTransactionNodeBacking import AiohttpTransport
 from rest.model.common import DatabaseConfig
+from rest.model.symbol.HarvestingBalanceRange import HarvestingBalanceRange
 from rest.routes.symbol import setup_symbol_routes
 
 from .test.EnvTestUtils import rest_settings_env
@@ -38,6 +41,7 @@ from .test.SymbolAccountListTestUtils import (
 	create_account_list_entries,
 	create_refresh_entry,
 	seed_current_mosaic,
+	seed_published_account_snapshot,
 	seed_refresh_run
 )
 from .test.SymbolAccountTestUtils import ACCOUNT_ADDRESS, OTHER_ADDRESS, create_symbol_account_row, seed_alias
@@ -193,6 +197,8 @@ def _create_app_config(
 			app_config_file.write(f'SYMBOL_NATIVE_MOSAIC_ID={native_mosaic_id!r}\n')
 		app_config_file.write('SYMBOL_ACCOUNT_REFRESH_MAX_AGE_SECONDS=7200\n')
 		app_config_file.write('SYMBOL_HARVESTING_ACTIVE_WINDOW_DAYS=7\n')
+		app_config_file.write('SYMBOL_HARVESTING_MIN_BALANCE=0\n')
+		app_config_file.write('SYMBOL_HARVESTING_MAX_BALANCE=18446744073709551615\n')
 		if symbol_node_url:
 			app_config_file.write(f'SYMBOL_NODE_URL="{symbol_node_url}"\n')
 		app_config_file.write('SYMBOL_NODE_ALLOWED_HOSTS="localhost:3000"\n')
@@ -241,12 +247,13 @@ def _expected_block_list_item(height, is_finalized, block_reward=None):
 		'networkTimestamp': height * 1000,
 		'harvester': 'TBJU67Q5BITMUTRRN6IB4I7FLSDQDWZA34I2PMQ',
 		'beneficiaryAddress': 'TCEUGLPCMO5Y72EEISSNUKGTMCN5RO4PVYMK5FI',
-		'totalFee': float(height),
-		'transactionCount': height,
+		'totalFees': float(height),
+		'totalTransactions': height + 10,
+		'topLevelTransactions': height,
 		'statementCount': height,
 		'blockReward': block_reward,
 		'isFinalized': is_finalized,
-		'difficulty': str(1000000 + height)
+		'difficulty': 1000000 + height
 	}
 
 
@@ -722,7 +729,8 @@ def test_account_current_beats_snapshot(symbol_database_config):
 			symbol_database_config,
 			create_symbol_sync_state(last_synced_height=100, finalized_height=100, finalized_epoch=150),
 			current_amount=70000000)
-		with PullerSymbolDatabase(symbol_database_config) as database:
+		with PullerSymbolDatabase(symbol_database_config) as database, database.workflow_lock():
+			database.begin_account_refresh('successful-run', datetime(2026, 1, 1, tzinfo=timezone.utc))
 			database.upsert_account_refresh_page([{
 				'refresh_run_id': 'successful-run',
 				'account_search_order': 1,
@@ -738,6 +746,7 @@ def test_account_current_beats_snapshot(symbol_database_config):
 			}], last_scanned_page=1)
 			database.finalize_account_refresh(
 				'successful-run', NATIVE_MOSAIC_INFO.id, 100, datetime(2026, 1, 1, tzinfo=timezone.utc))
+			database.begin_account_refresh('failed-run', datetime(2026, 1, 1, 0, 0, 1, tzinfo=timezone.utc))
 			database.upsert_account_refresh_page([{
 				'refresh_run_id': 'failed-run',
 				'account_search_order': 1,
@@ -751,11 +760,12 @@ def test_account_current_beats_snapshot(symbol_database_config):
 				'snapshot_height': 100,
 				'snapshot_at': datetime(2026, 1, 1, 0, 0, 1, tzinfo=timezone.utc)
 			}], last_scanned_page=2)
-			database.mark_account_refresh_failed('failed refresh')
+			database.mark_account_refresh_failed('failed-run', 'failed refresh')
 			database.upsert_account_current_state(create_symbol_account_row(), [
 				{'address': ACCOUNT_ADDRESS, 'mosaic_id': NATIVE_MOSAIC_INFO.id, 'amount': 70000000, 'updated_at_height': 100},
 				{'address': ACCOUNT_ADDRESS, 'mosaic_id': '1234567890ABCDEF', 'amount': 12345, 'updated_at_height': 100}
 			])
+
 		with rest_settings_env(app_config_path):
 			app = _create_symbol_app()
 			try:
@@ -863,7 +873,7 @@ def test_account_ignores_refresh_state(symbol_database_config):
 					{'status': 'stale', 'last_completed_at': datetime(2000, 1, 1)},
 					{'status': 'unhealthy', 'last_error': 'refresh failed'}):
 					with PullerSymbolDatabase(symbol_database_config) as database:
-						database.upsert_account_refresh_state(refresh_state)
+						seed_account_refresh_state(database, refresh_state)
 
 					# Act:
 					response = client.get('/api/symbol/account?address=TD6TLAMJMDD3DC3S6SNFLGH2T5YSUNKNWM7N4VY')
@@ -1166,18 +1176,377 @@ def test_symbol_blocks_reads_db(symbol_database_config):
 			create_symbol_sync_state(
 				last_synced_height=3,
 				finalized_height=2),
-			[create_symbol_block(height) for height in range(1, 4)])
+			[
+				create_symbol_block(1, transactions_count=0, total_transactions_count=0),
+				create_symbol_block(2, transactions_count=1, total_transactions_count=3),
+				create_symbol_block(3, transactions_count=3, total_transactions_count=3)
+			])
 		with rest_settings_env(app_config_path):
 			# Act:
 			response = _create_symbol_app().test_client().get(
-				'/api/symbol/blocks?limit=2&fromHeight=3&sort=desc')
+				'/api/symbol/blocks?limit=3&fromHeight=3&sort=desc')
 
 	# Assert:
 	assert 200 == response.status_code
 	assert [
-		_expected_block_list_item(3, is_finalized=False),
-		_expected_block_list_item(2, is_finalized=True)
+		{**_expected_block_list_item(3, is_finalized=False), 'totalTransactions': 3},
+		{**_expected_block_list_item(2, is_finalized=True), 'totalTransactions': 3, 'topLevelTransactions': 1},
+		{**_expected_block_list_item(1, is_finalized=True), 'totalTransactions': 0, 'topLevelTransactions': 0}
 	] == response.json
+
+
+def test_transaction_stats_counts(symbol_database_config):
+	"""Verifies summary JSON types, embedded counts, exact cutoffs and the published height bound."""
+
+	# Arrange:
+	head_timestamp = datetime(2026, 3, 31, 23, 59, 59, 123456, tzinfo=timezone.utc)
+	blocks = [
+		create_symbol_block(
+			1,
+			timestamp=head_timestamp - timedelta(days=30),
+			transactions_count=1,
+			total_transactions_count=10),
+		create_symbol_block(
+			2,
+			timestamp=head_timestamp - timedelta(days=30) + timedelta(microseconds=1),
+			transactions_count=2,
+			total_transactions_count=20),
+		create_symbol_block(
+			3,
+			timestamp=head_timestamp,
+			transactions_count=3,
+			total_transactions_count=30),
+		create_symbol_block(
+			4,
+			timestamp=head_timestamp + timedelta(microseconds=1),
+			transactions_count=999,
+			total_transactions_count=999)
+	]
+	with tempfile.TemporaryDirectory() as temp_directory:
+		db_config_path = _create_config_file(temp_directory, database_config=symbol_database_config)
+		app_config_path = _create_app_config(temp_directory, db_config_path)
+		_seed_symbol_block_tables(
+			symbol_database_config,
+			create_symbol_sync_state(last_synced_height=3, finalized_height=3),
+			blocks)
+		with rest_settings_env(app_config_path):
+			app = _create_symbol_app()
+			try:
+				client = app.test_client()
+
+				# Act:
+				statistics_response = client.get('/api/symbol/transaction/statistics')
+			finally:
+				app.extensions['symbol_database'].close()
+
+	# Assert:
+	assert 200 == statistics_response.status_code
+	assert {
+		'total': 60,
+		'last30Days': 50,
+		'last24Hours': 30,
+		'averagePerBlock': 2.0
+	} == statistics_response.json
+	assert all(isinstance(value, int) for value in statistics_response.json.values() if value != 2.0)
+	assert isinstance(statistics_response.json['averagePerBlock'], float)
+
+
+def test_tx_stats_range_follow_sync(symbol_database_config):
+	"""Verifies summary and range responses follow the published watermark across sync updates."""
+
+	# Arrange:
+	blocks = [
+		create_symbol_block(
+			height,
+			timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+			transactions_count=height,
+			total_transactions_count=height * 10)
+		for height in range(1, 5)
+	]
+	with tempfile.TemporaryDirectory() as temp_directory:
+		db_config_path = _create_config_file(temp_directory, database_config=symbol_database_config)
+		app_config_path = _create_app_config(temp_directory, db_config_path)
+		_seed_symbol_block_tables(
+			symbol_database_config,
+			create_symbol_sync_state(last_synced_height=3, finalized_height=3),
+			blocks)
+		with rest_settings_env(app_config_path):
+			app = _create_symbol_app()
+			try:
+				client = app.test_client()
+				range_path = '/api/symbol/transaction/statistics/range?startDate=2026-01-01&endDate=2026-01-01&periodType='
+
+				# Act: Read the initial watermark, L = 3.
+				initial_response = client.get('/api/symbol/transaction/statistics')
+				range_response = client.get(range_path + 'day')
+
+				# Assert: L = 3.
+				assert (200, {'periodType': 'day', 'data': [
+					{'period': '2026-01-01', 'totalTransactions': 6}]}) == (
+					range_response.status_code, range_response.json)
+
+				# Act: Read the monthly range at the same watermark.
+				range_response = client.get(range_path + 'month')
+
+				# Assert:
+				assert (200, {'periodType': 'month', 'data': [
+					{'period': '2026-01', 'totalTransactions': 6}]}) == (
+					range_response.status_code, range_response.json)
+
+				# Act: Lower the watermark to L = 2.
+				with PullerSymbolDatabase(symbol_database_config) as writer:
+					writer.upsert_sync_state(create_symbol_sync_state(last_synced_height=2, finalized_height=2))
+				lowered_response = client.get('/api/symbol/transaction/statistics')
+				range_response = client.get(range_path + 'day')
+
+				# Assert: L = 2 after lowering.
+				assert (200, {'periodType': 'day', 'data': [
+					{'period': '2026-01-01', 'totalTransactions': 3}]}) == (
+					range_response.status_code, range_response.json)
+
+				# Act: Read the monthly range at the same watermark.
+				range_response = client.get(range_path + 'month')
+
+				# Assert:
+				assert (200, {'periodType': 'month', 'data': [
+					{'period': '2026-01', 'totalTransactions': 3}]}) == (
+					range_response.status_code, range_response.json)
+
+				# Act: Update chain height while keeping L = 2.
+				with PullerSymbolDatabase(symbol_database_config) as writer:
+					writer.upsert_sync_state(create_symbol_sync_state(
+						last_synced_height=2, finalized_height=2, chain_height=4))
+				kept_response = client.get('/api/symbol/transaction/statistics')
+				range_response = client.get(range_path + 'day')
+
+				# Assert: L = 2 after the chain height update.
+				assert (200, {'periodType': 'day', 'data': [
+					{'period': '2026-01-01', 'totalTransactions': 3}]}) == (
+					range_response.status_code, range_response.json)
+
+				# Act: Read the monthly range at the same watermark.
+				range_response = client.get(range_path + 'month')
+
+				# Assert:
+				assert (200, {'periodType': 'month', 'data': [
+					{'period': '2026-01', 'totalTransactions': 3}]}) == (
+					range_response.status_code, range_response.json)
+
+				# Act: Release the watermark to L = 4.
+				with PullerSymbolDatabase(symbol_database_config) as writer:
+					writer.upsert_sync_state(create_symbol_sync_state(last_synced_height=4, finalized_height=4))
+				released_response = client.get('/api/symbol/transaction/statistics')
+				range_response = client.get(range_path + 'day')
+
+				# Assert: L = 4.
+				assert (200, {'periodType': 'day', 'data': [
+					{'period': '2026-01-01', 'totalTransactions': 10}]}) == (
+					range_response.status_code, range_response.json)
+
+				# Act: Read the monthly range at the same watermark.
+				range_response = client.get(range_path + 'month')
+
+				# Assert:
+				assert (200, {'periodType': 'month', 'data': [
+					{'period': '2026-01', 'totalTransactions': 10}]}) == (
+					range_response.status_code, range_response.json)
+			finally:
+				app.extensions['symbol_database'].close()
+
+	# Assert:
+	assert (200, {'total': 60, 'last30Days': 60, 'last24Hours': 60, 'averagePerBlock': 2.0}) == (
+		initial_response.status_code, initial_response.json)
+	assert (200, {'total': 30, 'last30Days': 30, 'last24Hours': 30, 'averagePerBlock': 1.5}) == (
+		lowered_response.status_code, lowered_response.json)
+	assert (200, lowered_response.json) == (kept_response.status_code, kept_response.json)
+	assert (200, {'total': 100, 'last30Days': 100, 'last24Hours': 100, 'averagePerBlock': 2.5}) == (
+		released_response.status_code, released_response.json)
+
+
+def test_tx_range_day_month_responses(symbol_database_config):
+	"""Verifies real database day and month responses retain zero-count block periods."""
+
+	# Arrange:
+	head_timestamp = datetime(2024, 3, 31, 12, 0, tzinfo=timezone.utc)
+	blocks = [
+		create_symbol_block(1, timestamp=datetime(2024, 2, 29, tzinfo=timezone.utc), transactions_count=7),
+		create_symbol_block(2, timestamp=datetime(2024, 3, 30, tzinfo=timezone.utc), transactions_count=0),
+		create_symbol_block(3, timestamp=head_timestamp, transactions_count=11)
+	]
+	with tempfile.TemporaryDirectory() as temp_directory:
+		db_config_path = _create_config_file(temp_directory, database_config=symbol_database_config)
+		app_config_path = _create_app_config(temp_directory, db_config_path)
+		_seed_symbol_block_tables(symbol_database_config, create_symbol_sync_state(3, 3), blocks)
+		with rest_settings_env(app_config_path):
+			app = _create_symbol_app()
+			try:
+				client = app.test_client()
+
+				# Act:
+				query = '?startDate=2024-02-29&endDate=2024-03-31&periodType='
+				day_response = client.get('/api/symbol/transaction/statistics/range' + query + 'day')
+				month_response = client.get('/api/symbol/transaction/statistics/range' + query + 'month')
+			finally:
+				app.extensions['symbol_database'].close()
+
+	# Assert:
+	assert (200, {'periodType': 'day', 'data': [
+		{'period': '2024-02-29', 'totalTransactions': 7},
+		{'period': '2024-03-30', 'totalTransactions': 0},
+		{'period': '2024-03-31', 'totalTransactions': 11}]}) == (day_response.status_code, day_response.json)
+	assert (200, {'periodType': 'month', 'data': [
+		{'period': '2024-02', 'totalTransactions': 7},
+		{'period': '2024-03', 'totalTransactions': 11}]}) == (month_response.status_code, month_response.json)
+	for response in (day_response, month_response):
+		assert isinstance(response.json['periodType'], str)
+		assert all(isinstance(item['period'], str) for item in response.json['data'])
+		assert all(isinstance(item['totalTransactions'], int) for item in response.json['data'])
+		assert all(not isinstance(item['totalTransactions'], bool) for item in response.json['data'])
+		assert all(item['totalTransactions'] >= 0 for item in response.json['data'])
+
+
+@pytest.mark.parametrize('statement', [
+	"UPDATE symbol_sync_state SET status = 'unhealthy'",
+	'DELETE FROM symbol_blocks'
+])
+def test_tx_cache_rejects_unsafe_state(symbol_database_config, statement):
+	"""Returns HTTP 503 after cached success when synchronization or the required head becomes unavailable."""
+
+	# Arrange:
+	with tempfile.TemporaryDirectory() as temp_directory:
+		db_config_path = _create_config_file(temp_directory, database_config=symbol_database_config)
+		app_config_path = _create_app_config(temp_directory, db_config_path)
+		_seed_symbol_block_tables(
+			symbol_database_config, create_symbol_sync_state(1, 1),
+			[create_symbol_block(1, transactions_count=2, total_transactions_count=10)])
+		with rest_settings_env(app_config_path):
+			app = _create_symbol_app()
+			try:
+				client = app.test_client()
+				first = client.get('/api/symbol/transaction/statistics')
+				assert (200, {'total': 10, 'last30Days': 10, 'last24Hours': 10, 'averagePerBlock': 2.0}) == (
+					first.status_code, first.json)
+
+				# Act:
+				with PullerSymbolDatabase(symbol_database_config) as writer:
+					with writer.connection.cursor() as cursor:
+						cursor.execute(statement)
+					writer.connection.commit()
+				response = client.get('/api/symbol/transaction/statistics')
+			finally:
+				app.extensions['symbol_database'].close()
+
+	# Assert:
+	_assert_unavailable_json(response)
+
+
+@pytest.mark.parametrize('path', [
+	'/api/symbol/transaction/statistics',
+	'/api/symbol/transaction/statistics/range?startDate=2024-01-01&endDate=2024-12-31&periodType=day'
+])
+@pytest.mark.parametrize('sync_state', [
+	pytest.param(create_symbol_sync_state(last_synced_height=1, finalized_height=1, status='unhealthy'), id='unhealthy'),
+	pytest.param(create_symbol_sync_state(last_synced_height=1, finalized_height=1, status='repairing'), id='repairing'),
+	pytest.param(create_symbol_sync_state(last_synced_height=2, finalized_height=1, dirty_state_from_height=2), id='dirty'),
+	pytest.param(
+		dict(create_symbol_sync_state(1, 1), last_synced_height=None, chain_height=None, last_synced_block_hash=None),
+		id='missing-height')
+])
+def test_tx_endpoints_bad_state_503(symbol_database_config, sync_state, path):
+	"""Rejects unsafe synchronization states through both statistics HTTP endpoints."""
+
+	# Arrange:
+	with tempfile.TemporaryDirectory() as temp_directory:
+		db_config_path = _create_config_file(temp_directory, database_config=symbol_database_config)
+		app_config_path = _create_app_config(temp_directory, db_config_path)
+		_seed_symbol_block_tables(symbol_database_config, sync_state, [create_symbol_block(1)])
+		with rest_settings_env(app_config_path):
+			app = _create_symbol_app()
+			try:
+				# Act:
+				response = app.test_client().get(path)
+			finally:
+				app.extensions['symbol_database'].close()
+
+	# Assert:
+	_assert_unavailable_json(response)
+
+
+@pytest.mark.parametrize('path', [
+	'/api/symbol/transaction/statistics',
+	'/api/symbol/transaction/statistics/range?startDate=2024-01-01&endDate=2024-12-31&periodType=day'
+])
+def test_tx_head_block_missing_503(symbol_database_config, path):
+	"""Returns HTTP 503 when the published head block is absent."""
+
+	# Arrange:
+	sync_state = create_symbol_sync_state(last_synced_height=1, finalized_height=1)
+
+	# Act:
+	response = _get_symbol_response(symbol_database_config, sync_state, [], path)
+
+	# Assert:
+	_assert_unavailable_json(response)
+
+
+@pytest.mark.parametrize('path', [
+	'/api/symbol/transaction/statistics',
+	'/api/symbol/transaction/statistics/range?startDate=2024-01-01&endDate=2024-12-31&periodType=day'
+])
+def test_tx_sync_state_missing_503(symbol_database_config, path):
+	"""Returns HTTP 503 when required synchronization state is absent."""
+
+	# Arrange:
+	with tempfile.TemporaryDirectory() as temp_directory:
+		db_config_path = _create_config_file(temp_directory, database_config=symbol_database_config)
+		app_config_path = _create_app_config(temp_directory, db_config_path)
+		_create_symbol_block_tables(symbol_database_config)
+		with rest_settings_env(app_config_path):
+			app = _create_symbol_app()
+			try:
+				# Act:
+				response = app.test_client().get(path)
+			finally:
+				app.extensions['symbol_database'].close()
+		_drop_symbol_block_tables_if_present(symbol_database_config)
+
+	# Assert:
+	_assert_unavailable_json(response)
+
+
+@pytest.mark.parametrize('path', [
+	'/api/symbol/transaction/statistics',
+	'/api/symbol/transaction/statistics/range?startDate=2024-01-01&endDate=2024-12-31&periodType=day'
+])
+def test_tx_database_error_503(symbol_database_config, path):
+	"""Maps real PostgreSQL read failures to HTTP 503 for both statistics endpoints."""
+
+	# Arrange:
+	with tempfile.TemporaryDirectory() as temp_directory:
+		db_config_path = _create_config_file(temp_directory, database_config=symbol_database_config)
+		app_config_path = _create_app_config(temp_directory, db_config_path)
+		_create_symbol_block_tables(symbol_database_config)
+		with PullerSymbolDatabase(symbol_database_config) as writer:
+			writer.upsert_sync_state(create_symbol_sync_state(last_synced_height=1, finalized_height=1))
+		with rest_settings_env(app_config_path):
+			app = _create_symbol_app()
+			try:
+				with PullerSymbolDatabase(symbol_database_config) as writer:
+					with writer.connection.cursor() as cursor:
+						cursor.execute('ALTER TABLE symbol_blocks RENAME TO symbol_blocks_for_test')
+					writer.connection.commit()
+				# Act:
+				response = app.test_client().get(path)
+			finally:
+				with PullerSymbolDatabase(symbol_database_config) as writer:
+					with writer.connection.cursor() as cursor:
+						cursor.execute('ALTER TABLE symbol_blocks_for_test RENAME TO symbol_blocks')
+					writer.connection.commit()
+				app.extensions['symbol_database'].close()
+		_drop_symbol_block_tables_if_present(symbol_database_config)
+
+	# Assert:
+	_assert_unavailable_json(response)
 
 
 def test_symbol_blocks_reads_rewards(symbol_database_config):
@@ -1236,7 +1605,7 @@ def test_uses_xym_divisibility(symbol_database_config):
 
 	# Assert:
 	assert 200 == response.status_code
-	assert 1.234567 == response.json[0]['totalFee']
+	assert 1.234567 == response.json[0]['totalFees']
 	assert 2.345678 == response.json[0]['blockReward']
 
 
@@ -1576,14 +1945,57 @@ def test_symbol_block_reads_db(symbol_database_config):
 		_seed_symbol_block_tables(
 			symbol_database_config,
 			create_symbol_sync_state(last_synced_height=2, finalized_height=2),
-			[create_symbol_block(2)])
+			[create_symbol_block(2, transactions_count=1, total_transactions_count=3)])
 		with rest_settings_env(app_config_path):
 			# Act:
 			response = _create_symbol_app().test_client().get('/api/symbol/block/2')
 
 	# Assert:
 	assert 200 == response.status_code
-	assert _expected_block_detail(2, is_finalized=True) == response.json
+	assert {
+		**_expected_block_detail(2, is_finalized=True),
+		'totalTransactions': 3,
+		'topLevelTransactions': 1
+	} == response.json
+
+
+def test_block_stats_http_formats_rows(symbol_database_config):
+	# Arrange:
+	blocks = [
+		create_symbol_block(1, timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc), total_fee=1000000, difficulty=10 ** 12),
+		create_symbol_block(
+			2, timestamp=datetime(2026, 1, 1, 0, 0, 30, 123000, tzinfo=timezone.utc), total_fee=0,
+			difficulty=12345678900000),
+		create_symbol_block(
+			3, timestamp=datetime(2026, 1, 1, 0, 1, 1, 123000, tzinfo=timezone.utc), total_fee=3000000,
+			difficulty=12350000000000),
+		create_symbol_block(4, timestamp=datetime(2026, 1, 1, 0, 2, tzinfo=timezone.utc), total_fee=999999000000)
+	]
+	with tempfile.TemporaryDirectory() as temp_directory:
+		db_config_path = _create_config_file(temp_directory, database_config=symbol_database_config)
+		app_config_path = _create_app_config(temp_directory, db_config_path)
+		_seed_symbol_block_tables(
+			symbol_database_config,
+			create_symbol_sync_state(last_synced_height=3, finalized_height=2),
+			blocks)
+		with rest_settings_env(app_config_path):
+			app = _create_symbol_app()
+			try:
+				# Act:
+				response = app.test_client().get('/api/symbol/block/statistics')
+			finally:
+				app.extensions['symbol_database'].close()
+
+	# Assert:
+	assert 200 == response.status_code
+	assert {
+		'blockTimeChart': [[2, 30.123], [3, 31.0]],
+		'blockFeeChart': [[1, 1.0], [2, 0.0], [3, 3.0]],
+		'blockDifficultyChart': [[1, '1.00'], [2, '12.35'], [3, '12.35']],
+		'blockTime': 31,
+		'blockFee': 1.3333333333333333,
+		'blockDifficulty': '12.35'
+	} == response.json
 
 
 @pytest.mark.parametrize(
@@ -1752,9 +2164,14 @@ def test_symbol_facade_config(symbol_database_config):
 	# Assert:
 	assert isinstance(facade, SymbolRestFacade)
 	assert facade.symbol_db is app.extensions['symbol_database']
-	assert 'http://localhost:3000' == facade.node_config.base_url
 	assert NATIVE_MOSAIC_INFO == facade.native_mosaic_info
+	assert HarvestingBalanceRange(0, 18446744073709551615) == facade.harvesting_balance_range
 	assert Network.TESTNET == facade.network
+	assert facade.node_config is facade.node_backing.node_config
+	assert facade.network is facade.node_backing.network
+	assert isinstance(facade.node_backing.transport, AiohttpTransport)
+	assert facade.node_config is facade.node_backing.transport.node_config
+	assert facade.native_mosaic_info is facade.node_backing.native_mosaic_info
 	app.extensions['symbol_database'].close()
 
 
@@ -1912,6 +2329,108 @@ def test_native_setup_list_skips_get(symbol_database_config):
 	assert not node_server.request_paths
 
 
+@pytest.mark.parametrize('query', [
+	pytest.param('', id='omitted'),
+	pytest.param('?sort_field=BALANCE', id='balance-only'),
+	pytest.param(f'?sort_field=BALANCE&mosaic_id={NATIVE_MOSAIC_ID}&sort_order=DESC', id='explicit-native')
+])
+def test_accounts_default_native_sort(query):
+	# Arrange: two holders tie, one has zero and one does not hold the native Mosaic.
+	with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+		seed_refresh_run(writer, 'selected-run', create_account_list_entries())
+		seed_current_mosaic(writer, CUSTOM_MOSAIC_ID, 2)
+		expected = _expected_account_list()
+		expected = [expected[index] for index in (1, 2, 0)]
+		with _account_list_http_client(config) as (client, _):
+			# Act:
+			response = client.get('/api/symbol/accounts' + query)
+
+	# Assert:
+	assert (200, expected) == (response.status_code, response.json)
+
+
+def test_accounts_sort_by_given_mosaic():
+	# Arrange:
+	with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+		seed_refresh_run(writer, 'selected-run', create_account_list_entries())
+		seed_current_mosaic(writer, CUSTOM_MOSAIC_ID, 2)
+		expected = _expected_account_list()
+		expected = [expected[index] for index in (3, 1, 2, 0)]
+		for item, amount in zip(expected, (2, 1, 1, 0)):
+			item['balance'] = amount
+
+		with _account_list_http_client(config) as (client, _):
+			# Act:
+			response = client.get(f'/api/symbol/accounts?mosaic_id={CUSTOM_MOSAIC_ID}')
+
+	# Assert:
+	assert (200, expected) == (response.status_code, response.json)
+
+
+@pytest.mark.parametrize('offset,indices', [
+	pytest.param(0, [1], id='first-tied-holder'),
+	pytest.param(1, [2], id='second-tied-holder'),
+	pytest.param(2, [0], id='zero-balance'),
+	pytest.param(3, [], id='end')
+])
+def test_accounts_default_balance_pages(offset, indices):
+	# Arrange:
+	with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+		seed_refresh_run(writer, 'selected-run', create_account_list_entries())
+		seed_current_mosaic(writer, CUSTOM_MOSAIC_ID, 2)
+		expected = _expected_account_list()
+		expected = [expected[index] for index in indices]
+		with _account_list_http_client(config) as (client, _):
+			# Act:
+			response = client.get(f'/api/symbol/accounts?limit=1&offset={offset}')
+
+	# Assert:
+	assert (200, expected) == (response.status_code, response.json)
+
+
+def test_accounts_balance_filter_paging():
+	# Arrange: the first native-balance holder is inactive, so filtering must precede offset.
+	with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+		seed_refresh_run(writer, 'selected-run', create_account_list_entries())
+		seed_current_mosaic(writer, CUSTOM_MOSAIC_ID, 2)
+		writer.upsert_blocks([
+			create_symbol_block(1, timestamp=REFRESH_COMPLETED_AT, beneficiary_address=account_address(1)),
+			create_symbol_block(2, timestamp=REFRESH_COMPLETED_AT, beneficiary_address=account_address(2))])
+		expected = _expected_account_list()[0]
+		expected['isHarvestingActive'] = True
+		with _account_list_http_client(config) as (client, _):
+			# Act:
+			response = client.get('/api/symbol/accounts?is_harvesting=true&limit=1&offset=1')
+
+	# Assert:
+	assert (200, [expected]) == (response.status_code, response.json)
+
+
+def test_accounts_configured_native_sort():
+	# Arrange: use a different configured native ID and build the matching rank through the existing writer.
+	with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+		seed_refresh_run(writer, 'selected-run', create_account_list_entries(), native_mosaic_id=CUSTOM_MOSAIC_ID)
+		with tempfile.TemporaryDirectory() as directory:
+			db_path = _create_config_file(directory, database_config=config)
+			app_path = _create_app_config(directory, db_path, native_mosaic_id=CUSTOM_MOSAIC_ID.lower())
+			app = Flask(__name__)
+			app.config.from_pyfile(app_path)
+			facade = setup_symbol_facade(app, clock=lambda: REFRESH_COMPLETED_AT)
+			with app.extensions['symbol_database']:
+				setup_symbol_routes(app, facade)
+				client = app.test_client()
+				expected_addresses = [str(Address(account_address(identity))) for identity in (4, 3, 1, 2)]
+
+				# Act:
+				default = client.get('/api/symbol/accounts')
+				explicit = client.get(f'/api/symbol/accounts?sort_field=BALANCE&mosaic_id={CUSTOM_MOSAIC_ID}')
+
+	# Assert:
+	assert (200, explicit.json) == (default.status_code, default.json)
+	assert 200 == explicit.status_code
+	assert expected_addresses == [item['address'] for item in default.json]
+
+
 def test_list_http_snapshot_dto(symbol_database_config):
 	# Arrange:
 	entries = create_account_list_entries()
@@ -1923,7 +2442,7 @@ def test_list_http_snapshot_dto(symbol_database_config):
 			app = _create_symbol_app()
 			try:
 				# Act:
-				response = app.test_client().get('/api/symbol/accounts')
+				response = app.test_client().get('/api/symbol/accounts?sort_field=ID')
 			finally:
 				app.extensions['symbol_database'].close()
 
@@ -1976,9 +2495,9 @@ def test_list_http_setup_harvesting_window(window_days, is_active, symbol_databa
 			expected = _expected_account_list()
 			expected[2]['isHarvestingActive'] = is_active
 			# Act:
-			omitted = client.get('/api/symbol/accounts')
-			false_flag = client.get('/api/symbol/accounts?is_harvesting=false')
-			true_flag = client.get('/api/symbol/accounts?is_harvesting=true')
+			omitted = client.get('/api/symbol/accounts?sort_field=ID')
+			false_flag = client.get('/api/symbol/accounts?sort_field=ID&is_harvesting=false')
+			true_flag = client.get('/api/symbol/accounts?sort_field=ID&is_harvesting=true')
 
 	# Assert: setup carries the configured window into the request and snapshot values remain unchanged.
 	assert (200, expected) == (omitted.status_code, omitted.json)
@@ -2002,8 +2521,8 @@ def test_list_http_harvesting_flags():
 		writer.connection.commit()
 		with _account_list_http_client(config, clock=lambda: REFRESH_COMPLETED_AT + timedelta(seconds=7200)) as (client, _):
 			# Act:
-			all_response = client.get('/api/symbol/accounts?is_harvesting=false')
-			active_response = client.get('/api/symbol/accounts?is_harvesting=true')
+			all_response = client.get('/api/symbol/accounts?sort_field=ID&is_harvesting=false')
+			active_response = client.get('/api/symbol/accounts?sort_field=ID&is_harvesting=true')
 
 	# Assert: full JSON values are independently checked for both filtering and computed flags.
 	expected_all = _expected_account_list()
@@ -2035,7 +2554,7 @@ def test_list_http_multisig_states():
 			'cosignatory_addresses': [], 'multisig_addresses': [], 'updated_at_height': 100})
 		with _account_list_http_client(config) as (client, _):
 			# Act:
-			response = client.get('/api/symbol/accounts')
+			response = client.get('/api/symbol/accounts?sort_field=ID')
 
 	# Assert: own cosignatories make accounts 1 and 2 multisig; participation alone does not.
 	expected = _expected_account_list() + [{
@@ -2062,11 +2581,11 @@ def test_list_http_multisig_recovery(symbol_database_config, mutated_row):
 		writer.upsert_multisig(account_address(1), {'address': account_address(1), **mutated_row, 'updated_at_height': 100})
 		with _account_list_create_app_client(symbol_database_config) as client:
 			# Act:
-			failed = client.get('/api/symbol/accounts')
+			failed = client.get('/api/symbol/accounts?sort_field=ID')
 			writer.upsert_multisig(account_address(1), {
 				'address': account_address(1), 'min_approval': 1, 'min_removal': 1,
 				'cosignatory_addresses': [account_address(2)], 'multisig_addresses': [], 'updated_at_height': 100})
-			recovered = client.get('/api/symbol/accounts')
+			recovered = client.get('/api/symbol/accounts?sort_field=ID')
 
 	# Assert:
 	assert (503, {'status': 503, 'message': 'Symbol backend data is unavailable'}) == (failed.status_code, failed.json)
@@ -2088,7 +2607,7 @@ def test_list_stale_detail_unchanged(symbol_database_config):
 			app = _create_symbol_app()
 			try:
 				# Act:
-				list_response = app.test_client().get('/api/symbol/accounts')
+				list_response = app.test_client().get('/api/symbol/accounts?sort_field=ID')
 				detail_response = app.test_client().get(f'/api/symbol/account?address={str(Address(account_address(1)))}')
 			finally:
 				app.extensions['symbol_database'].close()
@@ -2155,6 +2674,97 @@ def test_list_window_invalid_setup(setting, expected_message):
 			assert expected_message == str(exception_info.value)
 
 
+@pytest.mark.parametrize('setting,value,expected_message', [
+	pytest.param('SYMBOL_HARVESTING_MIN_BALANCE', None, 'SYMBOL_HARVESTING_MIN_BALANCE is required', id='minimum-missing'),
+	pytest.param('SYMBOL_HARVESTING_MAX_BALANCE', None, 'SYMBOL_HARVESTING_MAX_BALANCE is required', id='maximum-missing'),
+	pytest.param(
+		'SYMBOL_HARVESTING_MIN_BALANCE', True,
+		'SYMBOL_HARVESTING_MIN_BALANCE must be an integer between 0 and 2**64 - 1', id='minimum-bool'),
+	pytest.param(
+		'SYMBOL_HARVESTING_MAX_BALANCE', False,
+		'SYMBOL_HARVESTING_MAX_BALANCE must be an integer between 0 and 2**64 - 1', id='maximum-bool'),
+	pytest.param(
+		'SYMBOL_HARVESTING_MIN_BALANCE', '0',
+		'SYMBOL_HARVESTING_MIN_BALANCE must be an integer between 0 and 2**64 - 1', id='minimum-string'),
+	pytest.param(
+		'SYMBOL_HARVESTING_MAX_BALANCE', '10',
+		'SYMBOL_HARVESTING_MAX_BALANCE must be an integer between 0 and 2**64 - 1', id='maximum-string'),
+	pytest.param(
+		'SYMBOL_HARVESTING_MIN_BALANCE', 0.0,
+		'SYMBOL_HARVESTING_MIN_BALANCE must be an integer between 0 and 2**64 - 1', id='minimum-float'),
+	pytest.param(
+		'SYMBOL_HARVESTING_MAX_BALANCE', 10.0,
+		'SYMBOL_HARVESTING_MAX_BALANCE must be an integer between 0 and 2**64 - 1', id='maximum-float'),
+	pytest.param(
+		'SYMBOL_HARVESTING_MIN_BALANCE', -1,
+		'SYMBOL_HARVESTING_MIN_BALANCE must be an integer between 0 and 2**64 - 1', id='minimum-negative'),
+	pytest.param(
+		'SYMBOL_HARVESTING_MAX_BALANCE', -1,
+		'SYMBOL_HARVESTING_MAX_BALANCE must be an integer between 0 and 2**64 - 1', id='maximum-negative'),
+	pytest.param(
+		'SYMBOL_HARVESTING_MIN_BALANCE', 18446744073709551616,
+		'SYMBOL_HARVESTING_MIN_BALANCE must be an integer between 0 and 2**64 - 1', id='minimum-overflow'),
+	pytest.param(
+		'SYMBOL_HARVESTING_MAX_BALANCE', 18446744073709551616,
+		'SYMBOL_HARVESTING_MAX_BALANCE must be an integer between 0 and 2**64 - 1', id='maximum-overflow'),
+	pytest.param(
+		'SYMBOL_HARVESTING_MIN_BALANCE', 201,
+		'SYMBOL_HARVESTING_MIN_BALANCE must be at most SYMBOL_HARVESTING_MAX_BALANCE', id='reversed')
+])
+def test_invalid_harvest_balance(setting, value, expected_message):
+	# Arrange:
+	with tempfile.TemporaryDirectory() as temp_directory:
+		db_config_path = _create_config_file(temp_directory, database_config=create_unreachable_db_configuration())
+		app_config_path = _create_app_config(temp_directory, db_config_path)
+		config = Path(app_config_path).read_text(encoding='utf8')
+		if value == 201:
+			config = config.replace('SYMBOL_HARVESTING_MAX_BALANCE=18446744073709551615\n', 'SYMBOL_HARVESTING_MAX_BALANCE=200\n')
+		if setting == 'SYMBOL_HARVESTING_MIN_BALANCE':
+			config = config.replace('SYMBOL_HARVESTING_MIN_BALANCE=0\n', '')
+		else:
+			config = config.replace('SYMBOL_HARVESTING_MAX_BALANCE=18446744073709551615\n', '')
+		if value is not None:
+			config += f'{setting}={value!r}\n'
+		Path(app_config_path).write_text(config, encoding='utf8')
+
+		with patch('rest.db.DatabaseConnection.pool.SimpleConnectionPool') as create_pool:
+			with rest_settings_env(app_config_path):
+				# Act + Assert:
+				with pytest.raises(ValueError) as exception_info:
+					create_app()
+
+	# Assert:
+	assert expected_message == str(exception_info.value)
+	assert 0 == create_pool.call_count
+
+
+@pytest.mark.parametrize(('minimum', 'maximum'), [
+	pytest.param(0, 0, id='equal-zero'),
+	pytest.param(0, 18446744073709551615, id='full-uint64-range')
+])
+def test_valid_harvest_balance_bounds(symbol_database_config, minimum, maximum):
+	# Arrange:
+	with tempfile.TemporaryDirectory() as temp_directory:
+		db_config_path = _create_config_file(temp_directory, database_config=symbol_database_config)
+		app_config_path = _create_app_config(temp_directory, db_config_path)
+		config = Path(app_config_path).read_text(encoding='utf8')
+		config = config.replace('SYMBOL_HARVESTING_MIN_BALANCE=0\n', f'SYMBOL_HARVESTING_MIN_BALANCE={minimum}\n')
+		config = config.replace(
+			'SYMBOL_HARVESTING_MAX_BALANCE=18446744073709551615\n',
+			f'SYMBOL_HARVESTING_MAX_BALANCE={maximum}\n')
+		Path(app_config_path).write_text(config, encoding='utf8')
+
+		with rest_settings_env(app_config_path):
+			# Act:
+			app = create_app()
+		try:
+			# Assert:
+			assert minimum == app.config['SYMBOL_HARVESTING_MIN_BALANCE']
+			assert maximum == app.config['SYMBOL_HARVESTING_MAX_BALANCE']
+		finally:
+			app.extensions['symbol_database'].close()
+
+
 @contextmanager
 def _account_list_create_app_client(database_config):
 	"""Creates the real configured app and closes its database after the request sequence."""
@@ -2192,7 +2802,7 @@ def test_list_custom_without_rank(symbol_database_config):
 	]) == (response.status_code, response.json)
 
 
-def test_list_http_recovers_fixed_ranks(symbol_database_config):
+def test_list_http_recovers_new_run(symbol_database_config):
 	# Arrange: corrupt one required ID rank in an otherwise readable successful run.
 	_seed_symbol_account_list_database(
 		symbol_database_config, create_symbol_sync_state(100, 100), create_account_list_entries())
@@ -2204,16 +2814,16 @@ def test_list_http_recovers_fixed_ranks(symbol_database_config):
 		writer.connection.commit()
 		with _account_list_create_app_client(symbol_database_config) as client:
 			# Act: read the corrupt scope through the configured app.
-			failed = client.get('/api/symbol/accounts')
+			failed = client.get('/api/symbol/accounts?sort_field=ID')
 
 			# Assert:
 			assert (503, {'status': 503, 'message': 'Symbol backend data is unavailable'}) == (failed.status_code, failed.json)
 
-			# Arrange: repair the stored ranks through the existing Puller writer.
-			writer.finalize_account_refresh('selected-run', NATIVE_MOSAIC_ID, 100, datetime.now(timezone.utc))
+			# Arrange: publish a fresh generation with complete ranks.
+			seed_refresh_run(writer, 'recovered-run', create_account_list_entries('recovered-run'), completed_at=datetime.now(timezone.utc))
 
 			# Act: reuse the same app after the failed request.
-			recovered = client.get('/api/symbol/accounts')
+			recovered = client.get('/api/symbol/accounts?sort_field=ID')
 
 			# Assert:
 			assert (200, _expected_account_list()) == (recovered.status_code, recovered.json)
@@ -2259,8 +2869,8 @@ def _account_list_http_client(config, database_type=SymbolDatabase, clock=None):
 	with database_type(config, NATIVE_MOSAIC_INFO, clock or (lambda: REFRESH_COMPLETED_AT + timedelta(seconds=7200))) as database:
 		app = Flask(__name__)
 		facade = SymbolRestFacade(
-			database, SymbolNodeConfiguration.from_url('http://127.0.0.1:3000', allow_loopback=True),
-			NATIVE_MOSAIC_INFO, Network.TESTNET, 7200, 7)
+			database, SymbolNodeConfiguration.from_url('http://node.test:3000'), NATIVE_MOSAIC_INFO, Network.TESTNET, 7200, 7,
+			harvesting_balance_range=HarvestingBalanceRange(0, 18446744073709551615))
 		setup_symbol_routes(app, facade)
 		yield app.test_client(), database
 
@@ -2285,7 +2895,7 @@ def test_list_http_repeatable_read(change):
 	with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
 		seed_refresh_run(writer, 'old-run', create_account_list_entries('old-run'))
 		seed_refresh_run(writer, 'new-run', create_account_list_entries('new-run', is_new=True))
-		writer.upsert_account_refresh_state({'last_successful_run_id': 'old-run'})
+		seed_published_account_snapshot(writer, 'old-run')
 		seed_current_mosaic(writer, CUSTOM_MOSAIC_ID, 2, account_address(1))
 		seed_alias(writer, 'account', str(Address(account_address(1))), 'before.account')
 		seed_alias(writer, 'mosaic', CUSTOM_MOSAIC_ID, 'before.mosaic')
@@ -2298,7 +2908,7 @@ def test_list_http_repeatable_read(change):
 
 		def update():
 			if change == 'run':
-				writer.upsert_account_refresh_state({'last_successful_run_id': 'new-run'})
+				seed_published_account_snapshot(writer, 'new-run')
 			else:
 				with writer.connection.cursor() as cursor:
 					cursor.execute('UPDATE symbol_alias_names SET name = \'after.account\' WHERE artifact_type = \'account\'')
@@ -2310,8 +2920,8 @@ def test_list_http_repeatable_read(change):
 
 		with _account_list_http_client(config, PausingAccountListDatabase) as (client, database):
 			# Act:
-			response = read_during_database_snapshot(database, lambda: client.get('/api/symbol/accounts'), update)
-			next_response = client.get('/api/symbol/accounts')
+			response = read_during_database_snapshot(database, lambda: client.get('/api/symbol/accounts?sort_field=ID'), update)
+			next_response = client.get('/api/symbol/accounts?sort_field=ID')
 
 	# Assert:
 	assert isinstance(database, PausingAccountListDatabase)
@@ -2347,7 +2957,7 @@ def _seed_height_http_fixture(writer):
 		address=account_address(99), address_text=str(Address(account_address(99))), address_height=999), [])
 	with writer.connection.cursor() as cursor:
 		cursor.execute(
-			'UPDATE symbol_accounts SET address_height = CASE WHEN address = %s THEN 9223372036854775807 '
+			'UPDATE symbol_account_refresh_accounts SET address_height = CASE WHEN address = %s THEN 9223372036854775807 '
 			'WHEN address = %s THEN NULL ELSE 4 END',
 			(account_address(1), account_address(2)))
 	writer.connection.commit()
@@ -2371,7 +2981,7 @@ def test_list_http_height_negative_is_unavailable():  # pylint: disable=invalid-
 	with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
 		_seed_height_http_fixture(writer)
 		with writer.connection.cursor() as cursor:
-			cursor.execute('UPDATE symbol_accounts SET address_height = -1 WHERE address = %s', (account_address(1),))
+			cursor.execute('UPDATE symbol_account_refresh_accounts SET address_height = -1 WHERE address = %s', (account_address(1),))
 		writer.connection.commit()
 		with _account_list_http_client(config) as (client, _):
 			# Act:
@@ -2382,12 +2992,11 @@ def test_list_http_height_negative_is_unavailable():  # pylint: disable=invalid-
 
 
 def test_list_http_height_validates_full_population_before_page():  # pylint: disable=invalid-name
-	# Arrange: the missing current row is beyond the requested page.
+	# Arrange: the invalid snapshot height is beyond the requested page.
 	with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
 		_seed_height_http_fixture(writer)
 		with writer.connection.cursor() as cursor:
-			cursor.execute('DELETE FROM symbol_account_mosaics WHERE address = %s', (account_address(4),))
-			cursor.execute('DELETE FROM symbol_accounts WHERE address = %s', (account_address(4),))
+			cursor.execute('UPDATE symbol_account_refresh_accounts SET address_height = -1 WHERE address = %s', (account_address(4),))
 		writer.connection.commit()
 		with _account_list_http_client(config) as (client, _):
 			# Act:
@@ -2397,10 +3006,11 @@ def test_list_http_height_validates_full_population_before_page():  # pylint: di
 	assert (503, {'status': 503, 'message': 'Symbol backend data is unavailable'}) == (response.status_code, response.json)
 
 
-def test_list_http_height_missing_current_row_before_filter_and_page():  # pylint: disable=invalid-name
+def test_list_http_height_ignores_missing_current_row_outside_filter():  # pylint: disable=invalid-name
 	# Arrange:
 	with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
 		seed_refresh_run(writer, 'selected-run', create_account_list_entries())
+		seed_current_mosaic(writer, CUSTOM_MOSAIC_ID, 2)
 		writer.upsert_blocks([create_symbol_block(1, timestamp=REFRESH_COMPLETED_AT, beneficiary_address=account_address(1))])
 		with writer.connection.cursor() as cursor:
 			cursor.execute('DELETE FROM symbol_account_mosaics WHERE address = %s', (account_address(4),))
@@ -2411,7 +3021,9 @@ def test_list_http_height_missing_current_row_before_filter_and_page():  # pylin
 			response = client.get('/api/symbol/accounts?sort_field=HEIGHT&is_harvesting=true&limit=1')
 
 	# Assert:
-	assert (503, {'status': 503, 'message': 'Symbol backend data is unavailable'}) == (response.status_code, response.json)
+	expected = _expected_account_list()[2]
+	expected['isHarvestingActive'] = True
+	assert (200, [expected]) == (response.status_code, response.json)
 
 
 def test_list_http_expires_harvesting_with_one_clock_read_per_request():  # pylint: disable=invalid-name
@@ -2432,17 +3044,17 @@ def test_list_http_expires_harvesting_with_one_clock_read_per_request():  # pyli
 		expected[2]['isHarvestingActive'] = True
 		with _account_list_http_client(config, clock=clock) as (client, _):
 			# Act + Assert: every request reads the clock once for age and harvesting.
-			first = client.get('/api/symbol/accounts')
+			first = client.get('/api/symbol/accounts?sort_field=ID')
 			assert (200, expected) == (first.status_code, first.json)
 			assert [REFRESH_COMPLETED_AT] == clock_calls
-			filtered = client.get('/api/symbol/accounts?is_harvesting=true')
+			filtered = client.get('/api/symbol/accounts?sort_field=ID&is_harvesting=true')
 			assert (200, [expected[2]]) == (filtered.status_code, filtered.json)
 			assert [REFRESH_COMPLETED_AT] * 2 == clock_calls
 			moments[0] += timedelta(seconds=1)
-			expired = client.get('/api/symbol/accounts')
+			expired = client.get('/api/symbol/accounts?sort_field=ID')
 			assert (200, _expected_account_list()) == (expired.status_code, expired.json)
 			assert [REFRESH_COMPLETED_AT] * 2 + [moments[0]] == clock_calls
-			empty = client.get('/api/symbol/accounts?is_harvesting=true')
+			empty = client.get('/api/symbol/accounts?sort_field=ID&is_harvesting=true')
 			assert (200, []) == (empty.status_code, empty.json)
 			assert [REFRESH_COMPLETED_AT] * 2 + [moments[0]] * 2 == clock_calls
 
@@ -2452,7 +3064,7 @@ def test_list_http_reads_run_height_harvesting_and_multisig_in_one_snapshot():  
 	with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
 		seed_refresh_run(writer, 'old-run', create_account_list_entries('old-run'))
 		seed_refresh_run(writer, 'new-run', create_account_list_entries('new-run', is_new=True))
-		writer.upsert_account_refresh_state({'last_successful_run_id': 'old-run'})
+		seed_published_account_snapshot(writer, 'old-run')
 		seed_current_mosaic(writer, CUSTOM_MOSAIC_ID, 2)
 		writer.upsert_blocks([
 			create_symbol_block(1, timestamp=REFRESH_COMPLETED_AT, beneficiary_address=account_address(1)),
@@ -2462,12 +3074,13 @@ def test_list_http_reads_run_height_harvesting_and_multisig_in_one_snapshot():  
 			'cosignatory_addresses': [account_address(2)], 'multisig_addresses': [], 'updated_at_height': 100})
 		with writer.connection.cursor() as cursor:
 			cursor.execute(
-				'UPDATE symbol_accounts SET address_height = CASE WHEN address = %s THEN 10 WHEN address = %s THEN 5 ELSE 1 END',
+				'UPDATE symbol_account_refresh_accounts SET address_height = CASE WHEN address = %s THEN 10 '
+				'WHEN address = %s THEN 5 ELSE 1 END WHERE refresh_run_id = \'old-run\'',
 				(account_address(1), account_address(3)))
 		writer.connection.commit()
 
 		def update():
-			writer.upsert_account_refresh_state({'last_successful_run_id': 'new-run'})
+			seed_published_account_snapshot(writer, 'new-run')
 			writer.upsert_blocks([create_symbol_block(1, timestamp=REFRESH_COMPLETED_AT, beneficiary_address=account_address(4))])
 			writer.upsert_multisig(account_address(1), None)
 			writer.upsert_multisig(account_address(3), {
@@ -2475,7 +3088,8 @@ def test_list_http_reads_run_height_harvesting_and_multisig_in_one_snapshot():  
 				'cosignatory_addresses': [account_address(2)], 'multisig_addresses': [], 'updated_at_height': 100})
 			with writer.connection.cursor() as cursor:
 				cursor.execute(
-					'UPDATE symbol_accounts SET address_height = CASE WHEN address = %s THEN 20 WHEN address = %s THEN 10 ELSE 1 END',
+					'UPDATE symbol_account_refresh_accounts SET address_height = CASE WHEN address = %s THEN 20 '
+					'WHEN address = %s THEN 10 ELSE 1 END WHERE refresh_run_id = \'new-run\'',
 					(account_address(3), account_address(4)))
 			writer.connection.commit()
 
@@ -2505,11 +3119,15 @@ def test_list_http_reads_run_height_harvesting_and_multisig_in_one_snapshot():  
 @pytest.mark.parametrize('query', ['', '?sort_field=HEIGHT&is_harvesting=true'])
 @pytest.mark.parametrize('state_sql', [
 	'DELETE FROM symbol_account_refresh_state',
-	'UPDATE symbol_account_refresh_state SET status = \'refreshing\'',
 	'UPDATE symbol_account_refresh_state SET status = \'unhealthy\'',
 	'UPDATE symbol_account_refresh_state SET status = \'stale\'',
-	'UPDATE symbol_account_refresh_state SET last_successful_run_id = NULL',
-	'UPDATE symbol_account_refresh_state SET last_successful_run_id = \'\'',
+	'UPDATE symbol_account_refresh_state SET last_successful_run_id = NULL, valid_run_id = NULL, height_ready_run_id = NULL',
+	'UPDATE symbol_account_refresh_state SET last_successful_run_id = \'\', valid_run_id = \'\', height_ready_run_id = \'\'',
+	'UPDATE symbol_account_refresh_state SET valid_run_id = NULL',
+	'UPDATE symbol_account_refresh_state SET height_ready_run_id = NULL',
+	'UPDATE symbol_account_refresh_state SET valid_run_id = \'other-run\'',
+	'UPDATE symbol_account_refresh_state SET height_ready_run_id = \'other-run\'',
+	'UPDATE symbol_account_refresh_state SET status = \'refreshing\', valid_run_id = NULL',
 	'UPDATE symbol_account_refresh_state SET last_completed_at = NULL',
 	'DELETE FROM symbol_sync_state',
 	'UPDATE symbol_sync_state SET status = \'unhealthy\'',
@@ -2523,6 +3141,7 @@ def test_list_http_state_unavailable(state_sql, query):
 		seed_refresh_run(writer, 'selected-run', create_account_list_entries())
 		with writer.connection.cursor() as cursor:
 			cursor.execute(state_sql)
+
 		writer.connection.commit()
 		with _account_list_http_client(config) as (client, _):
 			# Act:
@@ -2540,7 +3159,7 @@ def test_account_list_http_age_boundary(seconds, status):
 		seed_current_mosaic(writer, CUSTOM_MOSAIC_ID, 2)
 		with _account_list_http_client(config, clock=lambda: REFRESH_COMPLETED_AT + timedelta(seconds=seconds)) as (client, _):
 			# Act:
-			response = client.get('/api/symbol/accounts')
+			response = client.get('/api/symbol/accounts?sort_field=ID')
 
 	# Assert:
 	assert status == response.status_code
@@ -2559,8 +3178,12 @@ def _assert_selected_run_http_query(query, expected):
 	with symbol_test_database(create_symbol_sync_state(100, 100, chain_height=200, finalized_epoch=None)) as (config, writer):
 		seed_refresh_run(writer, 'old-run', create_account_list_entries('old-run', is_new=True))
 		seed_refresh_run(writer, 'selected-run', create_account_list_entries())
-		writer.upsert_account_refresh_page(create_account_list_entries('failed-run', is_new=True), last_scanned_page=1)
-		writer.upsert_account_refresh_state({'status': 'healthy'})
+		with writer.workflow_lock():
+			writer.begin_account_refresh('failed-run', REFRESH_COMPLETED_AT)
+			writer.upsert_account_refresh_page(create_account_list_entries('failed-run', is_new=True), last_scanned_page=1)
+			writer.mark_account_refresh_failed('failed-run', 'fixture failure')
+
+		seed_account_refresh_state(writer, {'status': 'healthy'})
 		seed_current_mosaic(writer, CUSTOM_MOSAIC_ID, 2)
 		with _account_list_http_client(config) as (client, _):
 			# Act:
@@ -2571,7 +3194,7 @@ def _assert_selected_run_http_query(query, expected):
 
 
 @pytest.mark.parametrize('query,indices,balance_values', [
-	('', [0, 1, 2, 3], [0, .00005, .00005, 0]),
+	('?sort_field=ID', [0, 1, 2, 3], [0, .00005, .00005, 0]),
 	('?sort_field=IMPORTANCE', [2, 1, 3, 0], [.00005, .00005, 0, 0]),
 	(f'?sort_field=BALANCE&mosaic_id={NATIVE_MOSAIC_ID}', [1, 2, 0], [.00005, .00005, 0]),
 	(f'?sort_field=BALANCE&mosaic_id={CUSTOM_MOSAIC_ID}', [3, 1, 2, 0], [2, 1, 1, 0])
@@ -2581,12 +3204,12 @@ def test_list_http_orders_selected_successful_run(query, indices, balance_values
 
 
 @pytest.mark.parametrize('query,indices,balance_values', [
-	('?limit=2&offset=1', [1, 2], [.00005, .00005]),
-	('?limit=2&offset=2', [2, 3], [.00005, 0]),
-	('?limit=2&offset=3', [3], [0]),
+	('?sort_field=ID&limit=2&offset=1', [1, 2], [.00005, .00005]),
+	('?sort_field=ID&limit=2&offset=2', [2, 3], [.00005, 0]),
+	('?sort_field=ID&limit=2&offset=3', [3], [0]),
 	(f'?sort_field=BALANCE&mosaic_id={CUSTOM_MOSAIC_ID}&limit=2&offset=1', [1, 2], [1, 1]),
-	('?offset=4', [], []),
-	('?offset=100000', [], []),
+	('?sort_field=ID&offset=4', [], []),
+	('?sort_field=ID&offset=100000', [], []),
 	('?sort_field=BALANCE&mosaic_id=FEDCBA9876543210', [], [])
 ], ids=['id-offset-1', 'id-offset-2', 'id-short-page', 'custom-offset', 'id-empty', 'id-large-offset', 'unknown-custom'])
 def test_list_http_paginates_selected_successful_run(query, indices, balance_values):  # pylint: disable=invalid-name
@@ -2601,7 +3224,7 @@ def test_list_http_sql_failure_reuse(caplog):
 		with _account_list_http_client(config, FailingAccountListDatabase) as (client, database):
 			# Act: provoke a SQL failure through the public request path.
 			with caplog.at_level(logging.ERROR, logger='pythonConfig'):
-				failed = client.get('/api/symbol/accounts')
+				failed = client.get('/api/symbol/accounts?sort_field=ID')
 
 			# Assert:
 			assert (503, {'status': 503, 'message': 'Symbol backend data is unavailable'}) == (failed.status_code, failed.json)
@@ -2613,7 +3236,7 @@ def test_list_http_sql_failure_reuse(caplog):
 			database.should_fail = False
 
 			# Act:
-			recovered = client.get('/api/symbol/accounts')
+			recovered = client.get('/api/symbol/accounts?sort_field=ID')
 
 			# Assert:
 			assert (200, _expected_account_list()) == (recovered.status_code, recovered.json)
@@ -2635,22 +3258,26 @@ def test_list_http_recovers_fixed_dto(symbol_database_config, statement, paramet
 			cursor.execute(statement, parameters)
 		writer.connection.commit()
 		with _account_list_create_app_client(symbol_database_config) as client:
+			# Exclude startup logs whose temporary config path can contain the malformed input marker.
+			caplog.clear()
+
 			# Act: read the malformed data through create_app wiring.
 			with caplog.at_level(logging.ERROR, logger='pythonConfig'):
-				failed = client.get('/api/symbol/accounts')
+				failed = client.get('/api/symbol/accounts?sort_field=ID')
+			error_log = '\n'.join(record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR)
 
 			# Assert:
 			assert (503, {'status': 503, 'message': 'Symbol backend data is unavailable'}) == (failed.status_code, failed.json)
-			assert 'SELECT' not in caplog.text
-			assert any('Invalid Symbol backend data at ' in record.getMessage() for record in caplog.records)
-			assert 'bad' not in caplog.text
+			assert 'SELECT' not in error_log
+			assert 'Invalid Symbol backend data at ' in error_log
+			assert 'bad' not in error_log
 
 			# Arrange: restore snapshot inputs and current metadata before reusing the same app.
 			seed_refresh_run(writer, 'selected-run', entries, completed_at=datetime.now(timezone.utc))
 			seed_current_mosaic(writer, CUSTOM_MOSAIC_ID, 2)
 
 			# Act:
-			recovered = client.get('/api/symbol/accounts')
+			recovered = client.get('/api/symbol/accounts?sort_field=ID')
 
 			# Assert:
 			assert (200, _expected_account_list()) == (recovered.status_code, recovered.json)
@@ -2663,7 +3290,7 @@ def test_list_http_returns_nullable_dto():
 		seed_refresh_run(writer, 'selected-run', [entry])
 		with _account_list_http_client(config) as (client, _):
 			# Act:
-			response = client.get('/api/symbol/accounts')
+			response = client.get('/api/symbol/accounts?sort_field=ID')
 
 	# Assert:
 	assert (200, [{
@@ -2673,13 +3300,18 @@ def test_list_http_returns_nullable_dto():
 	}]) == (response.status_code, response.json)
 
 
-def test_list_http_returns_empty_run():
+@pytest.mark.parametrize('query', [
+	pytest.param('', id='default-balance'),
+	pytest.param('?sort_field=BALANCE', id='explicit-balance'),
+	pytest.param('?sort_field=ID', id='id')
+])
+def test_list_http_returns_empty_run(query):
 	# Arrange:
 	with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
 		seed_refresh_run(writer, 'empty-run', [])
 		with _account_list_http_client(config) as (client, _):
 			# Act:
-			response = client.get('/api/symbol/accounts')
+			response = client.get('/api/symbol/accounts' + query)
 
 	# Assert:
 	assert (200, []) == (response.status_code, response.json)
@@ -2691,7 +3323,7 @@ def test_list_http_missing_metadata():
 		seed_refresh_run(writer, 'selected-run', create_account_list_entries())
 		with _account_list_http_client(config) as (client, _):
 			# Act:
-			response = client.get('/api/symbol/accounts')
+			response = client.get('/api/symbol/accounts?sort_field=ID')
 
 	# Assert:
 	assert (200, [
@@ -2710,7 +3342,7 @@ def test_list_http_invalid_address():
 		seed_refresh_run(writer, 'selected-run', [entry])
 		with _account_list_http_client(config) as (client, _):
 			# Act:
-			response = client.get('/api/symbol/accounts')
+			response = client.get('/api/symbol/accounts?sort_field=ID')
 
 	# Assert:
 	assert (503, {'status': 503, 'message': 'Symbol backend data is unavailable'}) == (response.status_code, response.json)
@@ -2855,7 +3487,7 @@ def test_list_window_date_boundary(extra_days):
 				facade = setup_symbol_facade(app, clock=lambda: setup_now)
 				with app.extensions['symbol_database']:
 					setup_symbol_routes(app, facade)
-					response = app.test_client().get('/api/symbol/accounts?is_harvesting=true')
+					response = app.test_client().get('/api/symbol/accounts?sort_field=ID&is_harvesting=true')
 
 					# Assert:
 					assert maximum == facade.harvesting_active_window_days
@@ -2864,3 +3496,159 @@ def test_list_window_date_boundary(extra_days):
 						'balance': 0, 'namespaces': [], 'mosaics': [], 'description': None,
 						'isHarvestingActive': True, 'isMultisig': False
 					}]) == (response.status_code, response.json)
+
+
+def _snapshot_http_expected_responses():
+	# These values describe the two explicit create_account_list_entries fixture variants.
+	old_statistics = {
+		'total': 4,
+		'harvestedAccounts': 0,
+		'eligibleHarvestAccounts': 4,
+		'top10AccountsImportance': 100.0,
+		'harvestingAccountsPercentage': 0.0,
+		'importanceBreakdown': [
+			[40.0, str(Address(account_address(1)))], [30.0, str(Address(account_address(3)))],
+			[20.0, str(Address(account_address(4)))], [10.0, str(Address(account_address(2)))]],
+		'harvestingAccountsChart': [[0.0, 'Harvesting'], [100.0, 'Not harvesting']]
+	}
+	new_statistics = {
+		'total': 4,
+		'harvestedAccounts': 0,
+		'eligibleHarvestAccounts': 4,
+		'top10AccountsImportance': 100.0,
+		'harvestingAccountsPercentage': 0.0,
+		'importanceBreakdown': [
+			[40.0, str(Address(account_address(2)))], [30.0, str(Address(account_address(4)))],
+			[20.0, str(Address(account_address(3)))], [10.0, str(Address(account_address(1)))]],
+		'harvestingAccountsChart': [[0.0, 'Harvesting'], [100.0, 'Not harvesting']]
+	}
+	new_accounts = [
+		_expected_list_item(4, '0E' * 32, 'main', .3, 0, 3, 0),
+		_expected_list_item(3, '0D' * 32, 'main', .2, .000025, .25, .000025),
+		_expected_list_item(2, '0C' * 32, 'remote', .4, .00002, .1, .00002),
+		_expected_list_item(1, '0B' * 32, 'main', .1, .00001, 2, .00001)
+	]
+	return {
+		'/api/symbol/accounts?sort_field=ID': (_expected_account_list(), new_accounts),
+		'/api/symbol/account/statistics': (old_statistics, new_statistics)
+	}
+
+
+@pytest.mark.parametrize('path', ['/api/symbol/accounts', '/api/symbol/account/statistics'])
+@pytest.mark.parametrize('state_sql', [
+	'DELETE FROM symbol_account_refresh_state',
+	'UPDATE symbol_account_refresh_state SET last_successful_run_id = \'\', valid_run_id = \'\', height_ready_run_id = \'\'',
+	'UPDATE symbol_account_refresh_state SET valid_run_id = NULL',
+	'UPDATE symbol_account_refresh_state SET height_ready_run_id = NULL',
+	'UPDATE symbol_account_refresh_state SET valid_run_id = \'other-run\'',
+	'UPDATE symbol_account_refresh_state SET height_ready_run_id = \'other-run\'',
+	'UPDATE symbol_account_refresh_state SET status = \'refreshing\', valid_run_id = NULL',
+	'UPDATE symbol_account_refresh_state SET status = \'unhealthy\'',
+	'UPDATE symbol_account_refresh_state SET status = \'stale\'',
+	'UPDATE symbol_account_refresh_state SET last_successful_run_id = NULL, valid_run_id = NULL, height_ready_run_id = NULL',
+	'UPDATE symbol_account_refresh_state SET last_completed_at = NULL',
+	'UPDATE symbol_sync_state SET dirty_state_from_height = 100',
+	'UPDATE symbol_sync_state SET status = \'unhealthy\''
+])
+def test_account_snapshot_http_rejects_unavailable_state(path, state_sql):  # pylint: disable=invalid-name
+	# Arrange:
+	with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+		seed_refresh_run(writer, 'selected-run', create_account_list_entries())
+		with writer.connection.cursor() as cursor:
+			cursor.execute(state_sql)
+
+		writer.connection.commit()
+		with _account_list_http_client(config) as (client, _):
+			# Act:
+			response = client.get(path)
+
+	# Assert:
+	assert (503, {'status': 503, 'message': 'Symbol backend data is unavailable'}) == (response.status_code, response.json)
+
+
+@pytest.mark.parametrize('path', ['/api/symbol/accounts?sort_field=ID', '/api/symbol/account/statistics'])
+def test_account_snapshot_http_refreshing_preserves_publication_until_expiry(path):  # pylint: disable=invalid-name
+	# Arrange: use one continuous refresh to test the old generation through expiry and publication.
+	moment = [REFRESH_COMPLETED_AT + timedelta(seconds=7199)]
+	old_expected, new_expected = _snapshot_http_expected_responses()[path]
+	unavailable = (503, {'status': 503, 'message': 'Symbol backend data is unavailable'})
+	with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+		seed_refresh_run(writer, 'selected-run', create_account_list_entries())
+		seed_current_mosaic(writer, CUSTOM_MOSAIC_ID, 2)
+		with _account_list_http_client(config, clock=lambda: moment[0]) as (client, _):
+			# Act: read the old publication before starting the next generation.
+			before = client.get(path)
+			# Assert:
+			assert (200, old_expected) == (before.status_code, before.json)
+
+			# Arrange: write distinguishable, unfinished new-generation values.
+			with writer.workflow_lock():
+				writer.begin_account_refresh('running-run', moment[0])
+				writer.upsert_account_refresh_page(create_account_list_entries('running-run', is_new=True), 1)
+
+			# Act:
+			refreshing = client.get(path)
+			# Assert:
+			assert (200, old_expected) == (refreshing.status_code, refreshing.json)
+
+			# Act: cross the freshness boundary while the refresh remains in progress.
+			moment[0] += timedelta(seconds=1)
+			boundary = client.get(path)
+			# Assert:
+			assert (200, old_expected) == (boundary.status_code, boundary.json)
+
+			# Act:
+			moment[0] += timedelta(seconds=1)
+			expired = client.get(path)
+			# Assert:
+			assert unavailable == (expired.status_code, expired.json)
+
+			# Arrange: publish the completed new generation.
+			with writer.workflow_lock():
+				writer.finalize_account_refresh('running-run', NATIVE_MOSAIC_ID, 100, moment[0])
+
+			# Act:
+			published = client.get(path)
+			# Assert:
+			assert (200, new_expected) == (published.status_code, published.json)
+
+
+@pytest.mark.parametrize('path', ['/api/symbol/accounts?sort_field=ID', '/api/symbol/account/statistics'])
+def test_account_snapshot_http_recovers_after_rollback_and_publication(path):  # pylint: disable=invalid-name
+	# Arrange: follow the same publication from rollback through a completed replacement.
+	old_expected, new_expected = _snapshot_http_expected_responses()[path]
+	unavailable = (503, {'status': 503, 'message': 'Symbol backend data is unavailable'})
+	with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+		seed_refresh_run(writer, 'old-run', create_account_list_entries('old-run'))
+		seed_current_mosaic(writer, CUSTOM_MOSAIC_ID, 2)
+		with _account_list_http_client(config) as (client, _):
+			# Act:
+			before = client.get(path)
+			# Assert:
+			assert (200, old_expected) == (before.status_code, before.json)
+
+			# Arrange: invalidate the published generation through Puller's rollback operation.
+			writer.delete_blocks_from_height(100)
+			# Act:
+			invalidated = client.get(path)
+			# Assert:
+			assert unavailable == (invalidated.status_code, invalidated.json)
+
+			# Arrange: begin a new generation without restoring the old proof.
+			with writer.workflow_lock():
+				writer.begin_account_refresh('new-run', REFRESH_COMPLETED_AT)
+				writer.upsert_account_refresh_page(create_account_list_entries('new-run', is_new=True), 1)
+
+			# Act:
+			refreshing = client.get(path)
+			# Assert:
+			assert unavailable == (refreshing.status_code, refreshing.json)
+
+			# Arrange: publish the completed replacement.
+			with writer.workflow_lock():
+				writer.finalize_account_refresh('new-run', NATIVE_MOSAIC_ID, 100, REFRESH_COMPLETED_AT)
+
+			# Act:
+			published = client.get(path)
+			# Assert:
+			assert (200, new_expected) == (published.status_code, published.json)

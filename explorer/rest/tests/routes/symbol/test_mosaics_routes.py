@@ -5,7 +5,8 @@ from flask import Flask
 from psycopg2 import OperationalError
 
 from rest import setup_error_handlers
-from rest.db.SymbolDatabase import SortOrder, SymbolDataUnavailable
+from rest.db.SymbolDatabase import SortOrder
+from rest.db.SymbolDatabaseCommon import SymbolDataUnavailable
 from rest.facade.SymbolRestFacade import SymbolRestFacade
 from rest.routes.symbol import setup_symbol_routes
 
@@ -50,7 +51,7 @@ def test_mosaics_registration_timestamp(mosaic_route):
 		'id': '72C0212E67A08BCE',
 		'aliasNames': ['symbol.xym'],
 		'supply': 1234567,
-		'registrationTimestamp': '2026-01-01 00:00:00'
+		'mosaicRegisteredTimestamp': '2026-01-01 00:00:00'
 	}
 	facade.get_mosaics.return_value = [mosaic_map]
 
@@ -203,7 +204,7 @@ def test_mosaic_returns_metadata(mosaic_route, name, expected_id):
 		'id': '72C0212E67A08BCE',
 		'aliasNames': ['symbol.xym'],
 		'supply': 1234567,
-		'registrationTimestamp': '2026-01-01 00:00:00'
+		'mosaicRegisteredTimestamp': '2026-01-01 00:00:00'
 	}
 	facade.get_mosaic.return_value = mosaic_map
 

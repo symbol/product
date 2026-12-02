@@ -1,0 +1,62 @@
+{
+    "symbol": {
+        "testnet": [
+            {
+                "tokenId": "72C0212E67A08BCE",
+                "imageId": "xym",
+                "name": "Symbol",
+                "ticker": "XYM"
+            }
+        ],
+        "mainnet": [
+            {
+                "tokenId": "6BED913FA20223F8",
+                "imageId": "xym",
+                "name": "Symbol",
+                "ticker": "XYM"
+            }
+        ]
+    },
+    "nem": {
+        "testnet": [
+            {
+                "tokenId": "nem.xem",
+                "imageId": "xem",
+                "name": "NEM",
+                "ticker": "XEM"
+            }
+        ],
+        "mainnet": [
+            {
+                "tokenId": "nem.xem",
+                "imageId": "xem",
+                "name": "NEM",
+                "ticker": "XEM"
+            }
+        ]
+    },
+    "ethereum": {
+        "testnet": [
+            {
+                "tokenId": "eth",
+                "imageId": "eth",
+                "name": "Ether",
+                "ticker": "ETH"
+            },
+            {
+                "tokenId": "0xac461bf5a6554e8406f58b192d83aeea695e229b",
+                "imageId": "bxym",
+                "name": "Bridged XYM",
+                "ticker": "bXYM"
+            }
+        ],
+        "mainnet": [
+            {
+                "tokenId": "eth",
+                "imageId": "eth",
+                "name": "Ether",
+                "ticker": "ETH"
+            }
+        ]
+    }
+}

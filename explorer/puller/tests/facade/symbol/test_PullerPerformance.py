@@ -12,6 +12,7 @@ from tests.test.SymbolMosaicTestUtils import MOSAIC_ID, create_mosaic_item
 from tests.test.SymbolNamespaceTestUtils import NAMESPACE_ROOT_ID, create_namespace_item
 from tests.test.SymbolTestConstants import RECIPIENT_ADDRESS, SIGNER_ADDRESS
 
+from .adaptive_batch_test_utils import create_adaptive_batch_fixture
 from .puller_test_utils import (
 	DelegatingSymbolDatabase,
 	FakeConnector,
@@ -388,7 +389,7 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 		# Arrange:
 		self._seed_blocks(self.puller.symbol_db, [1])
 		self.puller.symbol_db.upsert_sync_state(create_sync_state(chain_height=1, last_synced_height=1))
-		connector = FakeConnector(1, {})
+		connector = FakeConnector(1, {}, block_by_height={1: create_node_block(1)})
 
 		# Act:
 		events = self._run_sync(connector)
@@ -398,8 +399,8 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 		self.assertEqual('symbol_sync_completed', events[0]['event'])
 		self.assertEqual(0, events[0]['batch_count'])
 		self.assertEqual(1, events[0]['last_completed_height'])
-		self.assertEqual(3, events[0]['http_attempt_count'])
-		self.assertEqual(2, events[0]['db_commit_count'])
+		self.assertEqual(4, events[0]['http_attempt_count'])
+		self.assertEqual(3, events[0]['db_commit_count'])
 		self.assertIsNone(events[0]['failed_phase'])
 
 	def test_sync_block_headers_counts_embedded_transactions_and_receipt_rows(self):
@@ -453,6 +454,7 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 		self.assertEqual(1, batch_events[1]['block_count'])
 		self.assertEqual(2, workflow_event['batch_count'])
 		self.assertEqual(1001, workflow_event['block_count'])
+		self.assertEqual(1001, workflow_event['last_completed_height'])
 		self.assertEqual(
 			sum(event['http_attempt_count'] for event in batch_events),
 			workflow_event['http_attempt_count'] - 3)
@@ -462,7 +464,47 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 		self.assertEqual(22, workflow_event['http_attempt_count'])
 		self.assertEqual(2016, workflow_event['db_commit_count'])
 		self.assertIsNone(workflow_event['failed_phase'])
-		self.assertEqual(1001, workflow_event['last_completed_height'])
+
+	def test_sync_block_headers_attributes_adaptive_prefetch_metrics_to_first_range(self):
+		# Arrange:
+		self.puller._max_transactions_per_batch = 5  # pylint: disable=protected-access
+		self.puller._time_source = IncrementingClock()  # pylint: disable=protected-access
+		blocks, transaction_pages, statement_pages = create_adaptive_batch_fixture(
+			(2, 3, 1, 4, 0, 2, 0),
+			((1, 2), (3, 5), (6, 7)))
+		connector = FakeConnector(
+			7,
+			{0: blocks},
+			finalized_height=7,
+			transactions_by_path=transaction_pages,
+			statement_pages=statement_pages)
+
+		# Act:
+		events = self._run_sync(connector)
+
+		# Assert:
+		batch_events = events[:3]
+		workflow_event = events[3]
+		self.assertEqual([[1, 2], [3, 5], [6, 7]], [
+			[event['start_height'], event['end_height']] for event in batch_events])
+		self.assertEqual([2, 3, 2], [event['block_count'] for event in batch_events])
+		self.assertEqual([5, 5, 2], [event['transaction_count'] for event in batch_events])
+		self.assertEqual(3, workflow_event['batch_count'])
+		self.assertEqual(7, workflow_event['block_count'])
+		self.assertEqual(12, workflow_event['transaction_count'])
+		self.assertEqual(7, workflow_event['last_completed_height'])
+		self.assertEqual(1, batch_events[0]['http_get_attempts_by_category']['block'])
+		self.assertEqual([0, 0], [
+			event['http_get_attempts_by_category']['block'] for event in batch_events[1:]])
+		self.assertEqual(1, workflow_event['http_get_attempts_by_category']['block'])
+		self.assertEqual(batch_events[0]['block_fetch_ms'], workflow_event['block_fetch_ms'])
+		self.assertEqual([0, 0], [event['block_fetch_ms'] for event in batch_events[1:]])
+		self.assertEqual([
+			transaction_path(1, 2), transaction_path(3, 5), transaction_path(6, 7)
+		], [path for path in connector.paths if path.startswith('transactions/confirmed?')])
+		self.assertEqual([
+			statement_path(1, 2), statement_path(3, 5), statement_path(6, 7)
+		], [path for path in connector.paths if path.startswith('statements/transaction?')])
 
 	def test_sync_block_headers_records_last_completed_height_when_a_later_batch_fails(self):
 		# Arrange:
@@ -830,7 +872,7 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 	def test_sync_block_headers_reports_sync_state_read_failure_without_batch(self):
 		# Arrange:
 		expected_exception = RuntimeError('sync state read failed')
-		connector = FakeConnector(1, {})
+		connector = FakeConnector(1, {}, block_by_height={1: create_node_block(1)})
 		logger = RecordingLogger()
 		self.puller.symbol_db = FailingSyncStateReadDatabase(self.puller.symbol_db, expected_exception)
 
@@ -888,11 +930,15 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 		self.puller.symbol_db.upsert_sync_state(create_sync_state())
 
 		# Act:
-		with self.assertRaisesRegex(SymbolRollbackError, 'Finalized block is missing from local database') as exception_context:
+		with self.assertRaisesRegex(
+			SymbolRollbackError,
+			'Recorded finalized anchor is missing or inconsistent in local database') as exception_context:
 			self._run_sync(connector, logger)
 
 		# Assert:
-		self.assertEqual('Finalized block is missing from local database', str(exception_context.exception))
+		self.assertEqual(
+			'Recorded finalized anchor is missing or inconsistent in local database',
+			str(exception_context.exception))
 		event = logger.events[0]
 		self.assertEqual('symbol_sync_failed', event['event'])
 		self.assertEqual(0, event['batch_count'])
@@ -903,7 +949,7 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 	def test_sync_block_headers_reports_finalization_cleanup_failure_phase_without_batch(self):
 		# Arrange:
 		expected_exception = ValueError('finalization cleanup failed')
-		connector = FakeConnector(1, {})
+		connector = FakeConnector(1, {}, block_by_height={1: create_node_block(1)})
 		logger = RecordingLogger()
 		self._seed_blocks(self.puller.symbol_db, [1])
 		self.puller.symbol_db.upsert_sync_state(create_sync_state(chain_height=1, last_synced_height=1))
@@ -918,8 +964,8 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 		event = logger.events[0]
 		self.assertEqual('symbol_sync_failed', event['event'])
 		self.assertEqual(0, event['batch_count'])
-		self.assertEqual(3, event['http_attempt_count'])
-		self.assertEqual(0, event['db_commit_count'])
+		self.assertEqual(4, event['http_attempt_count'])
+		self.assertEqual(1, event['db_commit_count'])
 		self.assertEqual('finalization_lock_cleanup', event['failed_phase'])
 
 	def test_sync_block_headers_reports_sync_state_write_failure_phase_after_batch(self):
