@@ -62,7 +62,6 @@ class SymbolMosaicView:  # pylint: disable=too-many-instance-attributes
 			'aliasNames': self.alias_names,
 			'mosaicRegisteredHeight': self.start_height,
 			'mosaicRegisteredTimestamp': format_timestamp(self.registration_timestamp),
-			'supply': self.supply,
 			'totalSupply': format_amount(self.supply, self.divisibility),
 			'divisibility': self.divisibility,
 			'supplyMutable': self.supply_mutable,

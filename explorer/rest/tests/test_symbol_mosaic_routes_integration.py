@@ -37,7 +37,6 @@ def _assert_mosaic_types(*items):
 		assert isinstance(item['creator'], str)
 		assert isinstance(item['aliasNames'], list)
 		assert isinstance(item['mosaicRegisteredTimestamp'], str)
-		assert isinstance(item['supply'], int) and not isinstance(item['supply'], bool)
 		assert isinstance(item['totalSupply'], float)
 
 
@@ -48,7 +47,6 @@ def _expected_finite_mosaic():
 		'aliasNames': [],
 		'mosaicRegisteredHeight': 2,
 		'mosaicRegisteredTimestamp': '2026-01-02 00:00:00',
-		'supply': 1234567,
 		'totalSupply': 1.234567,
 		'divisibility': 6,
 		'supplyMutable': True,
@@ -67,7 +65,6 @@ def _expected_unlimited_mosaic():
 		'aliasNames': [],
 		'mosaicRegisteredHeight': 1,
 		'mosaicRegisteredTimestamp': '2026-01-01 00:00:00',
-		'supply': 7654321,
 		'totalSupply': 7654321.0,
 		'divisibility': 0,
 		'supplyMutable': False,
@@ -154,7 +151,6 @@ def test_registration_timestamp_is_null_when_registration_block_is_missing():  #
 		'aliasNames': [],
 		'mosaicRegisteredHeight': 1,
 		'mosaicRegisteredTimestamp': None,
-		'supply': 1234567,
 		'totalSupply': 1.234567,
 		'divisibility': 6,
 		'supplyMutable': False,
