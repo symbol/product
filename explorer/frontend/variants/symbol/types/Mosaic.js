@@ -11,6 +11,8 @@
  * @property {boolean} isUnlimitedDuration - Whether the mosaic has unlimited duration.
  * @property {boolean} isSupplyMutable - Whether the mosaic supply can change.
  * @property {boolean} isTransferable - Whether the mosaic is transferable.
+ * @property {boolean} isRestrictable - Whether mosaic restrictions can be applied to the mosaic.
+ * @property {boolean} isRevokable - Whether the creator can revoke the mosaic from holders.
  */
 
 export {};

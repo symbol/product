@@ -46,5 +46,21 @@ export const mosaicListResponse = [
 		totalSupply: 1e-06,
 		transferable: true,
 		unlimitedDuration: false
+	},
+	{
+		aliasNames: [],
+		creator: 'TBIYOUOP4OWMOJ4AWYU5KGB6T54F3CAC45WHDGY',
+		divisibility: 0,
+		id: '6B039CC866D12174',
+		mosaicExpirationHeight: null,
+		mosaicRegisteredHeight: 3911984,
+		mosaicRegisteredTimestamp: '2026-11-21 18:55:28',
+		restrictable: true,
+		revokable: false,
+		supply: 10000,
+		supplyMutable: false,
+		totalSupply: 10000.0,
+		transferable: true,
+		unlimitedDuration: true
 	}
 ];

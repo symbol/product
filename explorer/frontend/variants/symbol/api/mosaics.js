@@ -42,5 +42,7 @@ const mosaicInfoFromDTO = data => ({
 	namespaceExpirationHeight: data.mosaicExpirationHeight,
 	isUnlimitedDuration: data.unlimitedDuration,
 	isSupplyMutable: data.supplyMutable,
-	isTransferable: data.transferable
+	isTransferable: data.transferable,
+	isRestrictable: data.restrictable,
+	isRevokable: data.revokable
 });

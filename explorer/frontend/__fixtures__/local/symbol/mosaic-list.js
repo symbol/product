@@ -10,7 +10,9 @@ export const mosaicList = [
 		namespaceExpirationHeight: null,
 		isUnlimitedDuration: true,
 		isSupplyMutable: false,
-		isTransferable: true
+		isTransferable: true,
+		isRestrictable: false,
+		isRevokable: false
 	},
 	{
 		id: '50158CBDDAC0E894',
@@ -23,7 +25,9 @@ export const mosaicList = [
 		namespaceExpirationHeight: null,
 		isUnlimitedDuration: true,
 		isSupplyMutable: true,
-		isTransferable: true
+		isTransferable: true,
+		isRestrictable: false,
+		isRevokable: false
 	},
 	{
 		id: '62007F75DE655D23',
@@ -36,6 +40,23 @@ export const mosaicList = [
 		namespaceExpirationHeight: 3905495,
 		isUnlimitedDuration: false,
 		isSupplyMutable: false,
-		isTransferable: true
+		isTransferable: true,
+		isRestrictable: false,
+		isRevokable: false
+	},
+	{
+		id: '6B039CC866D12174',
+		name: '6B039CC866D12174',
+		creator: 'TBIYOUOP4OWMOJ4AWYU5KGB6T54F3CAC45WHDGY',
+		divisibility: 0,
+		supply: 10000,
+		registrationHeight: 3911984,
+		registrationTimestamp: '2026-11-21 18:55:28',
+		namespaceExpirationHeight: null,
+		isUnlimitedDuration: true,
+		isSupplyMutable: false,
+		isTransferable: true,
+		isRestrictable: true,
+		isRevokable: false
 	}
 ];
