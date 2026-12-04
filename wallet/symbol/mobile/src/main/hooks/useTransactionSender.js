@@ -2,7 +2,7 @@ import { useMultisigAccountList } from './useMultisigAccountList';
 import { useProp } from './useProp';
 
 /** @typedef {import('@/app/types/Wallet').MainWalletController} MainWalletController */
-/** @typedef {import('@/app/types/Account').SymbolAccountInfo} SymbolAccountInfo */
+/** @typedef {import('@/app/types/Account').AccountInfo} AccountInfo */
 
 /**
  * The current account in the shape expected by SelectTransactionSender.
@@ -15,7 +15,7 @@ import { useProp } from './useProp';
  * The accounts a transaction can be sent from.
  * @typedef {object} SenderOptions
  * @property {SenderCurrentAccount} current - The current account (address and balance).
- * @property {SymbolAccountInfo[]} multisigAccounts - The multisig accounts the current account can send from.
+ * @property {AccountInfo[]} multisigAccounts - The multisig accounts the current account can send from.
  */
 
 /**
@@ -24,7 +24,7 @@ import { useProp } from './useProp';
  * @property {SenderOptions} options - The selectable sender accounts (current and multisig).
  * @property {string} value - The selected sender address.
  * @property {(address: string) => void} changeValue - Updates the selected sender address.
- * @property {SymbolAccountInfo} selectedAccount - The resolved account info of the selected sender.
+ * @property {AccountInfo} selectedAccount - The resolved account info of the selected sender.
  * @property {boolean} isMultisigSelected - Whether a multisig account is the selected sender.
  * @property {() => void} load - Fetches the multisig account list.
  * @property {() => void} reset - Resets the multisig account list state.

@@ -11,7 +11,7 @@ import {
 	StorageInterface,
 	WalletController
 } from 'wallet-common-core';
-import { Api, TransferModule, sdk as nemWalletSdk } from 'wallet-common-nem';
+import { Api, MultisigModule, TransferModule, sdk as nemWalletSdk } from 'wallet-common-nem';
 
 /** @typedef {import('@/app/types/Wallet').MainWalletController} MainWalletController */
 
@@ -29,6 +29,7 @@ const modules = [
 	new MarketModule({
 		marketApi: nemNetworkApi.market
 	}),
+	new MultisigModule(),
 	new TransferModule(),
 	new LocalizationModule()
 ];

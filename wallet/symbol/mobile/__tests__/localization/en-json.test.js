@@ -8,14 +8,18 @@ import path from 'path';
 const LOCALE_FILE_PATH = path.join(__dirname, '../../src/main/localization/locales/en.json');
 const BRANDS_DIRECTORY = path.join(__dirname, '../../src/brands');
 
-// Each brand's own screens folder
-const brandScreensDirectories = fs.readdirSync(BRANDS_DIRECTORY, { withFileTypes: true })
+// Each brand's own folder with the given name
+const getBrandDirectories = folderName => fs.readdirSync(BRANDS_DIRECTORY, { withFileTypes: true })
 	.filter(entry => entry.isDirectory())
-	.map(entry => path.join(BRANDS_DIRECTORY, entry.name, 'screens'))
+	.map(entry => path.join(BRANDS_DIRECTORY, entry.name, folderName))
 	.filter(directory => fs.existsSync(directory));
 
-const SCREENS_DIRECTORIES = [path.join(__dirname, '../../src/main/screens'), ...brandScreensDirectories];
-const COMPONENT_DIRECTORIES = [path.join(__dirname, '../../src/main/components'), path.join(__dirname, '../../src/main/app/components')];
+const SCREENS_DIRECTORIES = [path.join(__dirname, '../../src/main/screens'), ...getBrandDirectories('screens')];
+const COMPONENT_DIRECTORIES = [
+	path.join(__dirname, '../../src/main/components'),
+	path.join(__dirname, '../../src/main/app/components'),
+	...getBrandDirectories('components')
+];
 
 // Element vocabulary (guideline "Elements")
 

@@ -5,6 +5,11 @@
  * @type {RequiredModule[]}
  */
 export const requiredComponents = [
+	{
+		path: 'components/FeeSelector',
+		exportName: 'FeeSelector',
+		typeName: 'FeeSelectorProps'
+	},
 	{ 
 		path: 'screens/home/components/AccountCardWidget', 
 		exportName: 'AccountCardWidget', 

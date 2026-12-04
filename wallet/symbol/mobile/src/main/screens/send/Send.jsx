@@ -1,6 +1,5 @@
 import {
 	Checkbox,
-	FeeSelector,
 	InputAddress,
 	InputAmount,
 	SelectToken,
@@ -28,7 +27,8 @@ import {
 	filterActiveTokens,
 	getSelectedTokenPrice
 } from '@/app/screens/send/utils';
-import { formatAmountInput, validateRecipient } from '@/app/utils';
+import { calculateReservedFeeAmount, formatAmountInput, validateRecipient } from '@/app/utils';
+import { FeeSelector } from '@/brand/components/FeeSelector';
 import React, { useEffect, useMemo } from 'react';
 import Animated, { FadeInDown, FadeOut } from 'react-native-reanimated';
 
@@ -67,6 +67,7 @@ export const Send = props => {
 		options: senderOptions,
 		value: senderAddress,
 		changeValue: changeSenderAddress,
+		selectedAccount: senderAccountInfo,
 		isMultisigSelected: isMultisigTransfer,
 		load: loadSenderOptions,
 		reset: resetSenderOptions
@@ -159,9 +160,21 @@ export const Send = props => {
 	]);
 
 	// Display Data
+	const reservedFeeAmount = useMemo(() => {
+		if (!transactionFees || !senderAccountInfo)
+			return null;
+
+		return calculateReservedFeeAmount(
+			walletController.chainName,
+			transactionFees,
+			transactionSpeed,
+			networkProperties,
+			senderAccountInfo
+		);
+	}, [walletController.chainName, transactionFees, transactionSpeed, senderAccountInfo, networkProperties]);
 	const availableBalance = useMemo(
-		() => calculateTokenAvailableBalance(selectedToken, nativeTokenId, transactionFees, transactionSpeed),
-		[selectedToken, nativeTokenId, transactionFees, transactionSpeed]
+		() => calculateTokenAvailableBalance(selectedToken, nativeTokenId, reservedFeeAmount),
+		[selectedToken, nativeTokenId, reservedFeeAmount]
 	);
 
 	const tokenPrice = getSelectedTokenPrice(selectedTokenId, nativeTokenId, price);
@@ -269,6 +282,7 @@ export const Send = props => {
 								value={transactionSpeed}
 								feeTiers={transactionFees}
 								ticker={ticker}
+								networkProperties={networkProperties}
 								onChange={changeTransactionSpeed}
 							/>
 						</Animated.View>

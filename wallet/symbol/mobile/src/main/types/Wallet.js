@@ -5,6 +5,7 @@
 /** @typedef {import('wallet-common-symbol').HarvestingModule} HarvestingModule */
 /** @typedef {import('wallet-common-symbol').MosaicModule} MosaicModule */
 /** @typedef {import('wallet-common-symbol').MultisigModule} SymbolMultisigModule */
+/** @typedef {import('wallet-common-nem').MultisigModule} NemMultisigModule */
 /** @typedef {import('wallet-common-symbol').TransferModule} SymbolTransferModule */
 /** @typedef {import('wallet-common-ethereum').TransferModule} EthereumTransferModule */
 /** @typedef {import('wallet-common-symbol/src/types/Network').NetworkProperties} SymbolNetworkProperties */
@@ -20,7 +21,7 @@
  * @property {LocalizationModule} localization
  * @property {MarketModule} market
  * @property {MosaicModule} mosaic
- * @property {SymbolMultisigModule} multisig
+ * @property {SymbolMultisigModule|NemMultisigModule} multisig
  * @property {SymbolTransferModule} transfer
  */
 

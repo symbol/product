@@ -12,11 +12,11 @@ import {
 	validateMosaicDuration,
 	validateMosaicSupply
 } from './utils';
+import { FeeSelector } from '../../components/FeeSelector';
 import { SymbolRouter } from '../../router/SymbolRouter';
 import {
 	Checkbox,
 	Divider,
-	FeeSelector,
 	SelectTransactionSender,
 	Spacer,
 	Stack,

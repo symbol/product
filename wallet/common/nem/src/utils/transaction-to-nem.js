@@ -38,7 +38,7 @@ const textEncoder = new TextEncoder();
 const mapSignerPublicKey = signerPublicKey =>
 	signerPublicKey || '0000000000000000000000000000000000000000000000000000000000000000';
 
-const mapFee = fee => (fee?.token ? BigInt(relativeToAbsoluteAmount(fee.token.amount, fee.token.divisibility)) : 0n);
+const mapFee = fee => (fee?.token ? BigInt(relativeToAbsoluteAmount(fee.transactionFee, fee.token.divisibility)) : 0n);
 
 const mapDeadline = deadline => (deadline
 	? { timestamp: deadline.adjusted.timestamp, deadline: deadline.adjusted.deadline }
@@ -234,11 +234,15 @@ const cosignatureTransactionToNem = (transaction, config) => {
 
 const multisigTransactionToNem = (transaction, config) => {
 	const { networkIdentifier } = config.networkProperties;
-	const nemInnerTransaction = transactionToNem(transaction.innerTransaction, config);
+	const { fee, innerTransaction } = transaction;
+	const nemInnerTransaction = transactionToNem(
+		{ ...innerTransaction, fee: { ...fee, transactionFee: fee.innerTransactionFee } },
+		config
+	);
 	const descriptor = {
 		type: 'multisig_transaction_v1',
 		signerPublicKey: mapSignerPublicKey(transaction.signerPublicKey),
-		fee: mapFee(transaction.fee),
+		fee: mapFee(fee),
 		...mapDeadline(transaction.deadline),
 		innerTransaction: TransactionFactory.toNonVerifiableTransaction(nemInnerTransaction)
 	};
