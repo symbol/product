@@ -5,7 +5,6 @@ export const namespaceListResponse = [
 		aliasType: 'none',
 		expirationHeight: 0,
 		id: 'A95F1F8A96159516',
-		name: 'A95F1F8A96159516',
 		namespaceLevels: [
 			{
 				name: 'symbol',
@@ -18,7 +17,6 @@ export const namespaceListResponse = [
 		registeredHeight: 1,
 		registeredTimestamp: '2022-10-31 21:07:47',
 		registrationType: 'root',
-		rootNamespace: 'symbol',
 		subNamespaceCount: 1
 	},
 	{
@@ -27,7 +25,6 @@ export const namespaceListResponse = [
 		aliasType: 'mosaic',
 		expirationHeight: 5194037,
 		id: 'AAD57A7B49E88E51',
-		name: 'AAD57A7B49E88E51',
 		namespaceLevels: [
 			{
 				name: 'pasomi',
@@ -45,7 +42,6 @@ export const namespaceListResponse = [
 		registeredHeight: 6357,
 		registeredTimestamp: '2022-11-05 05:35:39',
 		registrationType: 'child',
-		rootNamespace: 'pasomi',
 		subNamespaceCount: 0
 	},
 	{
@@ -54,7 +50,6 @@ export const namespaceListResponse = [
 		aliasType: 'address',
 		expirationHeight: 5194037,
 		id: 'C440B80BCE158950',
-		name: 'C440B80BCE158950',
 		namespaceLevels: [
 			{
 				name: 'pasomi',
@@ -67,7 +62,6 @@ export const namespaceListResponse = [
 		registeredHeight: 6357,
 		registeredTimestamp: '2022-11-05 05:35:39',
 		registrationType: 'root',
-		rootNamespace: 'pasomi',
 		subNamespaceCount: 3
 	}
 ];
