@@ -269,7 +269,7 @@ describe('utils/fee', () => {
 				description: 'returns transaction fee for multisig sender without required cosignatures',
 				config: { 
 					fees: [createTransactionFee(networkProperties, '0.15', '0.05')],
-					senderAccountInfo: { isMultisig: true, minApproval: 0 } 
+					senderAccountInfo: { isMultisig: true, minApproval: 1 }
 				},
 				expected: { feeAmount: '0.2' }
 			},

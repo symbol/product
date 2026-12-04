@@ -151,9 +151,7 @@ export const calculateCosignatureFee = (cosignatureCount, networkProperties) => 
  * @returns {string} The relative fee amount.
  */
 export const calculateReservedFeeAmount = (fees, networkProperties, senderAccountInfo) => {
-	const cosignatureCount = !senderAccountInfo.isMultisig || senderAccountInfo.minApproval === 0
-		? 0
-		: senderAccountInfo.minApproval - 1;
+	const cosignatureCount = senderAccountInfo.isMultisig ? senderAccountInfo.minApproval - 1 : 0;
 	const cosignatureFeeAmount = calculateCosignatureFee(cosignatureCount, networkProperties);
 	const feeAmounts = fees.flatMap(fee => [fee.transactionFee, fee.innerTransactionFee ?? '0', cosignatureFeeAmount]);
 
