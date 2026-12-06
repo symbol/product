@@ -1,8 +1,14 @@
+import {
+	accountInfoResponse,
+	mainAccountInfoResponse,
+	remoteAccountInfoResponse
+} from '../../../../__fixtures__/api/symbol/account-info';
 import { accountListResponse } from '../../../../__fixtures__/api/symbol/account-list';
+import { accountInfo, mainAccountInfo, remoteAccountInfo } from '../../../../__fixtures__/local/symbol/account-info';
 import { accountList } from '../../../../__fixtures__/local/symbol/account-list';
 import { runApiRequestTests, runApiResultTests } from '../../../test-utils/api';
 import * as utils from '@/app/utils/server';
-import { fetchAccountPage } from '@/app/variants/symbol/api/accounts';
+import { fetchAccountInfo, fetchAccountInfoByPublicKey, fetchAccountPage } from '@/app/variants/symbol/api/accounts';
 
 // Mocks
 
@@ -23,6 +29,67 @@ const mosaicId = '3B1EE79644348F2A';
 // Tests
 
 describe('variants/symbol/api/accounts', () => {
+	describe.each([
+		['fetchAccountInfo', fetchAccountInfo, 'address'],
+		['fetchAccountInfoByPublicKey', fetchAccountInfoByPublicKey, 'publicKey']
+	])('%s', (name, fetchInfo, parameter) => {
+		describe('request', () => {
+			const requestCases = [
+				{
+					description: `requests the account using only the ${parameter} parameter`,
+					config: { params: accountInfoResponse[parameter] },
+					expected: { url: `https://explorer.backend/account?${parameter}=${accountInfoResponse[parameter]}` }
+				}
+			];
+
+			runApiRequestTests({
+				functionToTest: fetchInfo,
+				response: accountInfoResponse,
+				cases: requestCases
+			});
+		});
+
+		describe('result', () => {
+			const resultCases = [
+				{
+					description: 'maps an unlinked account with no linked or main address',
+					config: { params: accountInfoResponse[parameter], response: accountInfoResponse },
+					expected: { result: accountInfo }
+				},
+				{
+					description: 'maps a main account linked key to its linked address',
+					config: { params: mainAccountInfoResponse[parameter], response: mainAccountInfoResponse },
+					expected: { result: mainAccountInfo }
+				},
+				{
+					description: 'maps a remote account linked key to its main address',
+					config: { params: remoteAccountInfoResponse[parameter], response: remoteAccountInfoResponse },
+					expected: { result: remoteAccountInfo }
+				},
+				{
+					description: 'converts nonzero importance to a percentage',
+					config: {
+						params: accountInfoResponse[parameter],
+						response: { ...accountInfoResponse, importance: 0.0125 }
+					},
+					expected: { result: { ...accountInfo, importance: 1.25 } }
+				},
+				{
+					description: 'returns null when REST responds with 400',
+					config: { params: accountInfoResponse[parameter], error: { response: { data: { status: 400 } } } },
+					expected: { result: null }
+				},
+				{
+					description: 'returns null when REST responds with 404',
+					config: { params: accountInfoResponse[parameter], error: { response: { data: { status: 404 } } } },
+					expected: { result: null }
+				}
+			];
+
+			runApiResultTests({ functionToTest: fetchInfo, cases: resultCases });
+		});
+	});
+
 	describe('fetchAccountPage', () => {
 		describe('request', () => {
 			const requestCases = [
