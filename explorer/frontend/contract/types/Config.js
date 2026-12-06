@@ -3,7 +3,8 @@
 /**
  * Account info page config.
  * @typedef {object} AccountInfoPageConfig
- * @property {boolean} isEmptyBlockFilterVisible - Whether the empty block filter is shown in the harvested blocks section.
+ * @property {boolean} isEmptyBlockFilterVisible - Whether the harvested blocks section shows the empty block filter.
+ * @property {boolean} isVestedBalanceVisible - Whether the account section shows the vested balance.
  */
 
 /**
