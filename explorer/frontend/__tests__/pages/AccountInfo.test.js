@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom';
 import { cosignatoryAccount, harvestingAccount, multisigAccount, remoteAccount } from '../../__fixtures__/local/account';
 import { accountHarvestedBlockList } from '../../__fixtures__/local/account-harvested-block-list';
+import { accountInfo as symbolAccountInfo } from '../../__fixtures__/local/symbol/account-info';
 import { accountTransactionListConfirmed } from '../../__fixtures__/local/transaction-list-confirmed';
 import {
 	clearFilterChip,
@@ -65,6 +66,7 @@ const SCREEN_TEXT = {
 	fieldMinCosignatories: 'field_minCosignatories',
 	fieldAccountCosignatories: 'field_accountCosignatories',
 	fieldCosignatoryOf: 'field_cosignatoryOf',
+	fieldVestedBalance: 'field_vestedBalance',
 	messageNoLinkedKeys: 'message_noLinkedKeys',
 	noDescription: 'No description',
 	filterHideEmptyBlocks: 'filter_hideEmptyBlocks',
@@ -162,6 +164,18 @@ describe('AccountInfo', () => {
 						textOccurrences: { [cosignatoryAccount.balance]: 2 },
 						asyncTexts: [balanceInUserCurrencyText]
 					}
+				},
+				{
+					description: 'renders the vested balance for NEM accounts',
+					variants: ['nem'],
+					config: { accountInfo: { ...cosignatoryAccount, vestedBalance: 123 } },
+					expected: { texts: [SCREEN_TEXT.fieldVestedBalance, '123'] }
+				},
+				{
+					description: 'does not render the vested balance for Symbol accounts',
+					variants: ['symbol'],
+					config: { accountInfo: symbolAccountInfo },
+					expected: { hiddenTexts: [SCREEN_TEXT.fieldVestedBalance] }
 				},
 				{
 					description: 'renders the description when the description is present',
