@@ -144,6 +144,8 @@ class SortOrder(str, Enum):
 	DESC = 'DESC'
 
 
+AccountHarvestQuery = namedtuple('AccountHarvestQuery', ['address', 'limit', 'offset', 'sort', 'rewarded_only'])
+AccountHarvestRecord = namedtuple('AccountHarvestRecord', ['height', 'timestamp', 'amount'])
 TransactionQuery = namedtuple(
 	'TransactionQuery',
 	['limit', 'offset', 'height', 'transaction_types', 'address', 'signer_public_key', 'recipient_address',
@@ -564,6 +566,47 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 					return None
 
 				return self._fetch_account_record(cursor, account_row, sync_state['finalized_epoch'])
+
+	def get_account_harvests(self, query):
+		"""Gets a page of per-block harvest rewards from one repeatable-read snapshot."""
+
+		with self.connection() as connection:
+			with connection.cursor() as cursor:
+				self._start_read_transaction(cursor)
+				sync_state = self._fetch_sync_state(cursor)
+				readable_height = try_get_readable_height(sync_state)
+				if readable_height is None:
+					raise SymbolDataUnavailable('Symbol account harvest data is unavailable: sync state is unreadable')
+
+				# Reject unsafe pages before OFFSET can be applied to a truncated range.
+				if _is_generic_page_range_unavailable(sync_state):
+					raise SymbolDataUnavailable('Symbol account harvest data is unavailable: unbounded account harvest query range is unsafe')
+
+				sort = query.sort.value
+				reward_condition = 'HAVING SUM(receipts.amount) > 0' if query.rewarded_only else ''
+				cursor.execute(
+					f'''
+					SELECT page.height, blocks.timestamp, page.amount
+					FROM (
+						SELECT receipts.height, SUM(receipts.amount)::bigint AS amount
+						FROM symbol_receipts AS receipts
+						WHERE receipts.target_address = %s
+							AND receipts.receipt_type = 'harvestFee'::symbol_receipt_type
+							AND receipts.height <= %s
+						GROUP BY receipts.height
+						{reward_condition}
+						ORDER BY receipts.height {sort}
+						LIMIT %s OFFSET %s
+					) AS page
+					JOIN symbol_blocks AS blocks ON blocks.height = page.height
+					ORDER BY page.height {sort}
+					''',
+					(query.address, sync_state['last_synced_height'], query.limit, query.offset))
+				results = [AccountHarvestRecord(*row) for row in cursor.fetchall()]
+				if any(record.height > readable_height for record in results):
+					raise SymbolDataUnavailable('Symbol account harvest data is unavailable: returned harvest row is above the readable height')
+
+				return results
 
 	# Named snapshot and enrichment values keep transaction ownership explicit in one method.
 	def get_account_list(self, query, max_age_seconds, harvesting_active_window_days):  # pylint: disable=too-many-locals

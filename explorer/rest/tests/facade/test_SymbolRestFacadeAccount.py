@@ -1,3 +1,4 @@
+from datetime import datetime
 from decimal import Decimal
 from unittest import TestCase
 
@@ -6,7 +7,14 @@ from common.symbol.NodeConfiguration import SymbolNodeConfiguration
 from flask import Flask
 from symbolchain.symbol.Network import Network
 
-from rest.db.SymbolDatabase import AccountListRecord, AccountRecord, AccountStatisticsRecord
+from rest.db.SymbolDatabase import (
+	AccountHarvestQuery,
+	AccountHarvestRecord,
+	AccountListRecord,
+	AccountRecord,
+	AccountStatisticsRecord,
+	SortOrder
+)
 from rest.facade.SymbolRestFacade import SymbolRestFacade
 from rest.model.symbol.HarvestingBalanceRange import HarvestingBalanceRange
 from rest.routes.symbol import setup_symbol_routes
@@ -44,6 +52,8 @@ class RecordingAccountDatabase:
 			None, 'main', 0, '72C0212E67A08BCE', (), ())
 		self.account_statistics_query = None
 		self.account_statistics_record = AccountStatisticsRecord(1, 1, 1, 1, Decimal('1'), ())
+		self.account_harvest_queries = []
+		self.account_harvest_records = ()
 
 	def try_get_account(self, address, public_key):
 		self.account_query = (address, public_key)
@@ -58,8 +68,38 @@ class RecordingAccountDatabase:
 		self.account_statistics_query = (max_age_seconds, harvesting_active_window_days, harvesting_balance_range)
 		return self.account_statistics_record
 
+	def get_account_harvests(self, query):
+		self.account_harvest_queries.append(query)
+		return self.account_harvest_records
+
 
 class SymbolRestFacadeAccountTest(TestCase):
+	def test_get_account_harvests_forwards_query_and_formats_records_in_database_order(self):
+		# Arrange:
+		database = RecordingAccountDatabase()
+		database.account_harvest_records = (
+			AccountHarvestRecord(30, datetime(2026, 6, 1, 12, 0, 30), 345),
+			AccountHarvestRecord(10, datetime(2026, 6, 1, 12, 0, 10), 100),
+			AccountHarvestRecord(20, datetime(2026, 6, 1, 12, 0, 20), 250))
+		query = AccountHarvestQuery(bytes.fromhex('98FD35818960C7B18B72F49A5598FA9F712A354DB33EDE57'), 3, 2, SortOrder.DESC, True)
+		facade = SymbolRestFacade(
+			database,
+			SymbolNodeConfiguration.from_url('http://node.test:3000'),
+			NativeMosaicInfo('72C0212E67A08BCE', 2),
+			Network.TESTNET)
+
+		# Act:
+		result = facade.get_account_harvests(query)
+
+		# Assert:
+		self.assertEqual(1, len(database.account_harvest_queries))
+		self.assertIs(query, database.account_harvest_queries[0])
+		self.assertEqual([
+			{'height': 30, 'timestamp': '2026-06-01 12:00:30', 'amount': 3.45, 'type': 'harvesting'},
+			{'height': 10, 'timestamp': '2026-06-01 12:00:10', 'amount': 1.0, 'type': 'harvesting'},
+			{'height': 20, 'timestamp': '2026-06-01 12:00:20', 'amount': 2.5, 'type': 'harvesting'}
+		], result)
+
 	def test_get_account_statistics_passes_refresh_settings_to_database(self):
 		# Arrange:
 		database = RecordingAccountDatabase()

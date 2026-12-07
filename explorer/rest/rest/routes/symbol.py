@@ -16,6 +16,7 @@ from symbollightapi.model.Exceptions import NodeException
 from zenlog import log
 
 from rest.db.SymbolDatabase import (
+	AccountHarvestQuery,
 	AccountListQuery,
 	AccountSortField,
 	MetadataQuery,
@@ -61,6 +62,7 @@ RECEIPT_MAX_OFFSET = 100000
 TRANSACTION_MAX_OFFSET = 100000
 ACCOUNT_LIST_QUERY_PARAMETERS = frozenset(['limit', 'offset', 'sort_field', 'sort_order', 'mosaic_id', 'is_harvesting'])
 ACCOUNT_LIST_MAX_OFFSET = 100000
+ACCOUNT_HARVEST_QUERY_PARAMETERS = frozenset(['address', 'limit', 'offset', 'sort', 'rewardedOnly'])
 METADATA_QUERY_PARAMETERS = frozenset(['limit', 'offset'])
 ACCOUNT_METADATA_QUERY_PARAMETERS = METADATA_QUERY_PARAMETERS | {'metadataType'}
 METADATA_TYPES = ('account', 'mosaic', 'namespace')
@@ -364,6 +366,22 @@ def _setup_symbol_account_routes(app, symbol_api_facade, run_symbol_query):
 		error, result = run_symbol_query(
 			symbol_api_facade.get_account_statistics,
 			'Failed to get Symbol account statistics')
+		if error:
+			return error
+
+		return jsonify(result)
+
+	@app.route('/api/symbol/account/harvests')
+	def api_get_symbol_account_harvests():
+		try:
+			_validate_allowed_query_parameters(ACCOUNT_HARVEST_QUERY_PARAMETERS)
+			query = _parse_account_harvest_query(symbol_api_facade.network)
+		except ValueError as error:
+			abort(400, error)
+
+		error, result = run_symbol_query(
+			lambda: symbol_api_facade.get_account_harvests(query),
+			'Failed to get Symbol account harvests')
 		if error:
 			return error
 
@@ -700,6 +718,22 @@ def _parse_receipt_query(height=None):
 		included_receipt_types=tuple(RECEIPT_TYPE_LABELS[value] for value in included_receipt_types),
 		target_address=_parse_address('targetAddress'),
 		sender_address=_parse_address('senderAddress'))
+
+
+def _parse_account_harvest_query(network):
+	address_value = _get_scalar_parameter('address')
+	if not address_value:
+		raise ValueError('Address is required')
+
+	address = _parse_account_address(address_value, network)
+	limit = _parse_bounded_integer('limit', _get_scalar_parameter('limit', '10'), 1, 100)
+	offset = _parse_bounded_integer('offset', _get_scalar_parameter('offset', '0'), 0, RECEIPT_MAX_OFFSET)
+	sort = _get_scalar_parameter('sort', 'DESC').upper()
+	if sort not in ('ASC', 'DESC'):
+		raise ValueError('Sort must be either ASC or DESC')
+
+	is_rewarded_only = _parse_boolean('rewardedOnly', _get_scalar_parameter('rewardedOnly'))
+	return AccountHarvestQuery(address, limit, offset, SortOrder(sort), is_rewarded_only)
 
 
 def _parse_account_list_query(native_mosaic_id):
