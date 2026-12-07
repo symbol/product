@@ -1,3 +1,4 @@
+# pylint: disable=too-many-lines  # Keep the Symbol route groups together with explicit error returns.
 import configparser
 import re
 from datetime import date, datetime, timezone
@@ -411,15 +412,25 @@ def _setup_symbol_node_routes(app, symbol_api_facade, run_symbol_query):
 	def api_get_symbol_nodes():
 		_validate_allowed_query_parameters(NODE_QUERY_PARAMETERS)
 
-		error, result = run_symbol_query(symbol_api_facade.get_nodes, 'Failed to get Symbol nodes')
-		return error if error else jsonify(result)
+		error, result = run_symbol_query(
+			symbol_api_facade.get_nodes,
+			'Failed to get Symbol nodes')
+		if error:
+			return error
+
+		return jsonify(result)
 
 	@app.route('/api/symbol/node/statistics')
 	def api_get_symbol_node_statistics():
 		_validate_allowed_query_parameters(NODE_QUERY_PARAMETERS)
 
-		error, result = run_symbol_query(symbol_api_facade.get_node_statistics, 'Failed to get Symbol node statistics')
-		return error if error else jsonify(result)
+		error, result = run_symbol_query(
+			symbol_api_facade.get_node_statistics,
+			'Failed to get Symbol node statistics')
+		if error:
+			return error
+
+		return jsonify(result)
 
 	@app.route('/api/symbol/node/<main_public_key>')
 	def api_get_symbol_node(main_public_key):

@@ -1,4 +1,4 @@
-from rest.model.symbol.format import to_hex
+from rest.model.symbol.format import to_hex, to_hex_or_none
 
 
 class SymbolNodeView:
@@ -13,7 +13,7 @@ class SymbolNodeView:
 		record = self.record
 		return {
 			'mainPublicKey': to_hex(record.main_public_key),
-			'nodePublicKey': None if record.node_public_key is None else to_hex(record.node_public_key),
+			'nodePublicKey': to_hex_or_none(record.node_public_key),
 			'endpoint': record.endpoint,
 			'name': record.name,
 			'version': record.version,
