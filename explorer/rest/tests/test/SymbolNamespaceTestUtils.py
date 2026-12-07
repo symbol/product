@@ -65,9 +65,7 @@ def expected_symbol_namespace_child_dto(root_id, child_id, owner, alias_mosaic_i
 	"""Returns an independently hardcoded expected child namespace DTO."""
 	return {
 		'id': child_id,
-		'name': child_id,
 		'namespaceName': 'foo.bar',
-		'rootNamespace': 'foo',
 		'namespaceLevels': [
 			{'name': 'foo', 'namespaceId': root_id, 'parentId': None},
 			{'name': 'bar', 'namespaceId': child_id, 'parentId': root_id}],
