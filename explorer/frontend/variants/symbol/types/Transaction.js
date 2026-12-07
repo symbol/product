@@ -9,7 +9,7 @@
  * @typedef {object} TransactionListItem
  * @property {string} type - The transaction type.
  * @property {string} group - The transaction group.
- * @property {string} hash - The transaction hash. An embedded transaction has the hash of its aggregate.
+ * @property {string} hash - The transaction hash.
  * @property {string|null} timestamp - Timestamp the transaction is confirmed, null when the transaction is not confirmed.
  * @property {string} signer - The address of the transaction signer.
  * @property {string} sender - The sender address.
@@ -18,7 +18,7 @@
  * @property {'incoming'|'outgoing'|null} direction - The transaction direction for the requested account,
  * null when the account is not the sender or the recipient.
  * @property {number|null} height - The block height the transaction is included in, null when the transaction is not confirmed.
- * @property {number|null} fee - The transaction fee charged by the network, null for an embedded or unconfirmed transaction.
+ * @property {number|null} fee - The transaction fee charged by the network, null for an unconfirmed transaction.
  * @property {number} amount - The transferred native mosaic amount.
  * @property {Mosaic[]} value - The transaction mosaics.
  */
@@ -62,8 +62,7 @@
  * @property {string|null} recipient - The recipient address, null when the transaction has no recipient.
  * @property {number|null} height - The block height the transaction is included in, null when the transaction is not confirmed.
  * @property {string} signature - The transaction signature.
- * @property {number} fee - The transaction fee. Represents the maximum declared fee before transaction confirmation
- * or the actual network charge after confirmation.
+ * @property {number|null} fee - The transaction fee.
  * @property {number} amount - The transferred native mosaic amount.
  * @property {Mosaic[]} value - The transaction mosaics.
  * @property {TransactionBodyItem[]} body - The body items, one for the transaction or one for each embedded transaction.

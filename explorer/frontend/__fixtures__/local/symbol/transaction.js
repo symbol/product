@@ -435,13 +435,7 @@ export const mosaicDefinitionConfirmedTransaction = {
 	signature: '42C6B91B4A914D836D31FA29242E4C28A55D3092CE24469D9BE80D9B708ED7AEA97EA8D4963F7E033F2BD2B85C9E0D3927BC028403A9ED17F831E7510B54CD0A',
 	fee: 0.015,
 	amount: 0,
-	value: [
-		{
-			amount: 0,
-			id: '406FE5941F06BCBE',
-			name: '406FE5941F06BCBE'
-		}
-	],
+	value: [],
 	body: [
 		{
 			type: 'MOSAIC_DEFINITION',
@@ -476,13 +470,7 @@ export const mosaicSupplyChangeConfirmedTransaction = {
 	signature: '0FB62E80FA17676314FB2ACE3C1C018B8135A5334BC6537206D145028B35AE6C7C36BF26E9118EB3D863E426B8549798C68B4DCEF88EFFF07C6749B63018ED0D',
 	fee: 0.0145,
 	amount: 0,
-	value: [
-		{
-			amount: 1000000,
-			id: '406FE5941F06BCBE',
-			name: '406FE5941F06BCBE'
-		}
-	],
+	value: [],
 	body: [
 		{
 			type: 'MOSAIC_SUPPLY_CHANGE',
@@ -511,13 +499,7 @@ export const mosaicSupplyDecreaseConfirmedTransaction = {
 	signature: '0FB62E80FA17676314FB2ACE3C1C018B8135A5334BC6537206D145028B35AE6C7C36BF26E9118EB3D863E426B8549798C68B4DCEF88EFFF07C6749B63018ED0D',
 	fee: 0.0145,
 	amount: 0,
-	value: [
-		{
-			amount: 1000000,
-			id: '406FE5941F06BCBE',
-			name: '406FE5941F06BCBE'
-		}
-	],
+	value: [],
 	body: [
 		{
 			type: 'MOSAIC_SUPPLY_CHANGE',
@@ -546,13 +528,7 @@ export const mosaicSupplyRevocationConfirmedTransaction = {
 	signature: '41D2A77EA54AB5B3B4EBED863D1DDC24B7966187E8026D66175610453C97A5332F732DB9D5EDDF5A21BB72BF40603F8DD41055F292B081D9B7A0A4859D462305',
 	fee: 0.02772,
 	amount: 0,
-	value: [
-		{
-			amount: 1,
-			id: '45C9281AB204E3B9',
-			name: '45C9281AB204E3B9'
-		}
-	],
+	value: [],
 	body: [
 		{
 			type: 'MOSAIC_SUPPLY_REVOCATION',
@@ -610,13 +586,7 @@ export const hashLockConfirmedTransaction = {
 	signature: 'F93F567A9D49168EC9F2C4E7540B42079C1AD6122A8CC534638B01D6B511E33F2917B650E27292032120E815C793957E69F3B293EFA60E24930EF24D4392BC02',
 	fee: 0.0276,
 	amount: 0,
-	value: [
-		{
-			amount: 10,
-			id: '72C0212E67A08BCE',
-			name: 'symbol.xym'
-		}
-	],
+	value: [],
 	body: [
 		{
 			type: 'HASH_LOCK',
@@ -652,13 +622,7 @@ export const secretLockConfirmedTransaction = {
 	signature: '23073941438311410F0EC4FEFAEECDE21C79A435037DF069AD2FBB907E405E3CD52D7449DBAD8256DA75D3769D7A80853F813F10E1453575CF5AFD52AC748008',
 	fee: 0.0209,
 	amount: 0,
-	value: [
-		{
-			amount: 7,
-			id: '72C0212E67A08BCE',
-			name: 'symbol.xym'
-		}
-	],
+	value: [],
 	body: [
 		{
 			type: 'SECRET_LOCK',
@@ -910,13 +874,7 @@ export const mosaicAddressRestrictionConfirmedTransaction = {
 	signature: 'FA12DF9B3048D58765B492688C02E81687855DC262C64D508F2000D736B8A6D9FE279CC0751683F6FA5BDA21394D1D87B9AE2587724F5A12713FF1EEA193B304',
 	fee: 0.0184,
 	amount: 0,
-	value: [
-		{
-			amount: 0,
-			id: '743856D441B7A239',
-			name: '743856D441B7A239'
-		}
-	],
+	value: [],
 	body: [
 		{
 			type: 'MOSAIC_ADDRESS_RESTRICTION',
@@ -949,13 +907,7 @@ export const mosaicGlobalRestrictionConfirmedTransaction = {
 	signature: '80B4CB5B48A41626EFAF79DEB3531123EE0BE399D87CF7E1D3D9E74EB12A85E42C4528AB0DEFA110293F6B6FDADEE413FE3B54B6AE888202A1C01422DEE18707',
 	fee: 0.017,
 	amount: 0,
-	value: [
-		{
-			amount: 0,
-			id: '743856D441B7A239',
-			name: '743856D441B7A239'
-		}
-	],
+	value: [],
 	body: [
 		{
 			type: 'MOSAIC_GLOBAL_RESTRICTION',
@@ -990,13 +942,7 @@ export const mosaicGlobalRestrictionWithReferenceConfirmedTransaction = {
 	signature: '80B4CB5B48A41626EFAF79DEB3531123EE0BE399D87CF7E1D3D9E74EB12A85E42C4528AB0DEFA110293F6B6FDADEE413FE3B54B6AE888202A1C01422DEE18707',
 	fee: 0.017,
 	amount: 0,
-	value: [
-		{
-			amount: 0,
-			id: '743856D441B7A239',
-			name: '743856D441B7A239'
-		}
-	],
+	value: [],
 	body: [
 		{
 			type: 'MOSAIC_GLOBAL_RESTRICTION',
@@ -1356,9 +1302,15 @@ export const transferUnconfirmedTransaction = {
 	recipient: 'TDLFTRT76CQ4PWO4CQGEGC3ML2MZQ7TN2H6EVTI',
 	height: null,
 	signature: '75014F7352D8898D032FE5AF6088C454BE320C632520830AA15FC7330AF0B8921723195F32FCF110632B12810CBDE61A6C7314A0F113DBB620CA8A171CD4C200',
-	fee: 0.5,
-	amount: 0,
-	value: [],
+	fee: null,
+	amount: 20.601464,
+	value: [
+		{
+			amount: 20.601464,
+			id: '72C0212E67A08BCE',
+			name: '72C0212E67A08BCE'
+		}
+	],
 	body: [
 		{
 			type: 'TRANSFER',

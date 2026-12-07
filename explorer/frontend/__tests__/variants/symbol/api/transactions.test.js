@@ -34,6 +34,7 @@ import {
 	votingKeyLinkConfirmedTransactionResponse
 } from '../../../../__fixtures__/api/symbol/transaction-info';
 import {
+	hashLockConfirmedListItemResponse,
 	transactionListConfirmedResponse,
 	transferConfirmedListItemResponse
 } from '../../../../__fixtures__/api/symbol/transaction-list-confirmed';
@@ -73,7 +74,11 @@ import {
 	transferUnconfirmedTransaction,
 	votingKeyLinkConfirmedTransaction
 } from '../../../../__fixtures__/local/symbol/transaction';
-import { transactionListConfirmed, transferConfirmedListItem } from '../../../../__fixtures__/local/symbol/transaction-list-confirmed';
+import {
+	hashLockConfirmedListItem,
+	transactionListConfirmed,
+	transferConfirmedListItem
+} from '../../../../__fixtures__/local/symbol/transaction-list-confirmed';
 import {
 	aggregateCompleteUnconfirmedListItem,
 	transactionListUnconfirmed
@@ -109,6 +114,11 @@ const nativeMosaicId = '72C0212E67A08BCE';
 const blockHeight = 3912970;
 const senderAddress = transferConfirmedTransaction.sender;
 const recipientAddress = transferConfirmedTransaction.recipient;
+const customMosaic = {
+	amount: 100,
+	id: '4EB0A0590FF41C2D',
+	name: '4EB0A0590FF41C2D'
+};
 const error400Response = {
 	response: {
 		data: {
@@ -177,14 +187,14 @@ describe('variants/symbol/api/transactions', () => {
 					expected: { url: `${firstPageURL}&senderAddress=${senderAddress}` }
 				},
 				{
-					description: 'requests the recipient address with embedded transactions when "to" is provided',
+					description: 'requests the recipient address when "to" is provided',
 					config: {
 						params: { to: recipientAddress }
 					},
-					expected: { url: `${firstPageURL}&recipientAddress=${recipientAddress}&embedded=true` }
+					expected: { url: `${firstPageURL}&recipientAddress=${recipientAddress}` }
 				},
 				{
-					description: 'requests the address as the recipient with embedded transactions when "address" and "from" are provided',
+					description: 'requests the address as the recipient when "address" and "from" are provided',
 					config: {
 						params: {
 							address: recipientAddress,
@@ -192,11 +202,11 @@ describe('variants/symbol/api/transactions', () => {
 						}
 					},
 					expected: {
-						url: `${firstPageURL}&senderAddress=${senderAddress}&recipientAddress=${recipientAddress}&embedded=true`
+						url: `${firstPageURL}&senderAddress=${senderAddress}&recipientAddress=${recipientAddress}`
 					}
 				},
 				{
-					description: 'requests the address as the sender with embedded transactions when "address" and "to" are provided',
+					description: 'requests the address as the sender when "address" and "to" are provided',
 					config: {
 						params: {
 							address: senderAddress,
@@ -204,22 +214,22 @@ describe('variants/symbol/api/transactions', () => {
 						}
 					},
 					expected: {
-						url: `${firstPageURL}&senderAddress=${senderAddress}&recipientAddress=${recipientAddress}&embedded=true`
+						url: `${firstPageURL}&senderAddress=${senderAddress}&recipientAddress=${recipientAddress}`
 					}
 				},
 				{
-					description: 'requests the transaction types with embedded transactions when "types" is provided',
+					description: 'requests the transaction types when "types" is provided',
 					config: {
 						params: { types: TRANSACTION_TYPE.TRANSFER }
 					},
-					expected: { url: `${firstPageURL}&transactionTypes=${TRANSACTION_TYPE.TRANSFER}&embedded=true` }
+					expected: { url: `${firstPageURL}&transactionTypes=${TRANSACTION_TYPE.TRANSFER}` }
 				},
 				{
-					description: 'requests the mosaic with embedded transactions when "mosaic" is provided',
+					description: 'requests the mosaic when "mosaic" is provided',
 					config: {
 						params: { mosaic: nativeMosaicId }
 					},
-					expected: { url: `${firstPageURL}&mosaic=${nativeMosaicId}&embedded=true` }
+					expected: { url: `${firstPageURL}&mosaic=${nativeMosaicId}` }
 				},
 				{
 					description: 'requests the block height when "height" is provided',
@@ -252,6 +262,49 @@ describe('variants/symbol/api/transactions', () => {
 					expected: {
 						result: {
 							data: transactionListConfirmed,
+							pageNumber: 1
+						}
+					}
+				},
+				{
+					description: 'maps the transfer mosaics without the message',
+					config: { response: [transferConfirmedListItemResponse] },
+					expected: {
+						result: {
+							data: [transferConfirmedListItem],
+							pageNumber: 1
+						}
+					}
+				},
+				{
+					description: 'maps no mosaics when the transaction is not a transfer',
+					config: { response: [hashLockConfirmedListItemResponse] },
+					expected: {
+						result: {
+							data: [hashLockConfirmedListItem],
+							pageNumber: 1
+						}
+					}
+				},
+				{
+					description: 'maps a zero amount when the transfer has no native mosaic',
+					config: {
+						response: [
+							{
+								...transferConfirmedListItemResponse,
+								value: [customMosaic]
+							}
+						]
+					},
+					expected: {
+						result: {
+							data: [
+								{
+									...transferConfirmedListItem,
+									amount: 0,
+									value: [customMosaic]
+								}
+							],
 							pageNumber: 1
 						}
 					}
@@ -345,8 +398,8 @@ describe('variants/symbol/api/transactions', () => {
 			const requestCases = [
 				{
 					description: 'requests the transaction by hash',
-					config: { params: transferConfirmedTransactionResponse.hash },
-					expected: { url: `${transactionURL}/${transferConfirmedTransactionResponse.hash}` }
+					config: { params: transferConfirmedTransactionResponse.transactionHash },
+					expected: { url: `${transactionURL}/${transferConfirmedTransactionResponse.transactionHash}` }
 				}
 			];
 
@@ -543,7 +596,7 @@ describe('variants/symbol/api/transactions', () => {
 				jest.spyOn(utils, 'makeRequest').mockRejectedValue(error503Response);
 
 				// Act & Assert:
-				await expect(fetchTransactionInfo(transferConfirmedTransactionResponse.hash)).rejects.toBe(error503Response);
+				await expect(fetchTransactionInfo(transferConfirmedTransactionResponse.transactionHash)).rejects.toBe(error503Response);
 			});
 		});
 	});

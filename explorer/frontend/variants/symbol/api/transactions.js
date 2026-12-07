@@ -25,13 +25,6 @@ const SUPPLY_CHANGE_ACTION = {
 	DECREASE: 'decrease'
 };
 
-// Filters that also match the embedded transactions.
-const embeddedTransactionFilterNames = [
-	'transactionTypes',
-	'recipientAddress',
-	'mosaic'
-];
-
 const accountStateChangeTransactionTypes = [TRANSACTION_TYPE.TRANSFER, TRANSACTION_TYPE.MOSAIC_SUPPLY_REVOCATION];
 
 /**
@@ -52,7 +45,8 @@ export const fetchTransactionPage = async searchParams => {
 	};
 	const transactionDTOs = await makeRequest(createSearchURL(createApiUrl('transactions'), searchCriteria));
 
-	return createPage(transactionDTOs, pageNumber, transactionDTO => transactionListItemFromDTO(transactionDTO, filter.address));
+	return createPage(transactionDTOs, pageNumber, transactionDTO =>
+		transactionListItemFromDTO(transactionDTO, SYMBOL_TRANSACTION_GROUP.CONFIRMED, filter.address));
 };
 
 /**
@@ -77,7 +71,8 @@ const fetchUnconfirmedTransactionPage = async (pageNumber, pageSize) => {
 	const offset = pageSize * (pageNumber - 1);
 	const pageTransactionDTOs = transactionDTOs.slice(offset, offset + pageSize);
 
-	return createPage(pageTransactionDTOs, pageNumber, unconfirmedTransactionListItemFromDTO);
+	return createPage(pageTransactionDTOs, pageNumber, transactionDTO =>
+		transactionListItemFromDTO(transactionDTO, SYMBOL_TRANSACTION_GROUP.UNCONFIRMED));
 };
 
 const isValueSet = value => value !== undefined && value !== null && value !== '';
@@ -103,8 +98,7 @@ const createAddressFilter = ({ address, from, to }) => {
 };
 
 /**
- * Creates the request filter from the search filter. Keeps only the supported filters with a value
- * and includes the embedded transactions when a filter can match them.
+ * Creates the request filter from the search filter. Keeps only the supported filters with a value.
  * @param {object} filter - Search filter.
  * @returns {object} The request filter.
  */
@@ -115,9 +109,6 @@ const createTransactionFilter = filter => {
 		mosaic: filter.mosaic,
 		height: filter.height
 	};
-
-	if (embeddedTransactionFilterNames.some(filterName => isValueSet(transactionFilter[filterName])))
-		transactionFilter.embedded = true;
 
 	return Object.fromEntries(Object.entries(transactionFilter).filter(([, value]) => isValueSet(value)));
 };
@@ -139,56 +130,40 @@ const getTransactionDirection = (sender, recipient, address) => {
 	return null;
 };
 
+const getTransactionMosaics = transactionDTO => {
+	if (transactionDTO.transactionType !== TRANSACTION_TYPE.TRANSFER)
+		return [];
+
+	return transactionDTO.value.filter(item => !item.message);
+};
+
+const getNativeMosaicAmount = mosaics => mosaics.find(mosaic => mosaic.id === config.PUBLIC_NATIVE_MOSAIC_ID)?.amount ?? 0;
+
 /**
- * Converts a transaction DTO to a transaction list item.
+ * Converts a transaction DTO to a transaction list item. Only a transfer carries mosaics.
  * @param {object} transactionDTO - The transaction DTO to convert.
+ * @param {string} group - The transaction group.
  * @param {string} [address] - The requested account address, used to derive the direction.
  * @returns {TransactionListItem} The transaction list item.
  */
-const transactionListItemFromDTO = (transactionDTO, address) => {
-	const { sender, recipient } = transactionDTO;
+const transactionListItemFromDTO = (transactionDTO, group, address) => {
+	const { fromAddress: sender, toAddress: recipient } = transactionDTO;
 	const direction = getTransactionDirection(sender, recipient, address);
+	const mosaics = getTransactionMosaics(transactionDTO);
 
 	return {
-		type: transactionDTO.type,
-		group: transactionDTO.group,
-		hash: transactionDTO.hash ?? transactionDTO.aggregateHash,
+		type: transactionDTO.transactionType,
+		group,
+		hash: transactionDTO.transactionHash,
 		timestamp: transactionDTO.timestamp,
-		signer: transactionDTO.signer,
+		signer: sender,
 		sender,
 		recipient,
 		account: direction === TRANSACTION_DIRECTION.OUTGOING ? recipient : sender,
 		direction,
-		height: transactionDTO.height,
-		fee: transactionDTO.fee,
-		amount: transactionDTO.amount,
-		value: transactionDTO.value
-	};
-};
-
-/**
- * Converts an unconfirmed transaction DTO to a transaction list item. Only a transfer carries mosaics.
- * @param {object} transactionDTO - The unconfirmed transaction DTO to convert.
- * @returns {TransactionListItem} The transaction list item.
- */
-const unconfirmedTransactionListItemFromDTO = transactionDTO => {
-	const isTransfer = transactionDTO.transactionType === TRANSACTION_TYPE.TRANSFER;
-	const mosaics = isTransfer ? transactionDTO.value.filter(item => !item.message) : [];
-	const nativeMosaic = mosaics.find(mosaic => mosaic.id === config.PUBLIC_NATIVE_MOSAIC_ID);
-
-	return {
-		type: transactionDTO.transactionType,
-		group: SYMBOL_TRANSACTION_GROUP.UNCONFIRMED,
-		hash: transactionDTO.transactionHash,
-		timestamp: transactionDTO.timestamp,
-		signer: transactionDTO.fromAddress,
-		sender: transactionDTO.fromAddress,
-		recipient: transactionDTO.toAddress,
-		account: transactionDTO.fromAddress,
-		direction: null,
 		height: transactionDTO.height || null,
 		fee: transactionDTO.fee,
-		amount: nativeMosaic?.amount ?? 0,
+		amount: getNativeMosaicAmount(mosaics),
 		value: mosaics
 	};
 };
@@ -199,27 +174,27 @@ const unconfirmedTransactionListItemFromDTO = transactionDTO => {
  * @returns {TransactionInfo} The transaction info object.
  */
 const transactionInfoFromDTO = transactionDTO => {
-	const { info, aggregate } = transactionDTO;
 	const body = transactionDTO.graphic.transactions.map(transactionBodyItemFromDTO);
+	const mosaics = getTransactionMosaics(transactionDTO);
 
 	return {
-		type: transactionDTO.type,
+		type: transactionDTO.transactionType,
 		group: transactionDTO.group,
-		hash: transactionDTO.hash,
-		timestamp: info.timestamp,
-		deadline: info.deadline,
-		signer: info.sender,
-		sender: info.sender,
-		recipient: info.recipient,
-		height: info.height,
-		signature: info.signature,
-		fee: info.fee ?? info.maxFee,
-		amount: info.amount ?? 0,
-		value: info.value ?? [],
+		hash: transactionDTO.transactionHash,
+		timestamp: transactionDTO.timestamp,
+		deadline: transactionDTO.deadline,
+		signer: transactionDTO.fromAddress,
+		sender: transactionDTO.fromAddress,
+		recipient: transactionDTO.toAddress,
+		height: transactionDTO.height || null,
+		signature: transactionDTO.signature,
+		fee: transactionDTO.fee,
+		amount: getNativeMosaicAmount(mosaics),
+		value: mosaics,
 		body,
-		size: info.size,
+		size: transactionDTO.size,
 		version: transactionDTO.version,
-		signatures: aggregate?.cosignatures ?? [],
+		signatures: transactionDTO.cosignatures ?? [],
 		accountStateChange: createAccountStateChange(body)
 	};
 };
