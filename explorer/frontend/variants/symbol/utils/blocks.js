@@ -1,10 +1,6 @@
 import { BLOCK_STATUS } from '@/app/constants';
 
-/**
- * @typedef ChainStatus
- * @property {number} height - the current chain height.
- * @property {number|null} finalizedHeight - the finalized height.
- */
+/** @typedef {import('../types/Block').ChainStatus} ChainStatus */
 
 /**
  * Resolves a block's finality status. A Symbol block is finalized once its height is at or below the
