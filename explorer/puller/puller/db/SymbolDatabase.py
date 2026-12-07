@@ -8,7 +8,7 @@ from common.symbol.ReceiptTypes import RECEIPT_TYPE_LABELS
 from common.symbol.Transaction import MESSAGE_TYPE_LABELS
 from psycopg2 import Error as PsycopgError
 from psycopg2 import errorcodes
-from psycopg2.extras import Json
+from psycopg2.extras import Json, execute_values
 from symbolchain.sc import ReceiptType, TransactionType
 from zenlog import log
 
@@ -516,6 +516,26 @@ SYMBOL_RECEIPT_INDEXES = [
 	'CREATE INDEX IF NOT EXISTS idx_symbol_receipts_recipient_group_height ON symbol_receipts(recipient_address, receipt_group, height DESC)',
 	'CREATE INDEX IF NOT EXISTS idx_symbol_receipts_mosaic ON symbol_receipts(mosaic_id)'
 ]
+SYMBOL_NODE_DEFINITIONS = [
+	'list_order int PRIMARY KEY',
+	'main_public_key bytea NOT NULL',
+	'node_public_key bytea',
+	'endpoint varchar NOT NULL',
+	'name varchar NOT NULL',
+	'version varchar NOT NULL',
+	'height bigint NOT NULL',
+	'finalized_height bigint NOT NULL',
+	'balance numeric NOT NULL',
+	'roles smallint NOT NULL',
+	'is_healthy boolean',
+	'is_ssl_enabled boolean',
+	'rest_version varchar',
+	'synced_at timestamp NOT NULL'
+]
+SYMBOL_NODE_INDEXES = [
+	'CREATE INDEX IF NOT EXISTS idx_symbol_nodes_main_public_key ON symbol_nodes(main_public_key)',
+	'CREATE INDEX IF NOT EXISTS idx_symbol_nodes_node_public_key ON symbol_nodes(node_public_key)'
+]
 
 
 def _create_enum_type(cursor, name, values):
@@ -585,7 +605,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 			return
 
 	def create_tables(self):  # pylint: disable=too-many-statements
-		"""Creates Symbol block synchronization tables."""
+		"""Creates Symbol puller tables."""
 
 		cursor = self.connection.cursor()
 		_create_enum_type(cursor, 'symbol_account_type', ACCOUNT_TYPE_VALUES)
@@ -711,7 +731,32 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_transaction_addresses_height ON symbol_transaction_addresses(height)')
 		for index_sql in SYMBOL_RECEIPT_INDEXES:
 			cursor.execute(index_sql)
+		_create_table(cursor, 'symbol_nodes', SYMBOL_NODE_DEFINITIONS)
+		for index_sql in SYMBOL_NODE_INDEXES:
+			cursor.execute(index_sql)
 		self._commit()
+
+	def replace_nodes(self, node_rows):
+		"""Replaces the complete Symbol node snapshot in one transaction."""
+
+		with self._database_transaction() as cursor:
+			# Serialize replacements while allowing readers to see the previous snapshot until commit.
+			cursor.execute('LOCK TABLE symbol_nodes IN EXCLUSIVE MODE')
+			cursor.execute('DELETE FROM symbol_nodes')
+			execute_values(
+				cursor,
+				'''
+				INSERT INTO symbol_nodes (
+					list_order, main_public_key, node_public_key, endpoint, name, version, height, finalized_height,
+					balance, roles, is_healthy, is_ssl_enabled, rest_version, synced_at
+				) VALUES %s
+				''',
+				node_rows,
+				template='''(
+					%(list_order)s, %(main_public_key)s, %(node_public_key)s, %(endpoint)s, %(name)s, %(version)s,
+					%(height)s, %(finalized_height)s, %(balance)s, %(roles)s, %(is_healthy)s, %(is_ssl_enabled)s,
+					%(rest_version)s, %(synced_at)s
+				)''')
 
 	def check_connection(self):
 		"""Checks whether the configured Symbol database is reachable and initialized."""

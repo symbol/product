@@ -2,8 +2,11 @@
 import asyncio
 import copy
 import datetime
+import threading
+import time
 from collections import namedtuple
-from contextlib import ExitStack
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, nullcontext
 from decimal import Decimal
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -13,7 +16,8 @@ import pytest
 from common.tests.AccountRefreshTestUtils import seed_account_refresh_state, wait_for_backend_exit
 from common.tests.PostgresTestUtils import drop_symbol_block_tables_if_present
 from psycopg2 import Error as PsycopgError
-from psycopg2.extras import Json
+from psycopg2 import errorcodes, errors
+from psycopg2.extras import Json, RealDictCursor
 from symbolchain.sc import ReceiptType, TransactionType
 from symbolchain.symbol.Network import Network
 
@@ -149,6 +153,27 @@ class FailingCommitObserver:
 		raise RuntimeError('observer failed')
 
 
+class PausingCommitConnection:
+	"""Pauses a real PostgreSQL connection just before commit."""
+
+	def __init__(self, connection, commit_started, release_commit):
+		self._connection = connection
+		self._commit_started = commit_started
+		self._release_commit = release_commit
+
+	def commit(self):
+		"""Waits for the test to release the commit gate."""
+
+		self._commit_started.set()
+		if not self._release_commit.wait(15):
+			raise AssertionError('node snapshot test did not release the commit gate')
+
+		self._connection.commit()
+
+	def __getattr__(self, name):
+		return getattr(self._connection, name)
+
+
 def _create_mosaic_restriction_row(
 	entry_type=MosaicRestrictionEntryType.ADDRESS,
 	target_address=LOCK_RECIPIENT,
@@ -201,6 +226,35 @@ def _create_secret_lock_row(  # pylint: disable=too-many-arguments,too-many-posi
 		'raw_payload': {'lock': {'compositeHash': composite_hash.hex()}},
 		'updated_at_height': observed_height
 	}
+
+
+def _create_node_row(list_order, **overrides):
+	return {
+		'list_order': list_order,
+		'main_public_key': b'\xAA' * 32,
+		'node_public_key': b'\xBB' * 32,
+		'endpoint': 'https://node.example:3001',
+		'name': 'test-node',
+		'version': '1.0.3.11',
+		'height': 4_294_967_299,
+		'finalized_height': 4_294_967_295,
+		'balance': Decimal('804048.972079'),
+		'roles': 3,
+		'is_healthy': True,
+		'is_ssl_enabled': False,
+		'rest_version': '2.5.2',
+		'synced_at': datetime.datetime(2026, 12, 7, 9, 30, 12, 345678),
+		**overrides
+	}
+
+
+def _fetch_node_rows(database):
+	with database.connection.cursor(cursor_factory=RealDictCursor) as cursor:
+		cursor.execute('SELECT * FROM symbol_nodes ORDER BY list_order')
+		return [
+			{key: bytes(value) if isinstance(value, memoryview) else value for key, value in row.items()}
+			for row in cursor.fetchall()
+		]
 
 
 def _create_block(height, block_hash=None, **overrides):
@@ -2269,6 +2323,7 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 			'symbol_mosaics',
 			'symbol_multisig',
 			'symbol_namespaces',
+			'symbol_nodes',
 			'symbol_receipts',
 			'symbol_secret_locks',
 			'symbol_sync_state',
@@ -7506,3 +7561,194 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 			'account_entries'), entries._fields)
 		self.assertEqual(((), (), (), (), (), (), ()), entries)
 		self.assertEqual((), entries.mosaic_restriction_entries)
+
+	def test_create_tables_creates_symbol_node_columns_and_nullability(self):
+		# Arrange:
+		database = self._create_uninitialized_database()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		with database.connection.cursor() as cursor:
+			cursor.execute('''
+				SELECT column_name, data_type, is_nullable
+				FROM information_schema.columns
+				WHERE table_schema = 'public' AND table_name = 'symbol_nodes'
+				ORDER BY ordinal_position
+			''')
+			self.assertEqual([
+				('list_order', 'integer', 'NO'),
+				('main_public_key', 'bytea', 'NO'),
+				('node_public_key', 'bytea', 'YES'),
+				('endpoint', 'character varying', 'NO'),
+				('name', 'character varying', 'NO'),
+				('version', 'character varying', 'NO'),
+				('height', 'bigint', 'NO'),
+				('finalized_height', 'bigint', 'NO'),
+				('balance', 'numeric', 'NO'),
+				('roles', 'smallint', 'NO'),
+				('is_healthy', 'boolean', 'YES'),
+				('is_ssl_enabled', 'boolean', 'YES'),
+				('rest_version', 'character varying', 'YES'),
+				('synced_at', 'timestamp without time zone', 'NO')
+			], cursor.fetchall())
+
+	def test_create_tables_creates_symbol_node_indexes(self):
+		# Arrange:
+		database = self._create_uninitialized_database()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		with database.connection.cursor() as cursor:
+			cursor.execute('''
+				SELECT pg_get_indexdef(indexrelid), indisprimary
+				FROM pg_index
+				WHERE indrelid = 'public.symbol_nodes'::regclass
+				ORDER BY indexrelid::regclass::text
+			''')
+			self.assertEqual([
+				('CREATE INDEX idx_symbol_nodes_main_public_key ON public.symbol_nodes USING btree (main_public_key)', False),
+				('CREATE INDEX idx_symbol_nodes_node_public_key ON public.symbol_nodes USING btree (node_public_key)', False),
+				('CREATE UNIQUE INDEX symbol_nodes_pkey ON public.symbol_nodes USING btree (list_order)', True)
+			], cursor.fetchall())
+
+	def test_replace_nodes_round_trips_all_columns_when_table_is_empty(self):
+		# Arrange: both rows use the same main public key.
+		database = self._create_database()
+		node_rows = [
+			_create_node_row(0),
+			_create_node_row(
+				1, name='api-node', endpoint='', roles=2, balance=Decimal('0'),
+				node_public_key=None, is_healthy=None, is_ssl_enabled=None, rest_version=None)
+		]
+		expected_rows = copy.deepcopy(node_rows)
+
+		# Act:
+		database.replace_nodes(node_rows)
+
+		# Assert:
+		self.assertEqual(expected_rows, _fetch_node_rows(database))
+
+	@staticmethod
+	def _wait_for_node_writer_lock(reader, waiter_pid):
+		deadline = time.monotonic() + 5
+		with reader.connection.cursor() as cursor:
+			while time.monotonic() < deadline:
+				cursor.execute('''
+					SELECT pg_blocking_pids(pid)
+					FROM pg_locks
+					WHERE pid = %s AND relation = 'symbol_nodes'::regclass
+						AND mode = 'ExclusiveLock' AND NOT granted
+				''', (waiter_pid,))
+				result = cursor.fetchone()
+				if result:
+					return result[0]
+
+				threading.Event().wait(0.01)
+
+		raise AssertionError('node snapshot writer never waited for the table lock')
+
+	def _assert_replace_nodes_serializes_writers(self, commit_error=None):
+		# Arrange:
+		reader = self._create_database()
+		first_writer = self.exit_stack.enter_context(SymbolDatabase(self.db_config))
+		second_writer = self.exit_stack.enter_context(SymbolDatabase(self.db_config))
+		reader.replace_nodes([_create_node_row(0, name='previous')])
+		final_rows = [_create_node_row(0, name='second replacement')]
+		for database in (reader, first_writer, second_writer):
+			with database.connection.cursor() as cursor:
+				cursor.execute("SET statement_timeout = '15s'")
+
+			database.connection.commit()
+
+		first_pid = first_writer.connection.get_backend_pid()
+		second_pid = second_writer.connection.get_backend_pid()
+		commit_started = threading.Event()
+		release_commit = threading.Event()
+		if commit_error is not None:
+			first_writer.connection = FailingCommitConnection(first_writer.connection)
+
+		first_writer.connection = PausingCommitConnection(first_writer.connection, commit_started, release_commit)
+
+		# Act: pause the first writer just before commit, then start another writer.
+		with ThreadPoolExecutor(max_workers=2) as workers:
+			first_write = workers.submit(first_writer.replace_nodes, [_create_node_row(0, name='first replacement')])
+			try:
+				self.assertTrue(commit_started.wait(5), 'first node snapshot writer did not reach commit')
+				second_write = workers.submit(second_writer.replace_nodes, copy.deepcopy(final_rows))
+
+				# Assert: PostgreSQL reports the second writer blocked while the reader still sees the previous snapshot.
+				self.assertEqual([first_pid], self._wait_for_node_writer_lock(reader, second_pid))
+				self.assertEqual([_create_node_row(0, name='previous')], _fetch_node_rows(reader))
+			finally:
+				release_commit.set()
+
+			with commit_error or nullcontext():
+				first_write.result(timeout=5)
+
+			second_write.result(timeout=5)
+
+		self.assertEqual(final_rows, _fetch_node_rows(reader))
+
+	def test_replace_nodes_releases_waiting_writer_after_commit(self):
+		self._assert_replace_nodes_serializes_writers()
+
+	def test_replace_nodes_releases_waiting_writer_after_rollback(self):
+		self._assert_replace_nodes_serializes_writers(self.assertRaisesRegex(RuntimeError, '^commit failed$'))
+
+	def test_replace_nodes_removes_previous_rows_when_replacing_with_fewer_rows(self):
+		# Arrange:
+		database = self._create_database()
+		database.replace_nodes([_create_node_row(0), _create_node_row(1), _create_node_row(2)])
+		replacement_rows = [_create_node_row(0, name='new peer'), _create_node_row(1, name='new API')]
+		expected_rows = copy.deepcopy(replacement_rows)
+
+		# Act:
+		database.replace_nodes(replacement_rows)
+
+		# Assert:
+		self.assertEqual(expected_rows, _fetch_node_rows(database))
+
+	def test_replace_nodes_removes_previous_rows_when_replacement_is_empty(self):
+		# Arrange:
+		database = self._create_database()
+		database.replace_nodes([_create_node_row(0)])
+
+		# Act:
+		database.replace_nodes([])
+
+		# Assert:
+		self.assertEqual([], _fetch_node_rows(database))
+
+	def test_replace_nodes_preserves_previous_snapshot_when_later_bulk_insert_fails(self):
+		# Arrange: the duplicate list order follows the first 100-row bulk insert page.
+		database = self._create_database()
+		previous_rows = [_create_node_row(0), _create_node_row(1)]
+		expected_rows = copy.deepcopy(previous_rows)
+		database.replace_nodes(previous_rows)
+		replacement_rows = [_create_node_row(list_order, name='replacement') for list_order in range(100)]
+		replacement_rows.append(_create_node_row(0, name='duplicate order'))
+
+		# Act / Assert:
+		with self.assertRaises(errors.lookup(errorcodes.UNIQUE_VIOLATION)):
+			database.replace_nodes(replacement_rows)
+
+		# Assert:
+		self.assertEqual(expected_rows, _fetch_node_rows(database))
+
+	def test_replace_nodes_publishes_snapshot_while_another_connection_holds_workflow_lock(self):
+		# Arrange:
+		database = self._create_database()
+		lock_owner = self.exit_stack.enter_context(SymbolDatabase(self.db_config))
+		node_rows = [_create_node_row(0)]
+		expected_rows = copy.deepcopy(node_rows)
+
+		# Act:
+		with lock_owner.workflow_lock():
+			database.replace_nodes(node_rows)
+
+		# Assert:
+		self.assertEqual(expected_rows, _fetch_node_rows(database))
