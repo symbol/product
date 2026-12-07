@@ -7594,7 +7594,7 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 				('synced_at', 'timestamp without time zone', 'NO')
 			], cursor.fetchall())
 
-	def test_create_tables_creates_symbol_node_indexes(self):
+	def test_create_tables_creates_only_symbol_nodes_primary_key_index(self):
 		# Arrange:
 		database = self._create_uninitialized_database()
 
@@ -7607,11 +7607,8 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 				SELECT pg_get_indexdef(indexrelid), indisprimary
 				FROM pg_index
 				WHERE indrelid = 'public.symbol_nodes'::regclass
-				ORDER BY indexrelid::regclass::text
 			''')
 			self.assertEqual([
-				('CREATE INDEX idx_symbol_nodes_main_public_key ON public.symbol_nodes USING btree (main_public_key)', False),
-				('CREATE INDEX idx_symbol_nodes_node_public_key ON public.symbol_nodes USING btree (node_public_key)', False),
 				('CREATE UNIQUE INDEX symbol_nodes_pkey ON public.symbol_nodes USING btree (list_order)', True)
 			], cursor.fetchall())
 

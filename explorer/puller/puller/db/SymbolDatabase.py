@@ -532,10 +532,6 @@ SYMBOL_NODE_DEFINITIONS = [
 	'rest_version varchar',
 	'synced_at timestamp NOT NULL'
 ]
-SYMBOL_NODE_INDEXES = [
-	'CREATE INDEX IF NOT EXISTS idx_symbol_nodes_main_public_key ON symbol_nodes(main_public_key)',
-	'CREATE INDEX IF NOT EXISTS idx_symbol_nodes_node_public_key ON symbol_nodes(node_public_key)'
-]
 
 
 def _create_enum_type(cursor, name, values):
@@ -732,8 +728,6 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 		for index_sql in SYMBOL_RECEIPT_INDEXES:
 			cursor.execute(index_sql)
 		_create_table(cursor, 'symbol_nodes', SYMBOL_NODE_DEFINITIONS)
-		for index_sql in SYMBOL_NODE_INDEXES:
-			cursor.execute(index_sql)
 		self._commit()
 
 	def replace_nodes(self, node_rows):
