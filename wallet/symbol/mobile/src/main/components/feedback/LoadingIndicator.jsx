@@ -16,9 +16,7 @@ export const LoadingIndicator = props => {
 
 	return (
 		<View style={styles.root} testID="loading-indicator">
-			<View style={styles.spinnerContainer}>
-				<ActivityIndicator size={indicatorSize} color={color} />
-			</View>
+			<ActivityIndicator size={indicatorSize} color={color} />
 		</View>
 	);
 };
@@ -26,14 +24,8 @@ export const LoadingIndicator = props => {
 const styles = StyleSheet.create({
 	root: {
 		position: 'absolute',
-		top: 0,
-		left: 0,
-		width: '100%',
-		height: '100%'
-	},
-	spinnerContainer: {
-		flex: 1,
-		width: '100%',
-		justifyContent: 'center'
+		inset: 0,
+		justifyContent: 'center',
+		alignItems: 'center'
 	}
 });

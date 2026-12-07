@@ -109,7 +109,7 @@ def _fixture_transaction(transaction_type, number, body, is_embedded=False, aggr
 		aggregate_hash=aggregate_hash,
 		embedded_index=0 if is_embedded else None,
 		type=transaction_type,
-		body={'network': Network.TESTNET.identifier, 'version': 1, **body},
+		body={'network': Network.TESTNET.identifier, 'version': 1, **({} if is_embedded else {'signature': SIGNATURE}), **body},
 		raw_payload={'transaction': {'network': Network.TESTNET.identifier, 'version': 1, 'signature': SIGNATURE}},
 		recipient_address=RECIPIENT_ADDRESS if transaction_type in {
 			TransactionType.TRANSFER.value, TransactionType.SECRET_LOCK.value, TransactionType.SECRET_PROOF.value} else None,
@@ -186,50 +186,33 @@ def _expected_detail(transaction_type):
 	}[transaction_type]
 
 
-def _expected_info(is_embedded=False, amount=0, value=None, recipient=None):
-	return {
-		'height': 1,
-		'timestamp': '2026-01-01 00:00:00' if is_embedded else '2026-01-01 00:00:01',
-		'fee': None if is_embedded else 1e-06,
-		'value': value if is_embedded else ([] if value is None else value),
-		'amount': amount if is_embedded else amount,
-		'maxFee': None if is_embedded else 0.0001,
-		'deadline': None if is_embedded else '2026-01-01 00:00:00',
-		'sender': SENDER, 'recipient': recipient,
-		'signerPublicKey': '01' * 32, 'signature': None if is_embedded else SIGNATURE,
-		'size': None if is_embedded else 1,
-		'block': {
-			'height': 1, 'hash': '01' * 32, 'timestamp': '2026-01-01 00:00:00', 'feeMultiplier': 1}}
-
-
-def _expected_response(
-	transaction_type, transaction_hash, detail, value=None, amount=0, aggregate=None, hash_lock=None
-):  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def _expected_display_fields(transaction_type, transaction_hash):
+	detail = _expected_detail(transaction_type)
+	graphic_type = TransactionType(transaction_type).name
 	graphic_sender = SENDER
 	graphic_recipient = detail.get('recipient')
-	if transaction_type == TransactionType.MOSAIC_SUPPLY_REVOCATION.value:
+	graphic_detail = detail
+	cosignatures = None
+	hash_lock = None
+	if transaction_type in (TransactionType.AGGREGATE_COMPLETE.value, TransactionType.AGGREGATE_BONDED.value):
+		graphic_type = 'TRANSFER'
+		graphic_recipient = RECIPIENT
+		graphic_detail = _expected_detail(TransactionType.TRANSFER.value)
+		if transaction_type == TransactionType.AGGREGATE_BONDED.value:
+			hash_lock = _expected_hash_lock(transaction_hash)
+			cosignatures = []
+		else:
+			cosignatures = [{'signer': COSIGNER, 'signature': 'EF' * 64}]
+	elif transaction_type == TransactionType.MOSAIC_SUPPLY_REVOCATION.value:
 		graphic_sender = REVOCATION_SOURCE
 		graphic_recipient = SENDER
-	if transaction_type == TransactionType.ADDRESS_ALIAS.value:
+	elif transaction_type == TransactionType.ADDRESS_ALIAS.value:
 		graphic_recipient = ALIAS_ADDRESS
-	recipient = RECIPIENT if transaction_type in {
-		TransactionType.TRANSFER.value, TransactionType.SECRET_LOCK.value, TransactionType.SECRET_PROOF.value} else None
-	return {
-		'hash': transaction_hash, 'isEmbedded': False, 'aggregateHash': None, 'embeddedIndex': None,
-		'group': 'confirmed', 'type': TransactionType(transaction_type).name, 'version': 1,
-		'info': _expected_info(amount=amount, value=value, recipient=recipient), 'detail': detail, 'aggregate': aggregate,
-		'hashLock': hash_lock, 'graphic': {'transactions': [{
-			'type': TransactionType(transaction_type).name, 'sender': graphic_sender,
-			'recipient': graphic_recipient, 'detail': detail}]}}
 
-
-def _expected_embedded_transfer(parent_hash):
-	detail = {'recipient': RECIPIENT, 'mosaics': [], 'message': {'type': 'plain', 'text': 'Hello'}}
 	return {
-		'hash': None, 'isEmbedded': True, 'aggregateHash': parent_hash, 'embeddedIndex': 0,
-		'group': 'confirmed', 'type': 'TRANSFER', 'version': 1,
-		'info': _expected_info(is_embedded=True, value=[], amount=0, recipient=RECIPIENT), 'detail': detail,
-		'graphic': {'type': 'TRANSFER', 'sender': SENDER, 'recipient': RECIPIENT, 'detail': detail}}
+		'group': 'confirmed', 'cosignatures': cosignatures, 'hashLock': hash_lock, 'detail': detail,
+		'graphic': {'transactions': [{
+			'type': graphic_type, 'sender': graphic_sender, 'recipient': graphic_recipient, 'detail': graphic_detail}]}}
 
 
 def _expected_hash_lock(transaction_hash):
@@ -286,26 +269,16 @@ def test_confirmed_25_types_over_http(tmp_path):  # pylint: disable=too-many-loc
 			client = app.test_client()
 			try:
 				# Act:
+				list_response = client.get('/api/symbol/transactions?limit=100')
+				assert 200 == list_response.status_code
+				list_by_hash = {item['transactionHash']: item for item in list_response.json}
 				for transaction_type in cases:
 					hash_value = HASHES[transaction_type]
 					response = client.get(f'/api/symbol/transaction/{hash_value}')
-					assert response.status_code == 200, (transaction_type, response.json)
-					value = [{'id': MOSAIC_ID, 'name': MOSAIC_ID, 'amount': 1.0}] if _mosaic_rows(transaction_type) else []
-					if transaction_type == TransactionType.MOSAIC_METADATA.value:
-						value = []
-					expected = _expected_response(
-						transaction_type, hash_value, _expected_detail(transaction_type), value=value,
-						hash_lock=_expected_hash_lock(hash_value) if transaction_type == TransactionType.AGGREGATE_BONDED.value else None)
-					if transaction_type in (TransactionType.AGGREGATE_COMPLETE.value, TransactionType.AGGREGATE_BONDED.value):
-						cosignatures = []
-						if transaction_type == TransactionType.AGGREGATE_COMPLETE.value:
-							cosignatures = [{'signer': COSIGNER, 'signature': 'EF' * 64}]
-						expected['aggregate'] = {
-							'hash': hash_value, 'embeddedTransactions': [_expected_embedded_transfer(hash_value)],
-							'cosignatures': cosignatures}
-						expected['graphic'] = {'transactions': [_expected_embedded_transfer(hash_value)['graphic']]}
+
 					# Assert:
-					assert response.json == expected
+					assert 200 == response.status_code, (transaction_type, response.json)
+					assert {**list_by_hash[hash_value], **_expected_display_fields(transaction_type, hash_value)} == response.json
 			finally:
 				app.extensions['symbol_database'].close()
 

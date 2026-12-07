@@ -32,9 +32,7 @@ const SectionHeader = ({ title, titleStyle }) => (
 const LoadingFooter = ({ isLoading, renderPlaceholder }) => (
 	<View style={styles.sectionFooter}>
 		{renderPlaceholder?.()}
-		{isLoading && (
-			<LoadingIndicator style={styles.loadingIndicator} size="sm" />
-		)}
+		{isLoading && <LoadingIndicator size="sm" />}
 	</View>
 );
 
@@ -215,11 +213,6 @@ const styles = StyleSheet.create({
 		position: 'relative',
 		paddingHorizontal: LIST_PADDING,
 		gap: LIST_GAP
-	},
-	loadingIndicator: {
-		position: 'absolute',
-		height: '100%',
-		width: '100%'
 	},
 	listLoading: {
 		flex: 1

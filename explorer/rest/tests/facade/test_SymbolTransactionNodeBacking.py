@@ -18,6 +18,12 @@ from rest.facade.SymbolTransactionNodeBacking import (
 	SymbolTransactionNodeBacking
 )
 
+from ..test.SymbolUnconfirmedTransactionTestUtils import (
+	create_embedded_meta_info,
+	create_embedded_transaction_info,
+	create_transaction_info
+)
+
 HASH = 'AB' * 32
 PUBLIC_KEY = '01' * 32
 SIGNATURE = 'CD' * 64
@@ -119,6 +125,69 @@ def _validate_node_payload(response):
 
 
 class SymbolTransactionNodeBackingConversionTest(TestCase):
+	def test_to_view_items_returns_one_parent_for_a_transfer(self):
+		# Arrange:
+		payload = _transaction_payload(HASH.lower())
+		payload['meta']['height'] = '0'
+		backing = SymbolTransactionNodeBacking(FakeNodeConfig(), Network.TESTNET, NATIVE_MOSAIC_INFO, FakeTransport({}))
+
+		# Act:
+		items = backing.to_view_items(payload, HASH)
+
+		# Assert:
+		self.assertEqual([{'meta': {'hash': HASH, 'height': '0'}, 'transaction': payload['transaction']}], items)
+		self.assertEqual({'hash': HASH.lower(), 'height': '0'}, payload['meta'])
+
+	def test_to_view_items_supplies_parent_metadata_when_node_omits_it(self):
+		# Arrange:
+		transaction = {**_transaction_payload()['transaction'], 'hash': HASH.lower()}
+		backing = SymbolTransactionNodeBacking(FakeNodeConfig(), Network.TESTNET, NATIVE_MOSAIC_INFO, FakeTransport({}))
+
+		# Act:
+		items = backing.to_view_items({'transaction': transaction}, HASH)
+
+		# Assert:
+		self.assertEqual([{'meta': {'hash': HASH}, 'transaction': transaction}], items)
+
+	def test_to_view_items_flattens_aggregate_children_in_index_order(self):
+		# Arrange:
+		parent = _transaction_payload()
+		parent['transaction'].update({'type': TransactionType.AGGREGATE_BONDED.value, 'transactionsHash': HASH, 'cosignatures': []})
+		children = [
+			{
+				'meta': create_embedded_meta_info(HASH, 'aggregate-id', index),
+				'transaction': create_embedded_transaction_info(TransactionType.TRANSFER, recipientAddress=ADDRESS, message=message)
+			}
+			for index, message in enumerate(('004869', '00427965'))
+		]
+		payload = {'meta': parent['meta'], 'transaction': {**parent['transaction'], 'transactions': children[::-1]}}
+		backing = SymbolTransactionNodeBacking(FakeNodeConfig(), Network.TESTNET, NATIVE_MOSAIC_INFO, FakeTransport({}))
+
+		# Act:
+		items = backing.to_view_items(payload, HASH)
+
+		# Assert:
+		self.assertEqual([parent, *children], items)
+		self.assertEqual(children[::-1], payload['transaction']['transactions'])
+
+	def test_to_view_items_normalizes_child_hash_without_changing_node_metadata(self):
+		# Arrange:
+		child = {
+			'meta': create_embedded_meta_info(HASH.lower(), 'aggregate-id'),
+			'transaction': create_embedded_transaction_info(TransactionType.TRANSFER, recipientAddress=ADDRESS)
+		}
+		payload = _transaction_payload()
+		payload['transaction'].update({
+			'type': TransactionType.AGGREGATE_COMPLETE.value, 'transactionsHash': HASH, 'cosignatures': [], 'transactions': [child]})
+		backing = SymbolTransactionNodeBacking(FakeNodeConfig(), Network.TESTNET, NATIVE_MOSAIC_INFO, FakeTransport({}))
+
+		# Act:
+		items = backing.to_view_items(payload, HASH)
+
+		# Assert:
+		self.assertEqual(create_embedded_meta_info(HASH, 'aggregate-id'), items[1]['meta'])
+		self.assertEqual(create_embedded_meta_info(HASH.lower(), 'aggregate-id'), payload['transaction']['transactions'][0]['meta'])
+
 	def test_rejects_missing_native_mosaic_information(self):
 		# Arrange:
 		# Act + Assert:
@@ -304,7 +373,7 @@ class SymbolTransactionNodeBackingConversionTest(TestCase):
 		)
 
 		# Act + Assert:
-		for message in ('0', 'GG', '00GG', {'type': 'plain', 'payload': '0'}, {'type': 'plain', 'payload': None}):
+		for message in ('0', 'GG', '00GG'):
 			with self.subTest(message=message):
 				payload = _transaction_payload()
 				payload['transaction']['message'] = message
@@ -546,7 +615,7 @@ class SymbolTransactionNodeBackingBodyValidationTest(TestCase):
 		# Assert:
 		self.assertEqual(len(invalid_payloads), 18)
 
-	def test_record_conversion_preserves_message_hex_forms(self):
+	def test_record_conversion_rejects_an_object_message(self):
 		# Arrange:
 		backing = SymbolTransactionNodeBacking(
 			FakeNodeConfig(),
@@ -555,19 +624,39 @@ class SymbolTransactionNodeBackingBodyValidationTest(TestCase):
 			native_mosaic_info=NATIVE_MOSAIC_INFO
 		)
 
-		def payload(**updates):
-			result = _transaction_payload()
-			result['transaction'].update(updates)
-			return result
+		payload = _transaction_payload()
+		payload['transaction']['message'] = {'type': 'plain', 'payload': 'AA'}
 
-		# Act:
-		message_record = backing.to_detail_record(
-			payload(message={'type': 'plain', 'payload': 'AA'}), 'partial', HASH).transaction
-		unknown_message = backing.to_detail_record(payload(message='FF'), 'partial', HASH).transaction
+		# Act + Assert:
+		with self.assertRaises(SymbolNodeUnavailable):
+			backing.to_detail_record(payload, 'partial', HASH)
 
-		# Assert:
-		self.assertEqual(('plain', 'AA'), (message_record.message_type, message_record.message_payload))
-		self.assertEqual('FF', unknown_message.message_payload)
+	def test_integer_transfer_mosaic_id_is_rejected_before_caching(self):
+		# Arrange:
+		transfer = _transaction_payload()
+		child = {
+			'meta': create_embedded_meta_info(HASH, 'aggregate-id'),
+			'transaction': create_embedded_transaction_info(
+				TransactionType.TRANSFER, recipientAddress=ADDRESS, mosaics=[{'id': 1, 'amount': 1}])
+		}
+		aggregate = {
+			'meta': {'hash': HASH},
+			'transaction': create_transaction_info(
+				TransactionType.AGGREGATE_BONDED, size=264, transactionsHash=HASH, cosignatures=[], transactions=[child])
+		}
+		transfer['transaction']['mosaics'][0]['id'] = 1
+		for group, payload in (('unconfirmed', transfer), ('partial', aggregate)):
+			with self.subTest(group=group):
+				path = f'transactions/{group}/{HASH}'
+				transport = FakeTransport({path: payload})
+				backing = SymbolTransactionNodeBacking(FakeNodeConfig(), Network.TESTNET, NATIVE_MOSAIC_INFO, transport)
+
+				# Act + Assert:
+				with self.assertRaises(SymbolNodeUnavailable):
+					asyncio.run(backing.get_transaction(group, HASH))
+
+				self.assertEqual({}, backing.caches[group].entries)
+				self.assertEqual([path], transport.paths)
 
 	def test_record_conversion_normalizes_mosaic_ids_and_roles(self):  # pylint: disable=too-many-statements
 		# Arrange:
@@ -1025,7 +1114,7 @@ class SymbolTransactionNodeBackingStatusTest(TestCase):
 		self.assertEqual('00', asyncio.run(backing.get_transaction('unconfirmed', HASH))['transaction']['message'])
 		self.assertEqual([path, path], transport.paths)
 
-	def test_invalid_message_type_is_not_cached_then_accepts_unknown_hex_marker(self):
+	def test_pending_cache_rejects_object_messages_then_accepts_an_unknown_hex_marker(self):
 		# Arrange:
 		path = f'transactions/unconfirmed/{HASH}'
 		transport = FakeTransport({path: _transaction_payload()})
@@ -1033,7 +1122,7 @@ class SymbolTransactionNodeBackingStatusTest(TestCase):
 			FakeNodeConfig(), Network.TESTNET, transport=transport, native_mosaic_info=NATIVE_MOSAIC_INFO)
 
 		for message in (
-			{'type': {'invalid': 'object'}, 'payload': 'AA'},
+			{'type': 'plain', 'payload': 'AA'},
 			{'type': 'GARBAGE', 'payload': 'AA'},
 			{'type': [], 'payload': 'AA'},
 			{'type': True, 'payload': 'AA'}):
@@ -1205,7 +1294,7 @@ class SymbolTransactionNodeBackingStatusTest(TestCase):
 
 		# Assert:
 		self.assertFalse(record.transaction.is_embedded)
-		self.assertIsNone(record.block)
+		self.assertIsNone(record.view)
 		self.assertEqual(HASH, record.transaction.hash.hex().upper())
 		self.assertEqual('plain', record.transaction.message_type)
 		self.assertEqual('4869', record.transaction.message_payload)
