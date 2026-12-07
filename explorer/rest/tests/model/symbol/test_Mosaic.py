@@ -45,7 +45,6 @@ class SymbolMosaicViewTest(unittest.TestCase):
 			'id': '72C0212E67A08BCE',
 			'creator': 'TATNE7Q5BITMUTRRN6IB4I7FLSDRDWZA34I2PMQ',
 			'aliasNames': ['example', 'example.token'],
-			'supply': 1234567,
 			'totalSupply': 1.234567,
 			'divisibility': 6,
 			'mosaicRegisteredHeight': 123,
@@ -125,7 +124,6 @@ class SymbolMosaicViewTest(unittest.TestCase):
 
 		# Assert:
 		self.assertEqual(divisibility, result_map['divisibility'])
-		self.assertEqual(supply, result_map['supply'])
 		self.assertEqual(expected_value, result_map['totalSupply'])
 		self.assertIsInstance(result_map['totalSupply'], float)
 
