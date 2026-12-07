@@ -1,0 +1,62 @@
+export const mosaicListResponse = [
+	{
+		aliasNames: ['symbol.xym'],
+		creator: 'TCEUGLPCMO5Y72EEISSNUKGTMCN5RO4PVYMK5FI',
+		divisibility: 6,
+		id: '72C0212E67A08BCE',
+		mosaicExpirationHeight: null,
+		mosaicRegisteredHeight: 1,
+		mosaicRegisteredTimestamp: '2022-10-31 21:07:47',
+		restrictable: false,
+		revokable: false,
+		supplyMutable: false,
+		totalSupply: 8399726051.904366,
+		transferable: true,
+		unlimitedDuration: true
+	},
+	{
+		aliasNames: ['warashibe.coin'],
+		creator: 'TCDQV3TWKNS2T3ADKH6UJTMORVI3CQYNLTC6PCY',
+		divisibility: 0,
+		id: '50158CBDDAC0E894',
+		mosaicExpirationHeight: null,
+		mosaicRegisteredHeight: 3907394,
+		mosaicRegisteredTimestamp: '2026-11-20 04:40:12',
+		restrictable: false,
+		revokable: false,
+		supplyMutable: true,
+		totalSupply: 1000000.0,
+		transferable: true,
+		unlimitedDuration: true
+	},
+	{
+		aliasNames: [],
+		creator: 'TB3DHDY4YDE4CNMARLYFZ7USU2OLAI4QFS4IZ6Q',
+		divisibility: 6,
+		id: '62007F75DE655D23',
+		mosaicExpirationHeight: 3905495,
+		mosaicRegisteredHeight: 3895495,
+		mosaicRegisteredTimestamp: '2026-11-16 01:22:20',
+		restrictable: false,
+		revokable: false,
+		supplyMutable: false,
+		totalSupply: 1e-06,
+		transferable: true,
+		unlimitedDuration: false
+	},
+	{
+		aliasNames: [],
+		creator: 'TBIYOUOP4OWMOJ4AWYU5KGB6T54F3CAC45WHDGY',
+		divisibility: 0,
+		id: '6B039CC866D12174',
+		mosaicExpirationHeight: null,
+		mosaicRegisteredHeight: 3911984,
+		mosaicRegisteredTimestamp: '2026-11-21 18:55:28',
+		restrictable: true,
+		revokable: false,
+		supplyMutable: false,
+		totalSupply: 10000.0,
+		transferable: true,
+		unlimitedDuration: true
+	}
+];
