@@ -4,7 +4,6 @@ from symbolchain.symbol.Network import Address
 from rest import create_app
 
 from .test.EnvTestUtils import rest_settings_env
-from .test.SymbolAccountListTestUtils import account_address
 from .test.SymbolAccountTestUtils import ACCOUNT_ADDRESS, OTHER_ADDRESS
 from .test.SymbolBlockTestUtils import create_symbol_block, create_symbol_receipt, create_symbol_sync_state
 from .test.SymbolDatabaseTestUtils import symbol_test_database
@@ -54,19 +53,6 @@ def test_harvests_sums_rewards_by_block(harvests_client):
 		{'height': 2, 'timestamp': '2026-01-02 00:00:00', 'amount': 0.000042, 'type': 'harvesting'}
 	] == response.json
 	assert all(isinstance(item['amount'], float) for item in response.json)
-
-
-def test_harvests_empty_for_new_address(harvests_client):
-	# Arrange:
-	client, _ = harvests_client
-	address = str(Address(account_address(20)))
-
-	# Act:
-	response = client.get(HARVESTS_PATH, query_string={'address': address})
-
-	# Assert:
-	assert 200 == response.status_code
-	assert [] == response.json
 
 
 def test_harvests_rejects_dirty_page(harvests_client):

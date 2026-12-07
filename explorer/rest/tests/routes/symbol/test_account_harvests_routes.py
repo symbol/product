@@ -16,7 +16,7 @@ from ...test.SymbolAccountTestUtils import ACCOUNT_ADDRESS
 HARVESTS_PATH = '/api/symbol/account/harvests'
 ADDRESS_TEXT = 'TD6TLAMJMDD3DC3S6SNFLGH2T5YSUNKNWM7N4VY'
 MAINNET_ADDRESS_TEXT = 'ND3I6ZLS22YLJIL7AIQHOAN34AOUSRNK6NTDVKQ'
-DEFAULT_QUERY = AccountHarvestQuery(ACCOUNT_ADDRESS, 10, 0, SortOrder.DESC, False)
+DEFAULT_QUERY = AccountHarvestQuery(ACCOUNT_ADDRESS, 10, 0, SortOrder.DESC, is_rewarded_only=False)
 
 
 @pytest.fixture(name='account_harvests_route')
@@ -44,7 +44,7 @@ def _assert_harvests_query(route, query_string, expected_query):
 	actual_query = facade.get_account_harvests.call_args.args[0]
 	assert isinstance(actual_query, AccountHarvestQuery)
 	assert expected_query.sort is actual_query.sort
-	assert expected_query.rewarded_only is actual_query.rewarded_only
+	assert expected_query.is_rewarded_only is actual_query.is_rewarded_only
 
 
 def test_harvests_passes_query_defaults(account_harvests_route):
@@ -52,17 +52,17 @@ def test_harvests_passes_query_defaults(account_harvests_route):
 
 
 @pytest.mark.parametrize('query,expected', [
-	('sort=asc&rewardedOnly=TRUE', AccountHarvestQuery(ACCOUNT_ADDRESS, 10, 0, SortOrder.ASC, True)),
-	('sort=dEsC&rewardedOnly=FaLsE', AccountHarvestQuery(ACCOUNT_ADDRESS, 10, 0, SortOrder.DESC, False))
+	('sort=asc&rewardedOnly=TRUE', AccountHarvestQuery(ACCOUNT_ADDRESS, 10, 0, SortOrder.ASC, is_rewarded_only=True)),
+	('sort=dEsC&rewardedOnly=FaLsE', AccountHarvestQuery(ACCOUNT_ADDRESS, 10, 0, SortOrder.DESC, is_rewarded_only=False))
 ])
 def test_harvests_normalizes_filters(account_harvests_route, query, expected):
 	_assert_harvests_query(account_harvests_route, f'address={ADDRESS_TEXT}&{query}', expected)
 
 
 @pytest.mark.parametrize('query,expected', [
-	('limit=1', AccountHarvestQuery(ACCOUNT_ADDRESS, 1, 0, SortOrder.DESC, False)),
-	('limit=100', AccountHarvestQuery(ACCOUNT_ADDRESS, 100, 0, SortOrder.DESC, False)),
-	('offset=100000', AccountHarvestQuery(ACCOUNT_ADDRESS, 10, 100000, SortOrder.DESC, False))
+	('limit=1', AccountHarvestQuery(ACCOUNT_ADDRESS, 1, 0, SortOrder.DESC, is_rewarded_only=False)),
+	('limit=100', AccountHarvestQuery(ACCOUNT_ADDRESS, 100, 0, SortOrder.DESC, is_rewarded_only=False)),
+	('offset=100000', AccountHarvestQuery(ACCOUNT_ADDRESS, 10, 100000, SortOrder.DESC, is_rewarded_only=False))
 ])
 def test_harvests_accepts_page_bounds(account_harvests_route, query, expected):
 	_assert_harvests_query(account_harvests_route, f'address={ADDRESS_TEXT}&{query}', expected)
@@ -130,6 +130,6 @@ def test_harvests_dispatches_to_handler(account_harvests_route):
 	# Assert:
 	assert 200 == response.status_code
 	assert items == response.json
-	facade.get_account_harvests.assert_called_once()
+	facade.get_account_harvests.assert_called_once_with(DEFAULT_QUERY)
 	facade.try_get_account.assert_not_called()
 	facade.try_get_related_metadata.assert_not_called()

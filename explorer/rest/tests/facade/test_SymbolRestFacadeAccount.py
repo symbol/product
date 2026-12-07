@@ -81,7 +81,8 @@ class SymbolRestFacadeAccountTest(TestCase):
 			AccountHarvestRecord(30, datetime(2026, 6, 1, 12, 0, 30), 345),
 			AccountHarvestRecord(10, datetime(2026, 6, 1, 12, 0, 10), 100),
 			AccountHarvestRecord(20, datetime(2026, 6, 1, 12, 0, 20), 250))
-		query = AccountHarvestQuery(bytes.fromhex('98FD35818960C7B18B72F49A5598FA9F712A354DB33EDE57'), 3, 2, SortOrder.DESC, True)
+		query = AccountHarvestQuery(
+			bytes.fromhex('98FD35818960C7B18B72F49A5598FA9F712A354DB33EDE57'), 3, 2, SortOrder.DESC, is_rewarded_only=True)
 		facade = SymbolRestFacade(
 			database,
 			SymbolNodeConfiguration.from_url('http://node.test:3000'),

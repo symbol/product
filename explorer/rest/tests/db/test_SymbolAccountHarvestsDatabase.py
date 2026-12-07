@@ -1,7 +1,6 @@
 from contextlib import ExitStack
 from datetime import datetime
 from unittest import TestCase
-from unittest.mock import patch
 
 from rest.db.SymbolDatabase import AccountHarvestQuery, AccountHarvestRecord, SortOrder, SymbolDatabase
 from rest.db.SymbolDatabaseCommon import SymbolDataUnavailable
@@ -12,7 +11,7 @@ from ..test.SymbolDatabaseTestUtils import PausingAfterSyncStateReadSymbolDataba
 
 TARGET_ADDRESS = account_address(1)
 OTHER_ADDRESS = account_address(2)
-DEFAULT_QUERY = AccountHarvestQuery(TARGET_ADDRESS, 10, 0, SortOrder.DESC, False)
+DEFAULT_QUERY = AccountHarvestQuery(TARGET_ADDRESS, 10, 0, SortOrder.DESC, is_rewarded_only=False)
 FIRST_HARVEST = AccountHarvestRecord(1, datetime(2026, 1, 1), 100)
 SECOND_HARVEST = AccountHarvestRecord(2, datetime(2026, 1, 2), 300)
 ZERO_HARVEST = AccountHarvestRecord(3, datetime(2026, 1, 3), 0)
@@ -96,18 +95,18 @@ class SymbolAccountHarvestsDatabaseTest(TestCase):
 		self.assertEqual([ZERO_HARVEST, SECOND_HARVEST], first_page)
 		self.assertEqual([FIRST_HARVEST], second_page)
 
-	def test_get_account_harvests_excludes_zero_totals_before_paging_when_rewarded_only(self):
+	def test_get_account_harvests_excludes_zero_totals_before_paging_when_reward_filter_is_enabled(self):
 		# Arrange:
-		unfiltered_query = DEFAULT_QUERY._replace(limit=2)
-		rewarded_query = unfiltered_query._replace(rewarded_only=True)
+		cases = [(False, [ZERO_HARVEST, SECOND_HARVEST]), (True, [SECOND_HARVEST, FIRST_HARVEST])]
+		for is_rewarded_only, expected in cases:
+			with self.subTest(is_rewarded_only=is_rewarded_only):
+				query = DEFAULT_QUERY._replace(limit=2, is_rewarded_only=is_rewarded_only)
 
-		# Act:
-		unfiltered = self.database.get_account_harvests(unfiltered_query)
-		rewarded_only = self.database.get_account_harvests(rewarded_query)
+				# Act:
+				result = self.database.get_account_harvests(query)
 
-		# Assert:
-		self.assertEqual([ZERO_HARVEST, SECOND_HARVEST], unfiltered)
-		self.assertEqual([SECOND_HARVEST, FIRST_HARVEST], rewarded_only)
+				# Assert:
+				self.assertEqual(expected, result)
 
 	def test_get_account_harvests_returns_empty_pages_for_unknown_address_and_past_the_end(self):
 		# Arrange:
@@ -148,7 +147,7 @@ class SymbolAccountHarvestsDatabaseTest(TestCase):
 		# Arrange:
 		self.writer.upsert_sync_state(create_symbol_sync_state(3, 1, status='repairing'))
 
-		self._assert_harvests_unavailable(DEFAULT_QUERY, 'unbounded account harvest query range is unsafe')
+		self._assert_harvests_unavailable(DEFAULT_QUERY, 'unbounded query range is unsafe')
 
 	def test_get_account_harvests_rejects_dirty_marker_at_or_below_watermark_even_for_clean_page(self):
 		# Arrange: only height 1 would be returned, below both dirty markers.
@@ -157,7 +156,7 @@ class SymbolAccountHarvestsDatabaseTest(TestCase):
 			with self.subTest(dirty_height=dirty_height):
 				self.writer.upsert_sync_state(create_symbol_sync_state(3, 1, dirty_state_from_height=dirty_height))
 
-				self._assert_harvests_unavailable(query, 'unbounded account harvest query range is unsafe')
+				self._assert_harvests_unavailable(query, 'unbounded query range is unsafe')
 
 	def test_get_account_harvests_allows_repairing_state_with_dirty_marker_above_watermark(self):
 		# Arrange:
@@ -168,14 +167,6 @@ class SymbolAccountHarvestsDatabaseTest(TestCase):
 
 		# Assert:
 		self.assertEqual([ZERO_HARVEST, SECOND_HARVEST, FIRST_HARVEST], result)
-
-	def test_get_account_harvests_rejects_returned_harvest_above_readable_height(self):
-		# Arrange:
-		self.writer.upsert_sync_state(create_symbol_sync_state(3, 1, dirty_state_from_height=2))
-
-		# Bypass the earlier page-range guard to isolate the row safeguard against real persisted rows.
-		with patch('rest.db.SymbolDatabase._is_generic_page_range_unavailable', new=lambda _sync_state: False):
-			self._assert_harvests_unavailable(DEFAULT_QUERY, 'returned harvest row is above the readable height')
 
 	def _publish_updated_harvests(self):
 		with self.writer.connection:

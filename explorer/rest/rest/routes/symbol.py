@@ -733,7 +733,7 @@ def _parse_account_harvest_query(network):
 		raise ValueError('Sort must be either ASC or DESC')
 
 	is_rewarded_only = _parse_boolean('rewardedOnly', _get_scalar_parameter('rewardedOnly'))
-	return AccountHarvestQuery(address, limit, offset, SortOrder(sort), is_rewarded_only)
+	return AccountHarvestQuery(address, limit, offset, SortOrder(sort), is_rewarded_only=is_rewarded_only)
 
 
 def _parse_account_list_query(native_mosaic_id):

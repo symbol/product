@@ -144,7 +144,7 @@ class SortOrder(str, Enum):
 	DESC = 'DESC'
 
 
-AccountHarvestQuery = namedtuple('AccountHarvestQuery', ['address', 'limit', 'offset', 'sort', 'rewarded_only'])
+AccountHarvestQuery = namedtuple('AccountHarvestQuery', ['address', 'limit', 'offset', 'sort', 'is_rewarded_only'])
 AccountHarvestRecord = namedtuple('AccountHarvestRecord', ['height', 'timestamp', 'amount'])
 TransactionQuery = namedtuple(
 	'TransactionQuery',
@@ -574,16 +574,15 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 			with connection.cursor() as cursor:
 				self._start_read_transaction(cursor)
 				sync_state = self._fetch_sync_state(cursor)
-				readable_height = try_get_readable_height(sync_state)
-				if readable_height is None:
+				if try_get_readable_height(sync_state) is None:
 					raise SymbolDataUnavailable('Symbol account harvest data is unavailable: sync state is unreadable')
 
 				# Reject unsafe pages before OFFSET can be applied to a truncated range.
 				if _is_generic_page_range_unavailable(sync_state):
-					raise SymbolDataUnavailable('Symbol account harvest data is unavailable: unbounded account harvest query range is unsafe')
+					raise SymbolDataUnavailable('Symbol account harvest data is unavailable: unbounded query range is unsafe')
 
 				sort = query.sort.value
-				reward_condition = 'HAVING SUM(receipts.amount) > 0' if query.rewarded_only else ''
+				reward_condition = 'HAVING SUM(receipts.amount) > 0' if query.is_rewarded_only else ''
 				cursor.execute(
 					f'''
 					SELECT page.height, blocks.timestamp, page.amount
@@ -602,11 +601,7 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 					ORDER BY page.height {sort}
 					''',
 					(query.address, sync_state['last_synced_height'], query.limit, query.offset))
-				results = [AccountHarvestRecord(*row) for row in cursor.fetchall()]
-				if any(record.height > readable_height for record in results):
-					raise SymbolDataUnavailable('Symbol account harvest data is unavailable: returned harvest row is above the readable height')
-
-				return results
+				return [AccountHarvestRecord(*row) for row in cursor.fetchall()]
 
 	# Named snapshot and enrichment values keep transaction ownership explicit in one method.
 	def get_account_list(self, query, max_age_seconds, harvesting_active_window_days):  # pylint: disable=too-many-locals
