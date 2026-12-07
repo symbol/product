@@ -497,16 +497,6 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 			cursor.execute(f'SELECT {NODE_COLUMNS} FROM symbol_nodes ORDER BY list_order')
 			return [_create_node_record(row) for row in cursor.fetchall()]
 
-	def try_get_node(self, main_public_key):
-		"""Returns the first node with the main public key, or None when absent."""
-
-		with self._read_snapshot() as cursor:
-			cursor.execute(
-				f'SELECT {NODE_COLUMNS} FROM symbol_nodes WHERE main_public_key = %s ORDER BY list_order LIMIT 1',
-				(main_public_key,))
-			row = cursor.fetchone()
-			return None if row is None else _create_node_record(row)
-
 	def get_node_count(self):
 		"""Counts every row in the node snapshot."""
 

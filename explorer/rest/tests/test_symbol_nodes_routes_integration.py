@@ -49,30 +49,6 @@ def test_node_list_returns_ordered_dtos(node_client):
 	assert [expected_symbol_peer_node_dto(), expected_symbol_api_node_dto()] == response.json
 
 
-def test_node_detail_uses_main_key(node_client):
-	# Arrange: the API main key also appears as the peer node public key.
-	main_public_key = 'ab' * 32
-
-	# Act:
-	response = node_client.get(f'/api/symbol/node/{main_public_key}')
-
-	# Assert:
-	assert 200 == response.status_code
-	assert expected_symbol_api_node_dto() == response.json
-
-
-def test_node_detail_returns_404(node_client):
-	# Arrange:
-	unknown_main_public_key = 'EF' * 32
-
-	# Act:
-	response = node_client.get(f'/api/symbol/node/{unknown_main_public_key}')
-
-	# Assert:
-	assert 404 == response.status_code
-	assert {'status': 404, 'message': 'Resource not found'} == response.json
-
-
 def test_node_statistics_returns_count(node_client):
 	# Act:
 	response = node_client.get('/api/symbol/node/statistics')

@@ -1,4 +1,3 @@
-# pylint: disable=too-many-lines  # Keep the Symbol route groups together with explicit error returns.
 import configparser
 import re
 from datetime import date, datetime, timezone
@@ -432,23 +431,6 @@ def _setup_symbol_node_routes(app, symbol_api_facade, run_symbol_query):
 
 		return jsonify(result)
 
-	@app.route('/api/symbol/node/<main_public_key>')
-	def api_get_symbol_node(main_public_key):
-		_validate_allowed_query_parameters(NODE_QUERY_PARAMETERS)
-		try:
-			main_public_key = _parse_public_key('mainPublicKey', main_public_key)
-		except ValueError as error:
-			abort(400, error)
-
-		error, result = run_symbol_query(lambda: symbol_api_facade.try_get_node(main_public_key), 'Failed to get Symbol node')
-		if error:
-			return error
-
-		if result is None:
-			abort(404)
-
-		return jsonify(result)
-
 
 def _setup_symbol_mosaic_routes(app, symbol_api_facade, run_symbol_query):
 	@app.route('/api/symbol/mosaics')
@@ -812,7 +794,7 @@ def _parse_transaction_query():
 	types = _parse_transaction_types(_get_scalar_parameter('transactionTypes'))
 	address = _parse_address('address')
 	sender_address = _parse_address('senderAddress')
-	signer_public_key = _parse_public_key('signerPublicKey', _get_scalar_parameter('signerPublicKey'))
+	signer_public_key = _parse_public_key('signerPublicKey')
 	recipient_address = _parse_address('recipientAddress')
 	if address is not None and sender_address is not None:
 		raise ValueError('address cannot be combined with senderAddress')
@@ -859,7 +841,8 @@ def _parse_transaction_types(value):
 	return tuple(transaction_types)
 
 
-def _parse_public_key(name, value):
+def _parse_public_key(name):
+	value = _get_scalar_parameter(name)
 	if value is None:
 		return None
 

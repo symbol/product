@@ -47,46 +47,6 @@ def test_get_nodes_returns_empty_list(node_database):
 	assert [] == nodes
 
 
-def test_try_get_node_matches_main_key(node_database):
-	# Arrange: the peer's node public key matches the API node's main public key.
-	database, puller_database = node_database
-	api_node = create_symbol_api_node()
-	seed_symbol_nodes(puller_database, create_symbol_peer_node(), api_node)
-
-	# Act:
-	node = database.try_get_node(api_node.main_public_key)
-
-	# Assert:
-	assert api_node == node
-	assert isinstance(node, NodeRecord)
-
-
-def test_try_get_node_prefers_first_row(node_database):
-	# Arrange: insert the duplicate with the higher list order first.
-	database, puller_database = node_database
-	first = create_symbol_peer_node()
-	later = first._replace(list_order=1, name='Later duplicate', endpoint='http://duplicate.example:3000')
-	seed_symbol_nodes(puller_database, later, create_symbol_api_node(), first)
-
-	# Act:
-	node = database.try_get_node(first.main_public_key)
-
-	# Assert:
-	assert first == node
-
-
-def test_try_get_node_returns_none(node_database):
-	# Arrange:
-	database, puller_database = node_database
-	seed_symbol_nodes(puller_database, create_symbol_peer_node())
-
-	# Act:
-	node = database.try_get_node(bytes.fromhex('ee' * 32))
-
-	# Assert:
-	assert None is node
-
-
 @pytest.mark.parametrize('expected_count', [0, 3])
 def test_get_node_count_counts_all_rows(node_database, expected_count):
 	# Arrange: two rows with the same key are counted separately.
@@ -117,21 +77,15 @@ def test_node_reads_ignore_sync_state(node_database, status, dirty_height):
 
 	# Act:
 	nodes = database.get_nodes()
-	node = database.try_get_node(peer_node.main_public_key)
 	count = database.get_node_count()
 
 	# Assert:
 	assert [peer_node] == nodes
-	assert peer_node == node
 	assert 1 == count
 
 
-@pytest.mark.parametrize('method, arguments', [
-	('get_nodes', ()),
-	('try_get_node', (bytes.fromhex('cd' * 32),)),
-	('get_node_count', ())
-])
-def test_node_reads_raise_without_table(node_database, method, arguments):
+@pytest.mark.parametrize('method', ['get_nodes', 'get_node_count'])
+def test_node_reads_raise_without_table(node_database, method):
 	# Arrange:
 	database, puller_database = node_database
 	drop_symbol_nodes_table(puller_database)
@@ -139,4 +93,4 @@ def test_node_reads_raise_without_table(node_database, method, arguments):
 
 	# Act + Assert:
 	with pytest.raises(errors.lookup(errorcodes.UNDEFINED_TABLE)):
-		read_snapshot(*arguments)
+		read_snapshot()

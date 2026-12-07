@@ -138,12 +138,6 @@ class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes,too-many
 
 		return [SymbolNodeView(record).to_dict() for record in self.symbol_db.get_nodes()]
 
-	def try_get_node(self, main_public_key):
-		"""Returns a Symbol node DTO by main public key, or None when absent."""
-
-		record = self.symbol_db.try_get_node(main_public_key)
-		return None if record is None else SymbolNodeView(record).to_dict()
-
 	def get_node_statistics(self):
 		"""Returns the total number of nodes in the snapshot."""
 

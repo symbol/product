@@ -212,18 +212,12 @@ class MosaicView:
 
 
 class NodeSymbolDatabase:
-	def __init__(self, nodes=(), node=None, count=0):
+	def __init__(self, nodes=(), count=0):
 		self.nodes = nodes
-		self.node = node
 		self.count = count
-		self.main_public_key = None
 
 	def get_nodes(self):
 		return self.nodes
-
-	def try_get_node(self, main_public_key):
-		self.main_public_key = main_public_key
-		return self.node
 
 	def get_node_count(self):
 		return self.count
@@ -711,25 +705,6 @@ class SymbolRestFacadeTest(TestCase):  # pylint: disable=too-many-public-methods
 
 		# Assert:
 		self.assertEqual([expected_symbol_peer_node_dto(), expected_symbol_api_node_dto()], result)
-
-	def _assert_try_get_node_returns(self, record, expected_dto):
-		# Arrange:
-		database = NodeSymbolDatabase(node=record)
-		facade = _create_facade_with_database(database)
-		main_public_key = bytes.fromhex('cd' * 32)
-
-		# Act:
-		result = facade.try_get_node(main_public_key)
-
-		# Assert:
-		self.assertEqual(expected_dto, result)
-		self.assertEqual(main_public_key, database.main_public_key)
-
-	def test_try_get_node_returns_dto_when_node_exists(self):
-		self._assert_try_get_node_returns(create_symbol_peer_node(), expected_symbol_peer_node_dto())
-
-	def test_try_get_node_returns_none_when_database_has_no_match(self):
-		self._assert_try_get_node_returns(None, None)
 
 	def test_get_node_statistics_returns_database_count(self):
 		# Arrange: the returned count is independent of the fake's empty node list.
