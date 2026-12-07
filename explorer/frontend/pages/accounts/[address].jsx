@@ -252,9 +252,11 @@ const AccountInfo = ({ accountInfo, preloadedTransactions }) => {
 						<Field title={t('field_importance')} description={t('field_importance_description')}>
 							{accountInfo.importance} %
 						</Field>
-						<Field title={t('field_vestedBalance')} description={t('field_vestedBalance_description')}>
-							<ValueMosaic isNative amount={accountInfo.vestedBalance} />
-						</Field>
+						{accountInfoPageConfig.isVestedBalanceVisible && (
+							<Field title={t('field_vestedBalance')} description={t('field_vestedBalance_description')}>
+								<ValueMosaic isNative amount={accountInfo.vestedBalance} />
+							</Field>
+						)}
 					</div>
 				</Section>
 			</div>
