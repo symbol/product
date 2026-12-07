@@ -95,7 +95,7 @@ class SymbolAccountHarvestsDatabaseTest(TestCase):
 		self.assertEqual([ZERO_HARVEST, SECOND_HARVEST], first_page)
 		self.assertEqual([FIRST_HARVEST], second_page)
 
-	def test_get_account_harvests_excludes_zero_totals_before_paging_when_reward_filter_is_enabled(self):
+	def test_get_account_harvests_applies_reward_filter_before_paging(self):
 		# Arrange:
 		cases = [(False, [ZERO_HARVEST, SECOND_HARVEST]), (True, [SECOND_HARVEST, FIRST_HARVEST])]
 		for is_rewarded_only, expected in cases:
