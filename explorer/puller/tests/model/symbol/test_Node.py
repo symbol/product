@@ -43,19 +43,22 @@ class NodeTest(TestCase):
 		row = create_node_row(peer_node, 0, SYNCED_AT)
 
 		# Assert:
-		self.assertEqual((None, None, None, None, ''), (
-			row['node_public_key'], row['is_healthy'], row['is_ssl_enabled'], row['rest_version'], row['endpoint']))
-
-	def test_create_node_row_converts_balance_to_exact_decimal(self):
-		# Arrange:
-		peer_node = create_peer_node_list()[0]
-
-		# Act:
-		row = create_node_row(peer_node, 0, SYNCED_AT)
-
-		# Assert:
-		self.assertIsInstance(row['balance'], Decimal)
-		self.assertEqual(Decimal('804048.972079'), row['balance'])
+		self.assertEqual({
+			'list_order': 0,
+			'main_public_key': bytes.fromhex('119C3736D185D00AD0CA6101E21408F009FB49B410D3B7548509BD7F2B413D8E'),
+			'node_public_key': None,
+			'endpoint': '',
+			'name': '119C373',
+			'version': '1.0.3.11',
+			'height': 3908606,
+			'finalized_height': 3908592,
+			'balance': Decimal('83.898027'),
+			'roles': 3,
+			'is_healthy': None,
+			'is_ssl_enabled': None,
+			'rest_version': None,
+			'synced_at': SYNCED_AT
+		}, row)
 
 	def test_create_node_row_raises_when_required_key_is_missing(self):
 		# Arrange:

@@ -1,15 +1,18 @@
 import asyncio
 import configparser
+from contextlib import AsyncExitStack
 from datetime import datetime, timezone
 
 from symbollightapi.model.Exceptions import NodeException
 from zenlog import log
 
 from puller.db.SymbolDatabase import SymbolDatabase
-from puller.facade.async_utils import CONTROL_FLOW_EXCEPTIONS, log_cleanup_failure_safely, select_exception_by_priority
 from puller.facade.SymbolPuller import DatabaseConfiguration
 from puller.facade.SymbolPullerConnector import SymbolPullerConnector
 from puller.model.symbol.Node import create_node_row
+
+NODEWATCH_REQUEST_TIMEOUT_SECONDS = 10
+NODEWATCH_CONNECTION_LIMIT = 2
 
 
 def _utc_now():
@@ -20,55 +23,31 @@ def _utc_now():
 class SymbolNodeSync:
 	"""Copies the current Nodewatch node lists to the Symbol database."""
 
-	def __init__(
-		self, nodewatch_url, config_file, connector_factory=SymbolPullerConnector, time_source=_utc_now, *, database_factory=SymbolDatabase
-	):
+	def __init__(self, nodewatch_url, config_file, connector_factory=SymbolPullerConnector, time_source=_utc_now):
 		"""Creates the resources for one node sync lifecycle."""
 
 		config = configparser.ConfigParser()
 		config.read(config_file)
-		self.symbol_db = database_factory(DatabaseConfiguration(**config['symbol_db']))
-		self._connector = connector_factory(nodewatch_url.rstrip('/'), 10, connection_limit=2)
+		self.symbol_db = SymbolDatabase(DatabaseConfiguration(**config['symbol_db']))
+		self._connector = connector_factory(
+			nodewatch_url.rstrip('/'), NODEWATCH_REQUEST_TIMEOUT_SECONDS, connection_limit=NODEWATCH_CONNECTION_LIMIT)
 		self._time_source = time_source
+		self._exit_stack = None
 
 	async def __aenter__(self):
 		"""Opens the node connector and database."""
 
-		try:
-			await self._connector.open()
-			self.symbol_db.__enter__()
-		except BaseException as primary_error:  # pylint: disable=broad-exception-caught
-			await self._close_connector(primary_error)
-			raise
+		async with AsyncExitStack() as stack:
+			await stack.enter_async_context(self._connector)
+			stack.enter_context(self.symbol_db)
+			self._exit_stack = stack.pop_all()
 
 		return self
 
 	async def __aexit__(self, exc_type, exc_value, traceback):
-		"""Closes both resources with the Symbol puller lifecycle's exception priorities."""
+		"""Exits the database and connector contexts in reverse order."""
 
-		database_error = None
-		try:
-			self.symbol_db.__exit__(exc_type, exc_value, traceback)
-		except BaseException as error:  # pylint: disable=broad-exception-caught
-			database_error = error
-
-		await self._close_connector(exc_value, database_error)
-		return False
-
-	async def _close_connector(self, primary_error, database_error=None):
-		selected_error = select_exception_by_priority(primary_error, database_error)
-		try:
-			await self._connector.close()
-		except BaseException as connector_error:  # pylint: disable=broad-exception-caught
-			selected_error = select_exception_by_priority(selected_error, connector_error)
-			if selected_error is not connector_error and not isinstance(connector_error, CONTROL_FLOW_EXCEPTIONS):
-				log_cleanup_failure_safely(log, f'Failed to close Nodewatch connector: {connector_error}')
-
-		if database_error is not None and selected_error is not database_error and not isinstance(database_error, CONTROL_FLOW_EXCEPTIONS):
-			log_cleanup_failure_safely(log, f'Failed to close Symbol node sync database: {database_error}')
-
-		if selected_error is not None and selected_error is not primary_error:
-			raise selected_error
+		return await self._exit_stack.__aexit__(exc_type, exc_value, traceback)
 
 	async def sync_nodes(self):
 		"""Fetches both node lists and atomically replaces the persisted snapshot."""

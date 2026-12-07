@@ -1,7 +1,6 @@
 # pylint: disable=invalid-name
 
 import asyncio
-import logging
 from datetime import datetime
 
 import pytest
@@ -22,10 +21,9 @@ SYNCED_AT = datetime(2026, 12, 2, 12, 30)
 
 
 class RecordingNodewatchConnector:
-	def __init__(self, responses=None, open_error=None, close_error=None):
+	def __init__(self, responses=None, open_error=None):
 		self._responses = responses or {PEER_PATH: [], API_PATH: []}
 		self._open_error = open_error
-		self._close_error = close_error
 		self.factory_calls = []
 		self.paths = []
 		self.lifecycle = []
@@ -34,15 +32,15 @@ class RecordingNodewatchConnector:
 		self.factory_calls.append((endpoint, timeout_seconds, connection_limit))
 		return self
 
-	async def open(self):
+	async def __aenter__(self):
 		self.lifecycle.append('open')
 		if self._open_error:
 			raise self._open_error
 
-	async def close(self):
+		return self
+
+	async def __aexit__(self, *_):
 		self.lifecycle.append('close')
-		if self._close_error:
-			raise self._close_error
 
 	async def get(self, path):
 		self.paths.append(path)
@@ -71,12 +69,6 @@ class BlockingNodewatchConnector(RecordingNodewatchConnector):
 			self.lifecycle.append('api-finished')
 
 		return await super().get(path)
-
-
-class SymbolDatabaseWithCloseFailure(SymbolDatabase):
-	def __exit__(self, exc_type, exc_value, traceback):
-		super().__exit__(exc_type, exc_value, traceback)
-		raise RuntimeError('database close failed')
 
 
 @pytest.fixture(name='node_database')
@@ -131,8 +123,14 @@ async def test_sync_nodes_persists_peer_order_then_api_order_with_one_timestamp(
 
 	# Assert:
 	with database.connection.cursor() as cursor:
-		cursor.execute('SELECT list_order, name, roles, synced_at FROM symbol_nodes ORDER BY list_order')
-		assert [(0, 'mikun_test2', 3, SYNCED_AT), (1, '119C373', 3, SYNCED_AT), (2, 'api-only-node', 2, SYNCED_AT)] == cursor.fetchall()
+		cursor.execute('SELECT list_order, main_public_key, synced_at FROM symbol_nodes ORDER BY list_order')
+		rows = [(list_order, bytes(main_public_key), synced_at) for list_order, main_public_key, synced_at in cursor.fetchall()]
+
+	assert [
+		(0, bytes.fromhex('D20C4BFCE4AA22D8C9FDC5952BA36F41EE2226241362A963223A077FB1942192'), SYNCED_AT),
+		(1, bytes.fromhex('119C3736D185D00AD0CA6101E21408F009FB49B410D3B7548509BD7F2B413D8E'), SYNCED_AT),
+		(2, bytes.fromhex('E594C21357928A365767BDB75549A538B885BB961C7C10D7411F643DEED50A61'), SYNCED_AT)
+	] == rows
 
 
 async def test_sync_nodes_clears_previous_snapshot_when_both_lists_are_empty(populated_node_database):
@@ -258,7 +256,7 @@ async def test_lifecycle_closes_connector_when_database_enter_fails(tmp_path, da
 	assert ['open', 'close'] == connector.lifecycle
 
 
-async def test_lifecycle_closes_connector_when_connector_open_fails(node_database):
+async def test_lifecycle_leaves_database_unopened_when_connector_open_fails(node_database):
 	# Arrange:
 	config_file, _ = node_database
 	open_error = RuntimeError('connector open failed')
@@ -272,63 +270,5 @@ async def test_lifecycle_closes_connector_when_connector_open_fails(node_databas
 
 	# Assert:
 	assert open_error is exception.value
-	assert ['open', 'close'] == connector.lifecycle
+	assert ['open'] == connector.lifecycle
 	assert sync.symbol_db.connection is None
-
-
-async def test_lifecycle_propagates_connector_close_error_after_success(node_database):
-	# Arrange:
-	config_file, _ = node_database
-	close_error = RuntimeError('connector close failed')
-	connector = RecordingNodewatchConnector(close_error=close_error)
-	sync = SymbolNodeSync(NODEWATCH_URL, config_file, connector_factory=connector.create)
-
-	# Act:
-	with pytest.raises(RuntimeError) as exception:
-		async with sync:
-			await sync.sync_nodes()
-
-	# Assert:
-	assert close_error is exception.value
-	assert sync.symbol_db.connection.closed
-	assert ['open', 'close'] == connector.lifecycle
-
-
-async def test_lifecycle_preserves_operation_error_when_connector_close_fails(node_database, caplog):
-	# Arrange:
-	config_file, _ = node_database
-	fetch_error = NodeException('fetch failed')
-	connector = RecordingNodewatchConnector({PEER_PATH: fetch_error, API_PATH: []}, close_error=RuntimeError('connector close failed'))
-	sync = SymbolNodeSync(NODEWATCH_URL, config_file, connector_factory=connector.create)
-	caplog.set_level(logging.ERROR)
-
-	# Act:
-	with pytest.raises(NodeException) as exception:
-		async with sync:
-			await sync.sync_nodes()
-
-	# Assert:
-	assert fetch_error is exception.value
-	assert sync.symbol_db.connection.closed
-	assert ['open', 'close'] == connector.lifecycle
-	assert ['Failed to close Nodewatch connector: connector close failed'] == caplog.messages
-
-
-async def test_lifecycle_prioritizes_cancellation_over_database_close_failure(node_database, caplog):
-	# Arrange:
-	config_file, _ = node_database
-	cancellation = asyncio.CancelledError('connector close cancelled')
-	connector = RecordingNodewatchConnector(close_error=cancellation)
-	sync = SymbolNodeSync(NODEWATCH_URL, config_file, connector.create, database_factory=SymbolDatabaseWithCloseFailure)
-	caplog.set_level(logging.ERROR)
-
-	# Act:
-	with pytest.raises(asyncio.CancelledError) as exception:
-		async with sync:
-			await sync.sync_nodes()
-
-	# Assert:
-	assert cancellation is exception.value
-	assert sync.symbol_db.connection.closed
-	assert ['open', 'close'] == connector.lifecycle
-	assert ['Failed to close Symbol node sync database: database close failed'] == caplog.messages
