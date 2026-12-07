@@ -26,6 +26,12 @@ from rest.facade.SymbolRestFacade import SymbolRestFacade
 from rest.model.symbol.TransactionView import TransactionMosaicRecord, TransactionViewRecord, create_unconfirmed_record
 
 from ..test.SymbolHealthTestUtils import create_symbol_health
+from ..test.SymbolNodeTestUtils import (
+	create_symbol_api_node,
+	create_symbol_peer_node,
+	expected_symbol_api_node_dto,
+	expected_symbol_peer_node_dto
+)
 from ..test.SymbolUnconfirmedTransactionTestUtils import get_unconfirmed_transaction
 
 NATIVE_MOSAIC_INFO = NativeMosaicInfo('72C0212E67A08BCE', 6)
@@ -203,6 +209,24 @@ class MosaicView:
 
 	def to_dict(self):
 		return {'id': self.mosaic_id}
+
+
+class NodeSymbolDatabase:
+	def __init__(self, nodes=(), node=None, count=0):
+		self.nodes = nodes
+		self.node = node
+		self.count = count
+		self.main_public_key = None
+
+	def get_nodes(self):
+		return self.nodes
+
+	def try_get_node(self, main_public_key):
+		self.main_public_key = main_public_key
+		return self.node
+
+	def get_node_count(self):
+		return self.count
 
 
 class MosaicSymbolDatabase:
@@ -675,6 +699,47 @@ class SymbolRestFacadeTest(TestCase):  # pylint: disable=too-many-public-methods
 
 		# Assert:
 		self.assertEqual([], result)
+
+	def test_get_nodes_maps_all_records_in_database_order(self):
+		# Arrange: the facade must preserve DB order regardless of the keys or list_order values.
+		peer_node = create_symbol_peer_node()._replace(list_order=3)
+		database = NodeSymbolDatabase(nodes=(peer_node, create_symbol_api_node()))
+		facade = _create_facade_with_database(database)
+
+		# Act:
+		result = facade.get_nodes()
+
+		# Assert:
+		self.assertEqual([expected_symbol_peer_node_dto(), expected_symbol_api_node_dto()], result)
+
+	def _assert_try_get_node_returns(self, record, expected_dto):
+		# Arrange:
+		database = NodeSymbolDatabase(node=record)
+		facade = _create_facade_with_database(database)
+		main_public_key = bytes.fromhex('cd' * 32)
+
+		# Act:
+		result = facade.try_get_node(main_public_key)
+
+		# Assert:
+		self.assertEqual(expected_dto, result)
+		self.assertEqual(main_public_key, database.main_public_key)
+
+	def test_try_get_node_returns_dto_when_node_exists(self):
+		self._assert_try_get_node_returns(create_symbol_peer_node(), expected_symbol_peer_node_dto())
+
+	def test_try_get_node_returns_none_when_database_has_no_match(self):
+		self._assert_try_get_node_returns(None, None)
+
+	def test_get_node_statistics_returns_database_count(self):
+		# Arrange: the returned count is independent of the fake's empty node list.
+		facade = _create_facade_with_database(NodeSymbolDatabase(count=3))
+
+		# Act:
+		result = facade.get_node_statistics()
+
+		# Assert:
+		self.assertEqual({'total': 3}, result)
 
 	def test_get_mosaics_raises_when_database_read_fails(self):
 		# Arrange:

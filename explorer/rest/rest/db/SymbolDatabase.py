@@ -75,6 +75,11 @@ MOSAIC_COLUMNS = '''
 	alias_names
 '''
 
+NODE_COLUMNS = (
+	'list_order, main_public_key, node_public_key, endpoint, name, version, height, finalized_height, '
+	'balance, roles, is_healthy, is_ssl_enabled, rest_version'
+)
+
 TRANSACTION_COLUMNS = ', '.join(f'transactions.{column}' for column in (
 	'id',
 	'hash',
@@ -164,6 +169,7 @@ MosaicRestrictionRecord = namedtuple(
 NamespaceMosaicGroupRecord = namedtuple('NamespaceMosaicGroupRecord', ['namespace_id', 'namespace_name', 'data'])
 NamespaceDetailRecord = namedtuple('NamespaceDetailRecord', ['namespace', 'sub_namespaces', 'namespace_mosaics'])
 BlockStatisticsRecord = namedtuple('BlockStatisticsRecord', ['height', 'timestamp', 'total_fee', 'difficulty'])
+NodeRecord = namedtuple('NodeRecord', NODE_COLUMNS)
 AccountRecord = namedtuple(
 	'AccountRecord',
 	['address', 'public_key', 'account_type', 'address_height', 'importance_percentage', 'linked_public_key',
@@ -208,6 +214,11 @@ def _create_sync_state(columns, result):
 		return None
 
 	return dict(zip(columns, result))
+
+
+def _create_node_record(row):
+	list_order, main_public_key, node_public_key, *node_fields = row
+	return NodeRecord(list_order, bytes(main_public_key), None if node_public_key is None else bytes(node_public_key), *node_fields)
 
 
 # Symbol REST queries share this pool and its snapshot helpers.
@@ -478,6 +489,30 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 				connection.rollback()
 				raise
 			connection.commit()
+
+	def get_nodes(self):
+		"""Returns the complete node snapshot in Nodewatch list order."""
+
+		with self._read_snapshot() as cursor:
+			cursor.execute(f'SELECT {NODE_COLUMNS} FROM symbol_nodes ORDER BY list_order')
+			return [_create_node_record(row) for row in cursor.fetchall()]
+
+	def try_get_node(self, main_public_key):
+		"""Returns the first node with the main public key, or None when absent."""
+
+		with self._read_snapshot() as cursor:
+			cursor.execute(
+				f'SELECT {NODE_COLUMNS} FROM symbol_nodes WHERE main_public_key = %s ORDER BY list_order LIMIT 1',
+				(main_public_key,))
+			row = cursor.fetchone()
+			return None if row is None else _create_node_record(row)
+
+	def get_node_count(self):
+		"""Counts every row in the node snapshot."""
+
+		with self._read_snapshot() as cursor:
+			cursor.execute('SELECT COUNT(*) FROM symbol_nodes')
+			return cursor.fetchone()[0]
 
 	def try_get_mosaic_restrictions(self, query):
 		"""Returns a restriction page, or None when a required parent is missing.
