@@ -1,6 +1,5 @@
-// Symbol variant — stats API. Block statistics come from Explorer REST.
+// Symbol variant — stats API. Block and node statistics come from Explorer REST.
 import { stubAccountStats, stubMarketData, stubTransactionChart, stubTransactionStats } from './fixtures';
-import { fetchNodeList } from './nodes';
 import { stubValue } from './stub';
 import { createApiUrl, makeRequest } from '@/app/utils/server';
 
@@ -20,14 +19,19 @@ export const fetchBlockStats = async () => {
 	return blockStatisticsFromDTO(blockStatisticsDTO);
 };
 
+/**
+ * Fetches the node statistics.
+ * @returns {Promise<{total: number, supernodes: null}>} The node statistics.
+ */
 export const fetchNodeStats = async () => {
-	const nodes = await fetchNodeList();
+	const response = await makeRequest(createApiUrl('node/statistics'));
 
 	return {
-		total: nodes.length,
+		total: response.total,
 		supernodes: null
 	};
 };
+
 export const fetchMarketData = stubValue(stubMarketData);
 export const fetchPriceByDate = () => Promise.resolve(0.031);
 

@@ -1,8 +1,7 @@
 import { blockStatisticsResponse } from '../../../../__fixtures__/api/symbol/block-statistics';
-import { apiNodeListResponse, peerNodeListResponse } from '../../../../__fixtures__/api/symbol/node-list';
+import { nodeStatisticsResponse } from '../../../../__fixtures__/api/symbol/node-statistics';
 import { blockStatistics } from '../../../../__fixtures__/local/symbol/block-statistics';
 import { runApiRequestTests, runApiResultTests } from '../../../test-utils/api';
-import appConfig from '@/app/config';
 import * as serverUtils from '@/app/utils/server';
 import { fetchBlockStats, fetchNodeStats } from '@/app/variants/symbol/api/stats';
 
@@ -18,12 +17,7 @@ jest.mock('@/app/utils/server', () => {
 // Constants
 
 const blockStatisticsURL = 'https://explorer.backend/block/statistics';
-const peerURL = `${appConfig.PUBLIC_NODEWATCH_URL}/api/symbol/nodes/peer`;
-const apiURL = `${appConfig.PUBLIC_NODEWATCH_URL}/api/symbol/nodes/api`;
-const responseMap = {
-	[peerURL]: peerNodeListResponse,
-	[apiURL]: apiNodeListResponse
-};
+const nodeStatisticsURL = 'https://explorer.backend/node/statistics';
 
 // Tests
 
@@ -71,22 +65,38 @@ describe('variants/symbol/api/stats', () => {
 	});
 
 	describe('fetchNodeStats', () => {
-		it('returns node statistics', async () => {
-			// Arrange:
-			jest.spyOn(serverUtils, 'makeRequest').mockImplementation(url => Promise.resolve(responseMap[url]));
+		describe('request', () => {
+			const requestCases = [
+				{
+					description: 'requests the node statistics',
+					config: {},
+					expected: { url: nodeStatisticsURL }
+				}
+			];
 
-			// Act:
-			const result = await fetchNodeStats();
-
-			// Assert:
-			expect(result).toStrictEqual({ total: 3, supernodes: null });
+			runApiRequestTests({
+				functionToTest: fetchNodeStats,
+				response: nodeStatisticsResponse,
+				cases: requestCases
+			});
 		});
 
-		it('rejects when the node list request fails', async () => {
+		describe('result', () => {
+			const resultCases = [
+				{
+					description: 'maps the node statistics',
+					config: { response: nodeStatisticsResponse },
+					expected: { result: { total: 3, supernodes: null } }
+				}
+			];
+
+			runApiResultTests({ functionToTest: fetchNodeStats, cases: resultCases });
+		});
+
+		it('rejects when the request fails', async () => {
 			// Arrange:
-			const error = new Error('Nodewatch request failed');
-			jest.spyOn(serverUtils, 'makeRequest').mockImplementation(url =>
-				(url === peerURL ? Promise.reject(error) : Promise.resolve(responseMap[url])));
+			const error = { response: { data: { status: 503 } } };
+			jest.spyOn(serverUtils, 'makeRequest').mockRejectedValue(error);
 
 			// Act:
 			const result = fetchNodeStats();

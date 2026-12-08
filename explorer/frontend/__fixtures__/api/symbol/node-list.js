@@ -1,13 +1,10 @@
-// Captured from Nodewatch GET /api/symbol/nodes/peer on testnet, 2026-12-02.
-export const peerNodeListResponse = [
+// Explorer REST response shape. Peer node values are from the 2026-12-02 testnet Nodewatch capture.
+// The API-only node is contract-based.
+export const nodeListResponse = [
 	{
 		balance: 804048.972079,
 		endpoint: 'https://testnet2.symbol-mikun.net:3001',
-		finalizedEpoch: 5476,
-		finalizedHash: '442D78DEACEBC094FA3BFD477D9959977D15B4DBD89DF922C17A78E1F40E4C3C',
 		finalizedHeight: 3941988,
-		finalizedPoint: 43,
-		geoLocation: null,
 		height: 3942008,
 		isHealthy: true,
 		isSslEnabled: true,
@@ -21,11 +18,7 @@ export const peerNodeListResponse = [
 	{
 		balance: 83.898027,
 		endpoint: '',
-		finalizedEpoch: 5430,
-		finalizedHash: 'BA484FD71340057F311191A3DD6DBA85599EE8BAED35AA4A843A9642DB68C384',
 		finalizedHeight: 3908592,
-		finalizedPoint: 26,
-		geoLocation: null,
 		height: 3908606,
 		isHealthy: true,
 		isSslEnabled: false,
@@ -35,19 +28,11 @@ export const peerNodeListResponse = [
 		restVersion: '2.5.2',
 		roles: 3,
 		version: '1.0.3.11'
-	}
-];
-
-// Contract-based: no API-only node was available to capture.
-export const apiNodeListResponse = [
+	},
 	{
 		balance: 0,
 		endpoint: 'https://api-only-node.example:3001',
-		finalizedEpoch: 5476,
-		finalizedHash: '442D78DEACEBC094FA3BFD477D9959977D15B4DBD89DF922C17A78E1F40E4C3C',
 		finalizedHeight: 3941988,
-		finalizedPoint: 43,
-		geoLocation: null,
 		height: 3942008,
 		isHealthy: true,
 		isSslEnabled: true,

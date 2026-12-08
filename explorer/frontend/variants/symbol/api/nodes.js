@@ -1,20 +1,15 @@
-import config from '@/app/config';
-import { makeRequest } from '@/app/utils/server';
+import { createApiUrl, makeRequest } from '@/app/utils/server';
 
 /** @typedef {import('../types/Node').NodeInfo} NodeInfo */
 
 /**
- * Fetches Symbol nodes from Nodewatch, with peer nodes first, followed by API-only nodes.
+ * Fetches Symbol nodes from Explorer REST in Nodewatch order (peer nodes first, then API-only nodes).
  * @returns {Promise<NodeInfo[]>} The Symbol node list.
  */
 export const fetchNodeList = async () => {
-	const baseURL = `${config.PUBLIC_NODEWATCH_URL}/api/symbol/nodes`;
-	const [peerNodes, apiNodes] = await Promise.all([
-		makeRequest(`${baseURL}/peer`),
-		makeRequest(`${baseURL}/api`)
-	]);
+	const nodes = await makeRequest(createApiUrl('nodes'));
 
-	return [...peerNodes, ...apiNodes].map(nodeInfoFromDTO);
+	return nodes.map(nodeInfoFromDTO);
 };
 
 /**
