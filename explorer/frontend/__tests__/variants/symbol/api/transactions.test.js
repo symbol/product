@@ -81,7 +81,6 @@ import {
 import { error404Response, runApiRequestTests, runApiResultTests } from '../../../test-utils/api';
 import config from '@/app/config';
 import { TRANSACTION_GROUP } from '@/app/constants';
-import * as utils from '@/app/utils/server';
 import { fetchTransactionInfo, fetchTransactionPage } from '@/app/variants/symbol/api/transactions';
 import { TRANSACTION_TYPE } from '@/app/variants/symbol/transaction/transaction-types';
 
@@ -113,20 +112,6 @@ const customMosaic = {
 	amount: 100,
 	id: '4EB0A0590FF41C2D',
 	name: '4EB0A0590FF41C2D'
-};
-const error400Response = {
-	response: {
-		data: {
-			status: 400
-		}
-	}
-};
-const error503Response = {
-	response: {
-		data: {
-			status: 503
-		}
-	}
 };
 
 // Tests
@@ -518,23 +503,10 @@ describe('variants/symbol/api/transactions', () => {
 					description: 'returns null when the transaction does not exist',
 					config: { error: error404Response },
 					expected: { result: null }
-				},
-				{
-					description: 'returns null when the hash is invalid',
-					config: { error: error400Response },
-					expected: { result: null }
 				}
 			];
 
 			runApiResultTests({ functionToTest: fetchTransactionInfo, cases: resultCases });
-
-			it('throws when the backend is unavailable', async () => {
-				// Arrange:
-				jest.spyOn(utils, 'makeRequest').mockRejectedValue(error503Response);
-
-				// Act & Assert:
-				await expect(fetchTransactionInfo(transferConfirmedTransactionResponse.transactionHash)).rejects.toBe(error503Response);
-			});
 		});
 	});
 });

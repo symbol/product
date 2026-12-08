@@ -8,6 +8,9 @@ import { TRANSACTION_TYPE } from '@/variant/transaction/transaction-types';
 
 const { senderAddress, recipientAddress } = transferConfirmedListItem;
 const otherAddress = harvestingAccount.address;
+
+// Fixtures
+
 const selfTransferListItem = {
 	...transferConfirmedListItem,
 	recipientAddress: senderAddress
