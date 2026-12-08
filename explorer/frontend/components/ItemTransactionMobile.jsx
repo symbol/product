@@ -12,7 +12,7 @@ import Link from 'next/link';
 import { useTranslation } from 'next-i18next';
 
 const ItemTransactionMobile = ({ data, isTimestampShown }) => {
-	const { hash, sender, recipient, value, type, timestamp, direction } = data;
+	const { hash, senderAddress, recipientAddress, value, type, timestamp, direction } = data;
 	const { t } = useTranslation();
 	const typeText = t(getTransactionTypeInfo(type).localeKey);
 
@@ -42,15 +42,15 @@ const ItemTransactionMobile = ({ data, isTimestampShown }) => {
 				</div>
 			</Link>
 			<div>
-				<ValueAccount address={sender} size="sm" />
-				{!!recipient && (
+				<ValueAccount address={senderAddress} size="sm" />
+				{!!recipientAddress && (
 					<div className={styles.row}>
 						<CustomImage
 							className={styles.iconDirection}
 							src={createAssetURL('/images/icon-transaction-direction.svg')}
 							alt="Transaction direction"
 						/>
-						<ValueAccount address={recipient} size="sm" />
+						<ValueAccount address={recipientAddress} size="sm" />
 					</div>
 				)}
 			</div>

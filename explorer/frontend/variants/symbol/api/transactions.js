@@ -1,7 +1,6 @@
 import { SYMBOL_MESSAGE_TYPE, SYMBOL_TRANSACTION_GROUP } from '../constants';
 import { TRANSACTION_TYPE } from '../transaction/transaction-types';
 import config from '@/app/config';
-import { ACCOUNT_STATE_CHANGE_ACTION, TRANSACTION_DIRECTION } from '@/app/constants';
 import {
 	createApiUrl,
 	createPage,
@@ -11,26 +10,25 @@ import {
 	makeRequest
 } from '@/app/utils/server';
 
-/** @typedef {import('../types/Transaction').AccountStateChange} AccountStateChange */
-/** @typedef {import('../types/Transaction').Page} Page */
-/** @typedef {import('../types/Transaction').TransactionBodyItem} TransactionBodyItem */
-/** @typedef {import('../types/Transaction').TransactionInfo} TransactionInfo */
-/** @typedef {import('../types/Transaction').TransactionListItem} TransactionListItem */
+/** @typedef {import('@/app/types/Transaction').TransactionBodyItem} TransactionBodyItem */
+/** @typedef {import('@/app/types/Transaction').TransactionInfo} TransactionInfo */
+/** @typedef {import('@/app/types/Transaction').TransactionListItem} TransactionListItem */
+/**
+ * @template T
+ * @typedef {import('@/app/types/Page').Page<T>} Page
+ */
 
 const EMPTY_MOSAIC_ID = '0000000000000000';
-const MAX_MOSAIC_DIVISIBILITY = 6;
 
 const SUPPLY_CHANGE_ACTION = {
 	INCREASE: 'increase',
 	DECREASE: 'decrease'
 };
 
-const accountStateChangeTransactionTypes = [TRANSACTION_TYPE.TRANSFER, TRANSACTION_TYPE.MOSAIC_SUPPLY_REVOCATION];
-
 /**
  * Fetches the transaction page.
  * @param {object} [searchParams] - Search parameters.
- * @returns {Promise<Page>} The page of transactions.
+ * @returns {Promise<Page<TransactionListItem>>} The page of transactions.
  */
 export const fetchTransactionPage = async searchParams => {
 	const { filter, pageNumber, pageSize } = createSearchCriteria(searchParams);
@@ -38,15 +36,31 @@ export const fetchTransactionPage = async searchParams => {
 	if (filter.group === SYMBOL_TRANSACTION_GROUP.UNCONFIRMED)
 		return fetchUnconfirmedTransactionPage(pageNumber, pageSize);
 
-	const searchCriteria = {
-		pageNumber,
-		pageSize,
-		filter: createTransactionFilter(filter)
+	const { address, from, to } = filter;
+	const requestFilter = {
+		transactionTypes: filter.types,
+		mosaic: filter.mosaic,
+		height: filter.height
 	};
-	const transactionDTOs = await makeRequest(createSearchURL(createApiUrl('transactions'), searchCriteria));
 
-	return createPage(transactionDTOs, pageNumber, transactionDTO =>
-		transactionListItemFromDTO(transactionDTO, SYMBOL_TRANSACTION_GROUP.CONFIRMED, filter.address));
+	// With an account address, "from" and "to" select the transactions between that account and the other one.
+	if (address && from) {
+		requestFilter.senderAddress = from;
+		requestFilter.recipientAddress = address;
+	} else if (address && to) {
+		requestFilter.senderAddress = address;
+		requestFilter.recipientAddress = to;
+	} else {
+		requestFilter.address = address;
+		requestFilter.senderAddress = from;
+		requestFilter.recipientAddress = to;
+	}
+
+	const searchCriteria = { pageNumber, pageSize, filter: requestFilter };
+	const transactionDTOs = await makeRequest(createSearchURL(createApiUrl('transactions'), searchCriteria));
+	const options = { group: SYMBOL_TRANSACTION_GROUP.CONFIRMED, mosaic: filter.mosaic };
+
+	return createPage(transactionDTOs, pageNumber, transactionDTO => transactionListItemFromDTO(transactionDTO, options));
 };
 
 /**
@@ -64,104 +78,40 @@ export const fetchTransactionInfo = createTryFetchInfoFunction(async hash => {
  * Fetches all unconfirmed transactions and cuts the requested page out of them.
  * @param {number} pageNumber - The page number.
  * @param {number} pageSize - The page size.
- * @returns {Promise<Page>} The page of unconfirmed transactions.
+ * @returns {Promise<Page<TransactionListItem>>} The page of unconfirmed transactions.
  */
 const fetchUnconfirmedTransactionPage = async (pageNumber, pageSize) => {
 	const transactionDTOs = await makeRequest(createApiUrl('transactions/unconfirmed'));
 	const offset = pageSize * (pageNumber - 1);
 	const pageTransactionDTOs = transactionDTOs.slice(offset, offset + pageSize);
+	const options = { group: SYMBOL_TRANSACTION_GROUP.UNCONFIRMED };
 
-	return createPage(pageTransactionDTOs, pageNumber, transactionDTO =>
-		transactionListItemFromDTO(transactionDTO, SYMBOL_TRANSACTION_GROUP.UNCONFIRMED));
-};
-
-const isValueSet = value => value !== undefined && value !== null && value !== '';
-
-/**
- * Creates the address part of the request filter. With an account address, "from" and "to" select
- * the transactions between that account and the other one.
- * @param {object} filter - Search filter.
- * @returns {object} The address filter.
- */
-const createAddressFilter = ({ address, from, to }) => {
-	if (address && from)
-		return { senderAddress: from, recipientAddress: address };
-
-	if (address && to)
-		return { senderAddress: address, recipientAddress: to };
-
-	return {
-		address,
-		senderAddress: from,
-		recipientAddress: to
-	};
+	return createPage(pageTransactionDTOs, pageNumber, transactionDTO => transactionListItemFromDTO(transactionDTO, options));
 };
 
 /**
- * Creates the request filter from the search filter. Keeps only the supported filters with a value.
- * @param {object} filter - Search filter.
- * @returns {object} The request filter.
- */
-const createTransactionFilter = filter => {
-	const transactionFilter = {
-		...createAddressFilter(filter),
-		transactionTypes: filter.types,
-		mosaic: filter.mosaic,
-		height: filter.height
-	};
-
-	return Object.fromEntries(Object.entries(transactionFilter).filter(([, value]) => isValueSet(value)));
-};
-
-/**
- * Gets the transaction direction for the account.
- * @param {string} sender - The sender address.
- * @param {string|null} recipient - The recipient address.
- * @param {string} [address] - The requested account address.
- * @returns {'incoming'|'outgoing'|null} The transaction direction, null when the account is not the sender or the recipient.
- */
-const getTransactionDirection = (sender, recipient, address) => {
-	if (sender === address)
-		return TRANSACTION_DIRECTION.OUTGOING;
-
-	if (recipient === address)
-		return TRANSACTION_DIRECTION.INCOMING;
-
-	return null;
-};
-
-const getTransactionMosaics = transactionDTO => {
-	if (transactionDTO.transactionType !== TRANSACTION_TYPE.TRANSFER)
-		return [];
-
-	return transactionDTO.value.filter(item => !item.message);
-};
-
-const getNativeMosaicAmount = mosaics => mosaics.find(mosaic => mosaic.id === config.PUBLIC_NATIVE_MOSAIC_ID)?.amount ?? 0;
-
-/**
- * Converts a transaction DTO to a transaction list item. Only a transfer carries mosaics.
+ * Converts a transaction DTO to a transaction list item.
  * @param {object} transactionDTO - The transaction DTO to convert.
- * @param {string} group - The transaction group.
- * @param {string} [address] - The requested account address, used to derive the direction.
+ * @param {object} options - The mapping options.
+ * @param {string} options.group - The transaction group.
+ * @param {string} [options.mosaic] - The id of the mosaic to put first in the value.
  * @returns {TransactionListItem} The transaction list item.
  */
-const transactionListItemFromDTO = (transactionDTO, group, address) => {
-	const { fromAddress: sender, toAddress: recipient } = transactionDTO;
-	const direction = getTransactionDirection(sender, recipient, address);
-	const mosaics = getTransactionMosaics(transactionDTO);
+const transactionListItemFromDTO = (transactionDTO, options) => {
+	const isRequestedMosaic = mosaic => mosaic.id === options.mosaic;
+	const mosaics = transferMosaicsFromDTO(transactionDTO)
+		.sort((first, second) => Number(isRequestedMosaic(second)) - Number(isRequestedMosaic(first)));
 
 	return {
 		type: transactionDTO.transactionType,
-		group,
+		group: options.group,
 		hash: transactionDTO.transactionHash,
+		// The time the transaction was confirmed, null for an unconfirmed transaction.
 		timestamp: transactionDTO.timestamp,
-		signer: sender,
-		sender,
-		recipient,
-		account: direction === TRANSACTION_DIRECTION.OUTGOING ? recipient : sender,
-		direction,
+		deadline: transactionDTO.deadline,
 		height: transactionDTO.height || null,
+		senderAddress: transactionDTO.fromAddress,
+		recipientAddress: transactionDTO.toAddress,
 		fee: transactionDTO.fee,
 		amount: getNativeMosaicAmount(mosaics),
 		value: mosaics
@@ -174,38 +124,28 @@ const transactionListItemFromDTO = (transactionDTO, group, address) => {
  * @returns {TransactionInfo} The transaction info object.
  */
 const transactionInfoFromDTO = transactionDTO => {
-	const body = transactionDTO.graphic.transactions.map(transactionBodyItemFromDTO);
-	const mosaics = getTransactionMosaics(transactionDTO);
+	const mosaics = transferMosaicsFromDTO(transactionDTO);
+	const cosignatures = (transactionDTO.cosignatures ?? []).map(cosignatureDTO => ({
+		signerAddress: cosignatureDTO.signer,
+		signature: cosignatureDTO.signature
+	}));
 
 	return {
 		type: transactionDTO.transactionType,
 		group: transactionDTO.group,
 		hash: transactionDTO.transactionHash,
+		// The time the transaction was confirmed, null for an unconfirmed transaction.
 		timestamp: transactionDTO.timestamp,
 		deadline: transactionDTO.deadline,
-		signer: transactionDTO.fromAddress,
-		sender: transactionDTO.fromAddress,
-		recipient: transactionDTO.toAddress,
 		height: transactionDTO.height || null,
+		signerAddress: transactionDTO.fromAddress,
 		signature: transactionDTO.signature,
 		fee: transactionDTO.fee,
 		amount: getNativeMosaicAmount(mosaics),
-		value: mosaics,
-		body,
 		size: transactionDTO.size,
 		version: transactionDTO.version,
-		signatures: transactionDTO.cosignatures ?? [],
-		accountStateChange: createAccountStateChange(body)
-	};
-};
-
-const formatTransferMessage = message => {
-	if (!message)
-		return null;
-
-	return {
-		type: message.type ?? SYMBOL_MESSAGE_TYPE.RAW,
-		text: message.text
+		body: transactionDTO.graphic.transactions.map(bodyItemFromDTO),
+		cosignatures
 	};
 };
 
@@ -214,90 +154,348 @@ const formatTransferMessage = message => {
  * @param {object} bodyItemDTO - The body item DTO to convert.
  * @returns {TransactionBodyItem} The body item.
  */
-const transactionBodyItemFromDTO = bodyItemDTO => {
-	const { type, sender, recipient, detail } = bodyItemDTO;
-	const bodyItem = {
-		type,
-		sender,
-		recipient,
-		...detail
-	};
-
-	switch (type) {
+const bodyItemFromDTO = bodyItemDTO => {
+	switch (bodyItemDTO.type) {
 	case TRANSACTION_TYPE.TRANSFER:
-		return {
-			...bodyItem,
-			message: formatTransferMessage(bodyItem.message)
-		};
-	case TRANSACTION_TYPE.MOSAIC_SUPPLY_CHANGE: {
-		const { action, delta, ...supplyChange } = bodyItem;
-		const isDecrease = action === SUPPLY_CHANGE_ACTION.DECREASE;
-
-		return {
-			...supplyChange,
-			delta: isDecrease ? -Number(delta) : Number(delta)
-		};
-	}
+		return transferBodyItemFromDTO(bodyItemDTO);
+	case TRANSACTION_TYPE.NAMESPACE_REGISTRATION:
+		return namespaceRegistrationBodyItemFromDTO(bodyItemDTO);
+	case TRANSACTION_TYPE.ADDRESS_ALIAS:
+		return addressAliasBodyItemFromDTO(bodyItemDTO);
+	case TRANSACTION_TYPE.MOSAIC_ALIAS:
+		return mosaicAliasBodyItemFromDTO(bodyItemDTO);
+	case TRANSACTION_TYPE.MOSAIC_DEFINITION:
+		return mosaicDefinitionBodyItemFromDTO(bodyItemDTO);
+	case TRANSACTION_TYPE.MOSAIC_SUPPLY_CHANGE:
+		return mosaicSupplyChangeBodyItemFromDTO(bodyItemDTO);
+	case TRANSACTION_TYPE.MOSAIC_SUPPLY_REVOCATION:
+		return mosaicSupplyRevocationBodyItemFromDTO(bodyItemDTO);
+	case TRANSACTION_TYPE.MULTISIG_ACCOUNT_MODIFICATION:
+		return multisigAccountModificationBodyItemFromDTO(bodyItemDTO);
+	case TRANSACTION_TYPE.HASH_LOCK:
+		return hashLockBodyItemFromDTO(bodyItemDTO);
+	case TRANSACTION_TYPE.SECRET_LOCK:
+		return secretLockBodyItemFromDTO(bodyItemDTO);
+	case TRANSACTION_TYPE.SECRET_PROOF:
+		return secretProofBodyItemFromDTO(bodyItemDTO);
+	case TRANSACTION_TYPE.ACCOUNT_ADDRESS_RESTRICTION:
+		return accountAddressRestrictionBodyItemFromDTO(bodyItemDTO);
+	case TRANSACTION_TYPE.ACCOUNT_MOSAIC_RESTRICTION:
+		return accountMosaicRestrictionBodyItemFromDTO(bodyItemDTO);
+	case TRANSACTION_TYPE.ACCOUNT_OPERATION_RESTRICTION:
+		return accountOperationRestrictionBodyItemFromDTO(bodyItemDTO);
+	case TRANSACTION_TYPE.ACCOUNT_KEY_LINK:
+	case TRANSACTION_TYPE.VRF_KEY_LINK:
+	case TRANSACTION_TYPE.NODE_KEY_LINK:
+		return keyLinkBodyItemFromDTO(bodyItemDTO);
+	case TRANSACTION_TYPE.VOTING_KEY_LINK:
+		return votingKeyLinkBodyItemFromDTO(bodyItemDTO);
+	case TRANSACTION_TYPE.MOSAIC_ADDRESS_RESTRICTION:
+		return mosaicAddressRestrictionBodyItemFromDTO(bodyItemDTO);
 	case TRANSACTION_TYPE.MOSAIC_GLOBAL_RESTRICTION:
-		return {
-			...bodyItem,
-			referenceMosaicId: bodyItem.referenceMosaicId === EMPTY_MOSAIC_ID ? null : bodyItem.referenceMosaicId
-		};
+		return mosaicGlobalRestrictionBodyItemFromDTO(bodyItemDTO);
+	case TRANSACTION_TYPE.ACCOUNT_METADATA:
+		return accountMetadataBodyItemFromDTO(bodyItemDTO);
+	case TRANSACTION_TYPE.MOSAIC_METADATA:
+		return mosaicMetadataBodyItemFromDTO(bodyItemDTO);
+	case TRANSACTION_TYPE.NAMESPACE_METADATA:
+		return namespaceMetadataBodyItemFromDTO(bodyItemDTO);
 	default:
-		return bodyItem;
+		return baseBodyItemFromDTO(bodyItemDTO);
 	}
 };
 
-const getAccountStateChangeAction = amount => {
-	if (amount > 0)
-		return ACCOUNT_STATE_CHANGE_ACTION.RECEIVE;
+const baseBodyItemFromDTO = bodyItemDTO => ({
+	type: bodyItemDTO.type,
+	senderAddress: bodyItemDTO.sender
+});
 
-	if (amount < 0)
-		return ACCOUNT_STATE_CHANGE_ACTION.SEND;
+const transferBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
 
-	return ACCOUNT_STATE_CHANGE_ACTION.NONE;
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		recipientAddress: detail.recipient,
+		mosaics: detail.mosaics.map(mosaicFromDTO),
+		message: messageFromDTO(detail.message)
+	};
 };
 
-const addAccountMosaicAmount = (accountMosaicAmounts, address, mosaicId, amount) => {
-	const mosaicAmounts = accountMosaicAmounts[address] ?? {};
+const namespaceRegistrationBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
 
-	mosaicAmounts[mosaicId] = (mosaicAmounts[mosaicId] ?? 0) + amount;
-	accountMosaicAmounts[address] = mosaicAmounts;
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		namespaceId: detail.namespaceId,
+		namespaceName: detail.namespaceName,
+		registrationType: detail.registrationType,
+		parentId: detail.parentId,
+		duration: detail.duration
+	};
 };
 
-/**
- * Creates the account state change list from the body items. Sums the mosaics each account sends
- * and receives in the transactions that move mosaics between two accounts.
- * @param {TransactionBodyItem[]} body - The transaction body items.
- * @returns {AccountStateChange[]} The account state change list.
- */
-const createAccountStateChange = body => {
-	const accountMosaicAmounts = {};
-	const mosaicInfos = {};
-	const mosaicMoves = body
-		.filter(transaction => accountStateChangeTransactionTypes.includes(transaction.type))
-		.flatMap(({ sender, recipient, mosaics }) => mosaics.map(mosaic => ({
-			sender,
-			recipient,
-			mosaic
-		})));
+const addressAliasBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
 
-	mosaicMoves.forEach(({ sender, recipient, mosaic }) => {
-		addAccountMosaicAmount(accountMosaicAmounts, sender, mosaic.id, -mosaic.amount);
-		addAccountMosaicAmount(accountMosaicAmounts, recipient, mosaic.id, mosaic.amount);
-		mosaicInfos[mosaic.id] = mosaic;
-	});
-
-	return Object.entries(accountMosaicAmounts).map(([address, mosaicAmounts]) => {
-		const mosaics = Object.entries(mosaicAmounts).map(([mosaicId, amount]) => ({
-			...mosaicInfos[mosaicId],
-			amount: Number(amount.toFixed(MAX_MOSAIC_DIVISIBILITY))
-		}));
-
-		return {
-			address,
-			action: mosaics.map(mosaic => getAccountStateChangeAction(mosaic.amount)),
-			mosaic: mosaics
-		};
-	});
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		aliasAction: detail.aliasAction,
+		namespaceId: detail.namespaceId,
+		namespaceName: detail.namespaceName,
+		address: detail.address
+	};
 };
+
+const mosaicAliasBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
+
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		aliasAction: detail.aliasAction,
+		namespaceId: detail.namespaceId,
+		namespaceName: detail.namespaceName,
+		mosaicId: detail.mosaicId
+	};
+};
+
+const mosaicDefinitionBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
+
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		mosaicId: detail.mosaicId,
+		divisibility: detail.divisibility,
+		duration: detail.duration,
+		nonce: detail.nonce,
+		isSupplyMutable: detail.supplyMutable,
+		isTransferable: detail.transferable,
+		isRestrictable: detail.restrictable,
+		isRevokable: detail.revokable
+	};
+};
+
+const mosaicSupplyChangeBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
+	const delta = Number(detail.delta);
+
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		mosaicId: detail.mosaicId,
+		delta: detail.action === SUPPLY_CHANGE_ACTION.DECREASE ? -delta : delta
+	};
+};
+
+const mosaicSupplyRevocationBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
+
+	// A revocation moves the mosaic from the source account to the sender.
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		senderAddress: bodyItemDTO.recipient,
+		sourceAddress: detail.address,
+		mosaic: mosaicFromDTO(detail.mosaics[0])
+	};
+};
+
+const multisigAccountModificationBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
+
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		minApprovalDelta: detail.minApprovalDelta,
+		minRemovalDelta: detail.minRemovalDelta,
+		addressAdditions: detail.addressAdditions,
+		addressDeletions: detail.addressDeletions
+	};
+};
+
+const hashLockBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
+
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		duration: detail.duration,
+		aggregateHash: detail.hash,
+		mosaic: mosaicFromDTO(detail.mosaics[0])
+	};
+};
+
+const secretLockBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
+
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		recipientAddress: detail.recipient,
+		duration: detail.duration,
+		secret: detail.secret,
+		hashAlgorithm: detail.hashAlgorithm,
+		mosaic: mosaicFromDTO(detail.mosaics[0])
+	};
+};
+
+const secretProofBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
+
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		recipientAddress: detail.recipient,
+		secret: detail.secret,
+		proof: detail.proof,
+		hashAlgorithm: detail.hashAlgorithm
+	};
+};
+
+const accountAddressRestrictionBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
+
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		restrictionFlags: detail.restrictionFlags,
+		restrictionType: detail.restrictionType,
+		restrictionAddressAdditions: detail.restrictionAddressAdditions,
+		restrictionAddressDeletions: detail.restrictionAddressDeletions
+	};
+};
+
+const accountMosaicRestrictionBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
+
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		restrictionFlags: detail.restrictionFlags,
+		restrictionType: detail.restrictionType,
+		restrictionMosaicAdditions: detail.restrictionMosaicAdditions,
+		restrictionMosaicDeletions: detail.restrictionMosaicDeletions
+	};
+};
+
+const accountOperationRestrictionBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
+
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		restrictionFlags: detail.restrictionFlags,
+		restrictionType: detail.restrictionType,
+		restrictionOperationAdditions: detail.restrictionOperationAdditions,
+		restrictionOperationDeletions: detail.restrictionOperationDeletions
+	};
+};
+
+const keyLinkBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
+
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		linkAction: detail.linkAction,
+		linkedPublicKey: detail.linkedPublicKey,
+		linkedAccountAddress: detail.linkedAccountAddress
+	};
+};
+
+const votingKeyLinkBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
+
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		linkAction: detail.linkAction,
+		linkedPublicKey: detail.linkedPublicKey,
+		linkedAccountAddress: detail.linkedAccountAddress,
+		startEpoch: detail.startEpoch,
+		endEpoch: detail.endEpoch
+	};
+};
+
+const mosaicAddressRestrictionBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
+
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		mosaicId: detail.mosaicId,
+		mosaicNames: detail.mosaicAliasNames,
+		targetAddress: detail.targetAddress,
+		restrictionKey: detail.restrictionKey,
+		previousRestrictionValue: detail.previousRestrictionValue,
+		newRestrictionValue: detail.newRestrictionValue
+	};
+};
+
+const mosaicGlobalRestrictionBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
+
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		mosaicId: detail.mosaicId,
+		mosaicNames: detail.mosaicAliasNames,
+		referenceMosaicId: detail.referenceMosaicId === EMPTY_MOSAIC_ID ? null : detail.referenceMosaicId,
+		restrictionKey: detail.restrictionKey,
+		previousRestrictionType: detail.previousRestrictionType,
+		previousRestrictionValue: detail.previousRestrictionValue,
+		newRestrictionType: detail.newRestrictionType,
+		newRestrictionValue: detail.newRestrictionValue
+	};
+};
+
+const accountMetadataBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
+
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		targetAddress: detail.targetAddress,
+		scopedMetadataKey: detail.scopedMetadataKey,
+		metadataValueDelta: detail.valueDelta,
+		valueSizeDelta: detail.valueSizeDelta
+	};
+};
+
+const mosaicMetadataBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
+
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		targetAddress: detail.targetAddress,
+		scopedMetadataKey: detail.scopedMetadataKey,
+		metadataValueDelta: detail.valueDelta,
+		valueSizeDelta: detail.valueSizeDelta,
+		targetMosaicId: detail.targetMosaicId,
+		targetMosaicNames: detail.targetMosaicAliasNames
+	};
+};
+
+const namespaceMetadataBodyItemFromDTO = bodyItemDTO => {
+	const { detail } = bodyItemDTO;
+
+	return {
+		...baseBodyItemFromDTO(bodyItemDTO),
+		targetAddress: detail.targetAddress,
+		scopedMetadataKey: detail.scopedMetadataKey,
+		metadataValueDelta: detail.valueDelta,
+		valueSizeDelta: detail.valueSizeDelta,
+		targetNamespaceId: detail.targetNamespaceId,
+		namespaceName: detail.namespaceName
+	};
+};
+
+const transferMosaicsFromDTO = transactionDTO => {
+	if (transactionDTO.transactionType !== TRANSACTION_TYPE.TRANSFER)
+		return [];
+
+	return transactionDTO.value.filter(item => !item.message).map(mosaicFromDTO);
+};
+
+const mosaicFromDTO = mosaicDTO => ({
+	id: mosaicDTO.id,
+	name: mosaicDTO.name,
+	amount: mosaicDTO.amount
+});
+
+const messageFromDTO = messageDTO => {
+	if (!messageDTO)
+		return null;
+
+	return {
+		type: messageDTO.type ?? SYMBOL_MESSAGE_TYPE.RAW,
+		text: messageDTO.text
+	};
+};
+
+const getNativeMosaicAmount = mosaics => mosaics.find(mosaic => mosaic.id === config.PUBLIC_NATIVE_MOSAIC_ID)?.amount ?? 0;

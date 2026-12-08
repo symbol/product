@@ -16,7 +16,7 @@ jest.mock('next/router', () => ({
 describe('components/RecentTransactions', () => {
 	const blockTime = 30;
 	const baseTransaction = {
-		signer: 'NBTESTADDRESS',
+		senderAddress: 'NBTESTADDRESS',
 		hash: 'transaction-hash',
 		timestamp: 123456,
 		amount: 1000
@@ -55,5 +55,23 @@ describe('components/RecentTransactions', () => {
 		// Assert:
 		expect(screen.queryByText(/value_transactionConfirmationTime/)).not.toBeInTheDocument();
 		expect(screen.queryByText('label_awaitingCosignatures')).not.toBeInTheDocument();
+	});
+
+	it('shows the sender address in the tooltip', () => {
+		// Arrange:
+		const signerAddress = 'NBSIGNERADDRESS';
+		const data = [{
+			...baseTransaction,
+			signerAddress,
+			type: TRANSACTION_TYPE.TRANSFER,
+			group: TRANSACTION_GROUP.CONFIRMED
+		}];
+
+		// Act:
+		render(<RecentTransactions data={data} blockTime={blockTime} />);
+
+		// Assert:
+		expect(screen.getByTitle(new RegExp(baseTransaction.senderAddress))).toBeInTheDocument();
+		expect(screen.queryByTitle(new RegExp(signerAddress))).not.toBeInTheDocument();
 	});
 });

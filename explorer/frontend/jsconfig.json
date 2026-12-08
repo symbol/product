@@ -11,6 +11,7 @@
 			"@/app/pages/*": ["pages/*"],
 			"@/app/public/*": ["public/*"],
 			"@/app/styles/*": ["styles/*"],
+			"@/app/types/*": ["types/*"],
 			"@/app/utils": ["utils"],
 			"@/app/utils/*": ["utils/*"],
 			"@/app/variants/*": ["variants/*"],

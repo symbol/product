@@ -1,6 +1,7 @@
 export const TRANSACTION_KIND = {
 	TRANSFER: 'transfer',
 	AGGREGATE: 'aggregate',
+	REVOCATION: 'revocation',
 	OTHER: 'other'
 };
 

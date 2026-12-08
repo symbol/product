@@ -85,7 +85,7 @@ import {
 } from '../../../../__fixtures__/local/symbol/transaction-list-unconfirmed';
 import { error404Response, runApiRequestTests, runApiResultTests } from '../../../test-utils/api';
 import config from '@/app/config';
-import { TRANSACTION_DIRECTION, TRANSACTION_GROUP } from '@/app/constants';
+import { TRANSACTION_GROUP } from '@/app/constants';
 import * as utils from '@/app/utils/server';
 import { fetchTransactionInfo, fetchTransactionPage } from '@/app/variants/symbol/api/transactions';
 import { TRANSACTION_TYPE } from '@/app/variants/symbol/transaction/transaction-types';
@@ -112,8 +112,8 @@ const transactionURL = 'https://explorer.backend/transaction';
 const emptyPageResponse = [];
 const nativeMosaicId = '72C0212E67A08BCE';
 const blockHeight = 3912970;
-const senderAddress = transferConfirmedTransaction.sender;
-const recipientAddress = transferConfirmedTransaction.recipient;
+const { senderAddress, recipientAddress } = transferConfirmedListItem;
+const [nativeMosaic] = transferConfirmedListItem.value;
 const customMosaic = {
 	amount: 100,
 	id: '4EB0A0590FF41C2D',
@@ -340,37 +340,22 @@ describe('variants/symbol/api/transactions', () => {
 					}
 				},
 				{
-					description: 'marks a transfer as incoming when the recipient "address" is provided',
+					description: 'puts the mosaic first when "mosaic" is provided',
 					config: {
-						params: { address: recipientAddress },
-						response: [transferConfirmedListItemResponse]
+						params: { mosaic: customMosaic.id },
+						response: [
+							{
+								...transferConfirmedListItemResponse,
+								value: [nativeMosaic, customMosaic]
+							}
+						]
 					},
 					expected: {
 						result: {
 							data: [
 								{
 									...transferConfirmedListItem,
-									account: senderAddress,
-									direction: TRANSACTION_DIRECTION.INCOMING
-								}
-							],
-							pageNumber: 1
-						}
-					}
-				},
-				{
-					description: 'marks a transfer as outgoing when the sender "address" is provided',
-					config: {
-						params: { address: senderAddress },
-						response: [transferConfirmedListItemResponse]
-					},
-					expected: {
-						result: {
-							data: [
-								{
-									...transferConfirmedListItem,
-									account: recipientAddress,
-									direction: TRANSACTION_DIRECTION.OUTGOING
+									value: [customMosaic, nativeMosaic]
 								}
 							],
 							pageNumber: 1

@@ -195,24 +195,47 @@ describe('utils/server', () => {
 	});
 
 	describe('createSearchURL', () => {
-		it('returns search URL from search criteria', () => {
+		const runCreateSearchURLTest = (filter, expectedResult) => {
 			// Arrange:
 			const baseURL = 'http://foo.bar';
 			const searchCriteria = {
 				pageNumber: 3,
 				pageSize: 100,
-				filter: {
-					address: 'foo',
-					direction: 'incoming'
-				}
+				filter
 			};
-			const expectedResult = 'http://foo.bar?limit=100&offset=200&address=foo&direction=incoming';
 
 			// Act:
 			const result = createSearchURL(baseURL, searchCriteria);
 
 			// Assert:
 			expect(result).toBe(expectedResult);
+		};
+
+		it('returns search URL from search criteria', () => {
+			// Arrange:
+			const filter = {
+				address: 'foo',
+				direction: 'incoming'
+			};
+			const expectedResult = 'http://foo.bar?limit=100&offset=200&address=foo&direction=incoming';
+
+			// Act + Assert:
+			runCreateSearchURLTest(filter, expectedResult);
+		});
+
+		it('returns search URL without the filters that have no value', () => {
+			// Arrange:
+			const filter = {
+				address: 'foo',
+				from: undefined,
+				to: null,
+				mosaic: '',
+				isLatest: false
+			};
+			const expectedResult = 'http://foo.bar?limit=100&offset=200&address=foo&isLatest=false';
+
+			// Act + Assert:
+			runCreateSearchURLTest(filter, expectedResult);
 		});
 	});
 

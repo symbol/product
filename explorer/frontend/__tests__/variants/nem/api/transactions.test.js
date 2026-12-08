@@ -32,10 +32,14 @@ import {
 	transferMultipleMosaicsConfirmedTransaction,
 	transferNoMessageConfirmedTransaction
 } from '../../../../__fixtures__/local/transaction';
-import { transactionListConfirmed } from '../../../../__fixtures__/local/transaction-list-confirmed';
+import {
+	transactionListConfirmed,
+	transferConfirmedListItem,
+	transferMultipleMosaicsConfirmedListItem
+} from '../../../../__fixtures__/local/transaction-list-confirmed';
 import { transactionListUnconfirmed } from '../../../../__fixtures__/local/transaction-list-unconfirmed';
 import { error404Response, runApiRequestTests, runApiResultTests } from '../../../test-utils/api';
-import { TRANSACTION_DIRECTION, TRANSACTION_GROUP } from '@/app/constants';
+import { TRANSACTION_GROUP } from '@/app/constants';
 import { fetchTransactionInfo, fetchTransactionPage } from '@/app/variants/nem/api/transactions';
 import { TRANSACTION_TYPE } from '@/app/variants/nem/transaction/transaction-types';
 
@@ -56,12 +60,8 @@ const unconfirmedTransactionsURL = 'https://explorer.backend/transactions/unconf
 const transactionURL = 'https://explorer.backend/transaction';
 const emptyPageResponse = [];
 const unsupportedTransactionType = 'UNKNOWN';
-const senderAddress = transferConfirmedTransaction.sender;
-const recipientAddress = transferConfirmedTransaction.recipient;
-const transferConfirmedListItem = transactionListConfirmed.find(transaction => transaction.hash === transferConfirmedTransaction.hash);
-const transferMultipleMosaicsListItem = transactionListConfirmed.find(transaction =>
-	transaction.hash === transferMultipleMosaicsConfirmedTransaction.hash);
-const [nativeMosaic, customMosaic] = transferMultipleMosaicsListItem.body[0].mosaics;
+const { senderAddress, recipientAddress } = transferConfirmedListItem;
+const [nativeMosaic, customMosaic] = transferMultipleMosaicsConfirmedListItem.value;
 const unsupportedTransactionResponse = {
 	...accountKeyLinkConfirmedTransactionResponse,
 	transactionType: unsupportedTransactionType
@@ -72,7 +72,7 @@ const unsupportedTransaction = {
 	body: [
 		{
 			type: unsupportedTransactionType,
-			sender: accountKeyLinkConfirmedTransaction.sender
+			senderAddress: accountKeyLinkConfirmedTransaction.body[0].senderAddress
 		}
 	]
 };
@@ -191,44 +191,6 @@ describe('variants/nem/api/transactions', () => {
 					}
 				},
 				{
-					description: 'marks a transfer as incoming when the recipient "address" is provided',
-					config: {
-						params: { address: recipientAddress },
-						response: [transferConfirmedTransactionResponse]
-					},
-					expected: {
-						result: {
-							data: [
-								{
-									...transferConfirmedListItem,
-									account: senderAddress,
-									direction: TRANSACTION_DIRECTION.INCOMING
-								}
-							],
-							pageNumber: 1
-						}
-					}
-				},
-				{
-					description: 'marks a transfer as outgoing when the sender "address" is provided',
-					config: {
-						params: { address: senderAddress },
-						response: [transferConfirmedTransactionResponse]
-					},
-					expected: {
-						result: {
-							data: [
-								{
-									...transferConfirmedListItem,
-									account: recipientAddress,
-									direction: TRANSACTION_DIRECTION.OUTGOING
-								}
-							],
-							pageNumber: 1
-						}
-					}
-				},
-				{
 					description: 'puts the mosaic first when "mosaic" is provided',
 					config: {
 						params: { mosaic: customMosaic.id },
@@ -238,14 +200,8 @@ describe('variants/nem/api/transactions', () => {
 						result: {
 							data: [
 								{
-									...transferMultipleMosaicsListItem,
-									value: [customMosaic, nativeMosaic],
-									body: [
-										{
-											...transferMultipleMosaicsListItem.body[0],
-											mosaics: [customMosaic, nativeMosaic]
-										}
-									]
+									...transferMultipleMosaicsConfirmedListItem,
+									value: [customMosaic, nativeMosaic]
 								}
 							],
 							pageNumber: 1
@@ -346,6 +302,39 @@ describe('variants/nem/api/transactions', () => {
 					description: 'maps a multisig with an embedded multisig account modification',
 					config: { response: multisigMultisigAccountModificationConfirmedTransactionResponse },
 					expected: { result: multisigMultisigAccountModificationConfirmedTransaction }
+				},
+				{
+					description: 'maps the total fee with 6 decimals when the multisig fees have more than 6 digits',
+					config: {
+						response: {
+							...multisigConfirmedTransactionResponse,
+							fee: 12.345678
+						}
+					},
+					expected: {
+						result: {
+							...multisigConfirmedTransaction,
+							fee: 12.595678,
+							feesBreakdown: [
+								{
+									type: 'multisigFee',
+									amount: 12.345678
+								},
+								{
+									type: 'embeddedTransactionsFee',
+									amount: 0.1
+								},
+								{
+									type: 'signaturesFee',
+									amount: 0.15
+								},
+								{
+									type: 'totalFee',
+									amount: 12.595678
+								}
+							]
+						}
+					}
 				},
 				{
 					description: 'maps an unsupported transaction type to the base fields',
