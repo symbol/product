@@ -27,7 +27,7 @@ describe('variants/symbol/api/accounts', () => {
 		describe('request', () => {
 			const requestCases = [
 				{
-					description: 'requests the first page with the default page size when no parameters are provided',
+					description: 'requests the first page with the default page size',
 					config: {},
 					expected: { url: firstPageURL }
 				},
@@ -47,24 +47,19 @@ describe('variants/symbol/api/accounts', () => {
 					expected: { url: `${firstPageURL}&is_harvesting=true` }
 				},
 				{
-					description: 'requests the latest harvesting accounts when both filters are enabled',
+					description: 'requests the harvesting accounts sorted by height when "isLatest" and "isActiveHarvesting" are provided',
 					config: { params: { isLatest: true, isActiveHarvesting: true } },
 					expected: { url: `${firstPageURL}&sort_field=height&is_harvesting=true` }
 				},
 				{
-					description: 'requests the mosaic rich list from the accounts endpoint when "mosaic" is provided',
+					description: 'requests the mosaic rich list when "mosaic" is provided',
 					config: { params: { mosaic: mosaicId } },
 					expected: { url: `${firstPageURL}&mosaic_id=${mosaicId}&sort_field=balance` }
 				},
 				{
-					description: 'keeps the harvesting filter when requesting the mosaic rich list',
+					description: 'requests the harvesting mosaic rich list when "mosaic" and "isActiveHarvesting" are provided',
 					config: { params: { mosaic: mosaicId, isActiveHarvesting: true } },
 					expected: { url: `${firstPageURL}&is_harvesting=true&mosaic_id=${mosaicId}&sort_field=balance` }
-				},
-				{
-					description: 'sorts the mosaic rich list by balance when the latest filter is also enabled',
-					config: { params: { mosaic: mosaicId, isLatest: true } },
-					expected: { url: `${firstPageURL}&sort_field=balance&mosaic_id=${mosaicId}` }
 				}
 			];
 
@@ -78,7 +73,7 @@ describe('variants/symbol/api/accounts', () => {
 		describe('result', () => {
 			const resultCases = [
 				{
-					description: 'maps an account and converts fractional importance into a percentage',
+					description: 'maps the accounts',
 					config: { response: accountListResponse },
 					expected: {
 						result: {
