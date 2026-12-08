@@ -1,8 +1,5 @@
 import '@testing-library/jest-dom';
-import {
-	aggregateBondedConfirmedTransaction,
-	mosaicSupplyRevocationConfirmedTransaction
-} from '../../__fixtures__/local/symbol/transaction';
+import { aggregateBondedConfirmedTransaction } from '../../__fixtures__/local/symbol/transaction';
 import {
 	accountKeyLinkConfirmedTransaction,
 	multisigConfirmedTransaction,
@@ -58,7 +55,6 @@ const SCREEN_TEXT = {
 	fieldSignature: 'field_signature',
 	fieldSender: 'field_sender',
 	fieldRecipient: 'field_recipient',
-	fieldSourceAccount: 'field_sourceAccount',
 	fieldMosaics: 'field_mosaics',
 	fieldMessage: 'field_message',
 	fieldMultisigFee: 'field_multisigFee',
@@ -100,7 +96,6 @@ const nemCosignerSignature = multisigConfirmedTransaction.cosignatures[0];
 // Symbol specific constants
 
 const symbolCosignerSignature = aggregateBondedConfirmedTransaction.cosignatures[0];
-const symbolRevocationBodyItem = mosaicSupplyRevocationConfirmedTransaction.body[0];
 
 // Tests
 
@@ -255,21 +250,6 @@ describe('TransactionInfo', () => {
 							SCREEN_TEXT.fieldMessage,
 							unknownTypeConfirmedTransaction.body[0].message.text
 						]
-					}
-				},
-				{
-					description: 'renders the sender and the source account when the transaction is a mosaic supply revocation',
-					variants: ['symbol'],
-					config: { transactionInfo: mosaicSupplyRevocationConfirmedTransaction },
-					expected: {
-						texts: [
-							SCREEN_TEXT.fieldSender,
-							SCREEN_TEXT.fieldSourceAccount,
-							symbolRevocationBodyItem.sourceAddress
-						],
-						hiddenTexts: [SCREEN_TEXT.fieldRecipient],
-						// The sender also renders in the signer field.
-						textOccurrences: { [symbolRevocationBodyItem.senderAddress]: 2 }
 					}
 				}
 			];

@@ -76,6 +76,32 @@ const unsupportedTransaction = {
 		}
 	]
 };
+const multisigLongFeeTransactionResponse = {
+	...multisigConfirmedTransactionResponse,
+	fee: 12.345678
+};
+const multisigLongFeeTransaction = {
+	...multisigConfirmedTransaction,
+	fee: 12.595678,
+	feesBreakdown: [
+		{
+			type: 'multisigFee',
+			amount: 12.345678
+		},
+		{
+			type: 'embeddedTransactionsFee',
+			amount: 0.1
+		},
+		{
+			type: 'signaturesFee',
+			amount: 0.15
+		},
+		{
+			type: 'totalFee',
+			amount: 12.595678
+		}
+	]
+};
 
 // Tests
 
@@ -305,36 +331,8 @@ describe('variants/nem/api/transactions', () => {
 				},
 				{
 					description: 'maps the total fee with 6 decimals when the multisig fees have more than 6 digits',
-					config: {
-						response: {
-							...multisigConfirmedTransactionResponse,
-							fee: 12.345678
-						}
-					},
-					expected: {
-						result: {
-							...multisigConfirmedTransaction,
-							fee: 12.595678,
-							feesBreakdown: [
-								{
-									type: 'multisigFee',
-									amount: 12.345678
-								},
-								{
-									type: 'embeddedTransactionsFee',
-									amount: 0.1
-								},
-								{
-									type: 'signaturesFee',
-									amount: 0.15
-								},
-								{
-									type: 'totalFee',
-									amount: 12.595678
-								}
-							]
-						}
-					}
+					config: { response: multisigLongFeeTransactionResponse },
+					expected: { result: multisigLongFeeTransaction }
 				},
 				{
 					description: 'maps an unsupported transaction type to the base fields',

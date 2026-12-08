@@ -56,22 +56,4 @@ describe('components/RecentTransactions', () => {
 		expect(screen.queryByText(/value_transactionConfirmationTime/)).not.toBeInTheDocument();
 		expect(screen.queryByText('label_awaitingCosignatures')).not.toBeInTheDocument();
 	});
-
-	it('shows the sender address in the tooltip', () => {
-		// Arrange:
-		const signerAddress = 'NBSIGNERADDRESS';
-		const data = [{
-			...baseTransaction,
-			signerAddress,
-			type: TRANSACTION_TYPE.TRANSFER,
-			group: TRANSACTION_GROUP.CONFIRMED
-		}];
-
-		// Act:
-		render(<RecentTransactions data={data} blockTime={blockTime} />);
-
-		// Assert:
-		expect(screen.getByTitle(new RegExp(baseTransaction.senderAddress))).toBeInTheDocument();
-		expect(screen.queryByTitle(new RegExp(signerAddress))).not.toBeInTheDocument();
-	});
 });

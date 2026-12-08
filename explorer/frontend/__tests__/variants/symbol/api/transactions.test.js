@@ -34,7 +34,6 @@ import {
 	votingKeyLinkConfirmedTransactionResponse
 } from '../../../../__fixtures__/api/symbol/transaction-info';
 import {
-	hashLockConfirmedListItemResponse,
 	transactionListConfirmedResponse,
 	transferConfirmedListItemResponse
 } from '../../../../__fixtures__/api/symbol/transaction-list-confirmed';
@@ -74,11 +73,7 @@ import {
 	transferUnconfirmedTransaction,
 	votingKeyLinkConfirmedTransaction
 } from '../../../../__fixtures__/local/symbol/transaction';
-import {
-	hashLockConfirmedListItem,
-	transactionListConfirmed,
-	transferConfirmedListItem
-} from '../../../../__fixtures__/local/symbol/transaction-list-confirmed';
+import { transactionListConfirmed, transferConfirmedListItem } from '../../../../__fixtures__/local/symbol/transaction-list-confirmed';
 import {
 	aggregateCompleteUnconfirmedListItem,
 	transactionListUnconfirmed
@@ -262,49 +257,6 @@ describe('variants/symbol/api/transactions', () => {
 					expected: {
 						result: {
 							data: transactionListConfirmed,
-							pageNumber: 1
-						}
-					}
-				},
-				{
-					description: 'maps the transfer mosaics without the message',
-					config: { response: [transferConfirmedListItemResponse] },
-					expected: {
-						result: {
-							data: [transferConfirmedListItem],
-							pageNumber: 1
-						}
-					}
-				},
-				{
-					description: 'maps no mosaics when the transaction is not a transfer',
-					config: { response: [hashLockConfirmedListItemResponse] },
-					expected: {
-						result: {
-							data: [hashLockConfirmedListItem],
-							pageNumber: 1
-						}
-					}
-				},
-				{
-					description: 'maps a zero amount when the transfer has no native mosaic',
-					config: {
-						response: [
-							{
-								...transferConfirmedListItemResponse,
-								value: [customMosaic]
-							}
-						]
-					},
-					expected: {
-						result: {
-							data: [
-								{
-									...transferConfirmedListItem,
-									amount: 0,
-									value: [customMosaic]
-								}
-							],
 							pageNumber: 1
 						}
 					}

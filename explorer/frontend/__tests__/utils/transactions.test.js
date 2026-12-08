@@ -1,51 +1,29 @@
 import { harvestingAccount } from '../../__fixtures__/local/account';
-import { aggregateMosaicSupplyRevocationConfirmedTransaction } from '../../__fixtures__/local/symbol/transaction';
-import { transactionListConfirmed } from '../../__fixtures__/local/transaction-list-confirmed';
+import { transferConfirmedListItem } from '../../__fixtures__/local/transaction-list-confirmed';
 import { runTestCases } from '../test-utils/page';
 import { createAccountStateChange, createAccountTransaction } from '@/app/utils/transactions';
 import { TRANSACTION_TYPE } from '@/variant/transaction/transaction-types';
 
 // Constants
 
-const transferListItem = transactionListConfirmed.find(transaction => transaction.type === TRANSACTION_TYPE.TRANSFER);
-const { senderAddress, recipientAddress } = transferListItem;
+const { senderAddress, recipientAddress } = transferConfirmedListItem;
 const otherAddress = harvestingAccount.address;
 const selfTransferListItem = {
-	...transferListItem,
+	...transferConfirmedListItem,
 	recipientAddress: senderAddress
 };
-const firstMosaic = {
+
+const createFirstMosaic = amount => ({
 	id: 'first.mosaic',
 	name: 'first.mosaic',
-	amount: 0.1
-};
-const secondMosaic = {
+	amount
+});
+
+const createSecondMosaic = amount => ({
 	id: 'second.mosaic',
 	name: 'second.mosaic',
-	amount: 5
-};
-const transferBodyItem = {
-	type: TRANSACTION_TYPE.TRANSFER,
-	senderAddress,
-	recipientAddress,
-	mosaics: [firstMosaic, secondMosaic],
-	message: null
-};
-const returnTransferBodyItem = {
-	type: TRANSACTION_TYPE.TRANSFER,
-	senderAddress: recipientAddress,
-	recipientAddress: senderAddress,
-	mosaics: [firstMosaic],
-	message: null
-};
-const accountKeyLinkBodyItem = {
-	type: TRANSACTION_TYPE.ACCOUNT_KEY_LINK,
-	senderAddress
-};
-
-// Symbol specific constants
-
-const symbolRevocationBody = aggregateMosaicSupplyRevocationConfirmedTransaction.body;
+	amount
+});
 
 // Tests
 
@@ -67,9 +45,9 @@ describe('utils/transactions', () => {
 
 		const createAccountTransactionCases = [
 			{
-				description: 'returns the outgoing direction and the recipient address when the account is the sender',
+				description: 'returns the outgoing direction when the account is the sender',
 				config: {
-					transaction: transferListItem,
+					transaction: transferConfirmedListItem,
 					address: senderAddress
 				},
 				expected: {
@@ -78,9 +56,9 @@ describe('utils/transactions', () => {
 				}
 			},
 			{
-				description: 'returns the incoming direction and the sender address when the account is the recipient',
+				description: 'returns the incoming direction when the account is the recipient',
 				config: {
-					transaction: transferListItem,
+					transaction: transferConfirmedListItem,
 					address: recipientAddress
 				},
 				expected: {
@@ -89,7 +67,7 @@ describe('utils/transactions', () => {
 				}
 			},
 			{
-				description: 'returns the outgoing direction and the same address when the account is the sender and the recipient',
+				description: 'returns the outgoing direction when the account sends to itself',
 				config: {
 					transaction: selfTransferListItem,
 					address: senderAddress
@@ -100,9 +78,9 @@ describe('utils/transactions', () => {
 				}
 			},
 			{
-				description: 'returns no direction and the sender address when the account is not in the transaction',
+				description: 'returns no direction when the account is not in the transaction',
 				config: {
-					transaction: transferListItem,
+					transaction: transferConfirmedListItem,
 					address: otherAddress
 				},
 				expected: {
@@ -128,39 +106,15 @@ describe('utils/transactions', () => {
 
 		const createAccountStateChangeCases = [
 			{
-				description: 'returns the sender and the recipient changes when the body has a transfer',
-				config: { body: [transferBodyItem] },
-				expected: {
-					result: [
-						{
-							address: senderAddress,
-							action: ['send', 'send'],
-							mosaic: [
-								{
-									...firstMosaic,
-									amount: -0.1
-								},
-								{
-									...secondMosaic,
-									amount: -5
-								}
-							]
-						},
-						{
-							address: recipientAddress,
-							action: ['receive', 'receive'],
-							mosaic: [firstMosaic, secondMosaic]
-						}
-					]
-				}
-			},
-			{
-				description: 'returns the summed and rounded changes when the body has several transfers',
+				description: 'returns a change per mosaic when the transfer has several mosaics',
 				config: {
 					body: [
-						transferBodyItem,
-						transferBodyItem,
-						transferBodyItem
+						{
+							type: TRANSACTION_TYPE.TRANSFER,
+							senderAddress,
+							recipientAddress,
+							mosaics: [createFirstMosaic(10), createSecondMosaic(5)]
+						}
 					]
 				},
 				expected: {
@@ -168,112 +122,121 @@ describe('utils/transactions', () => {
 						{
 							address: senderAddress,
 							action: ['send', 'send'],
-							mosaic: [
-								{
-									...firstMosaic,
-									amount: -0.3
-								},
-								{
-									...secondMosaic,
-									amount: -15
-								}
-							]
+							mosaic: [createFirstMosaic(-10), createSecondMosaic(-5)]
 						},
 						{
 							address: recipientAddress,
 							action: ['receive', 'receive'],
-							mosaic: [
-								{
-									...firstMosaic,
-									amount: 0.3
-								},
-								{
-									...secondMosaic,
-									amount: 15
-								}
-							]
+							mosaic: [createFirstMosaic(10), createSecondMosaic(5)]
 						}
 					]
 				}
 			},
 			{
-				description: 'returns the none action for a mosaic when the transfers cancel out',
-				config: { body: [transferBodyItem, returnTransferBodyItem] },
+				description: 'returns the rounded sums when the body has several transfers',
+				config: {
+					body: [
+						{
+							type: TRANSACTION_TYPE.TRANSFER,
+							senderAddress,
+							recipientAddress,
+							mosaics: [createFirstMosaic(0.1)]
+						},
+						{
+							type: TRANSACTION_TYPE.TRANSFER,
+							senderAddress,
+							recipientAddress,
+							mosaics: [createFirstMosaic(0.2)]
+						}
+					]
+				},
 				expected: {
 					result: [
 						{
 							address: senderAddress,
-							action: ['none', 'send'],
-							mosaic: [
-								{
-									...firstMosaic,
-									amount: 0
-								},
-								{
-									...secondMosaic,
-									amount: -5
-								}
-							]
+							action: ['send'],
+							mosaic: [createFirstMosaic(-0.3)]
 						},
 						{
 							address: recipientAddress,
-							action: ['none', 'receive'],
-							mosaic: [
-								{
-									...firstMosaic,
-									amount: 0
-								},
-								secondMosaic
-							]
+							action: ['receive'],
+							mosaic: [createFirstMosaic(0.3)]
+						}
+					]
+				}
+			},
+			{
+				description: 'returns the none action when a previously sent mosaic is sent back',
+				config: {
+					body: [
+						{
+							type: TRANSACTION_TYPE.TRANSFER,
+							senderAddress,
+							recipientAddress,
+							mosaics: [createFirstMosaic(10)]
+						},
+						{
+							type: TRANSACTION_TYPE.TRANSFER,
+							senderAddress: recipientAddress,
+							recipientAddress: senderAddress,
+							mosaics: [createFirstMosaic(10)]
+						}
+					]
+				},
+				expected: {
+					result: [
+						{
+							address: senderAddress,
+							action: ['none'],
+							mosaic: [createFirstMosaic(0)]
+						},
+						{
+							address: recipientAddress,
+							action: ['none'],
+							mosaic: [createFirstMosaic(0)]
+						}
+					]
+				}
+			},
+			{
+				description: 'returns the account changes when the body has a revocation',
+				variants: ['symbol'],
+				config: {
+					body: [
+						{
+							type: TRANSACTION_TYPE.MOSAIC_SUPPLY_REVOCATION,
+							senderAddress,
+							sourceAddress: otherAddress,
+							mosaic: createFirstMosaic(10)
+						}
+					]
+				},
+				expected: {
+					result: [
+						{
+							address: otherAddress,
+							action: ['send'],
+							mosaic: [createFirstMosaic(-10)]
+						},
+						{
+							address: senderAddress,
+							action: ['receive'],
+							mosaic: [createFirstMosaic(10)]
 						}
 					]
 				}
 			},
 			{
 				description: 'returns an empty list when the body moves no mosaics',
-				config: { body: [accountKeyLinkBodyItem] },
-				expected: { result: [] }
-			},
-			{
-				description: 'returns the source and the sender changes when the body has a mosaic supply revocation',
-				variants: ['symbol'],
-				config: { body: symbolRevocationBody },
-				expected: {
-					result: [
+				config: {
+					body: [
 						{
-							address: 'TAHB5KPLP5BHLKOVOS3TZP44CBHGBQARPCASRFA',
-							action: ['send', 'receive'],
-							mosaic: [
-								{
-									id: '7D8C6B32AC25D160',
-									name: '7D8C6B32AC25D160',
-									amount: -100
-								},
-								{
-									id: '406FE5941F06BCBE',
-									name: '406FE5941F06BCBE',
-									amount: 1
-								}
-							]
-						},
-						{
-							address: 'TB4VO2VMNCLN7EJQB26XG55GPDKR27DHWIHD7QY',
-							action: ['receive', 'send'],
-							mosaic: [
-								{
-									id: '7D8C6B32AC25D160',
-									name: '7D8C6B32AC25D160',
-									amount: 100
-								},
-								{
-									id: '406FE5941F06BCBE',
-									name: '406FE5941F06BCBE',
-									amount: -1
-								}
-							]
+							type: TRANSACTION_TYPE.ACCOUNT_KEY_LINK,
+							senderAddress
 						}
 					]
-				}
+				},
+				expected: { result: [] }
 			}
 		];
 
