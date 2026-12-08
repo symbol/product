@@ -1,13 +1,23 @@
+import { blockStatisticsResponse } from '../../../../__fixtures__/api/symbol/block-statistics';
 import { apiNodeListResponse, peerNodeListResponse } from '../../../../__fixtures__/api/symbol/node-list';
+import { blockStatistics } from '../../../../__fixtures__/local/symbol/block-statistics';
+import { runApiRequestTests, runApiResultTests } from '../../../test-utils/api';
 import appConfig from '@/app/config';
 import * as serverUtils from '@/app/utils/server';
-import { fetchNodeStats } from '@/app/variants/symbol/api/stats';
+import { fetchBlockStats, fetchNodeStats } from '@/app/variants/symbol/api/stats';
 
-jest.mock('@/app/utils/server', () => ({
-	__esModule: true,
-	...jest.requireActual('@/app/utils/server')
-}));
+// Mocks
 
+jest.mock('@/app/utils/server', () => {
+	return {
+		__esModule: true,
+		...jest.requireActual('@/app/utils/server')
+	};
+});
+
+// Constants
+
+const blockStatisticsURL = 'https://explorer.backend/block/statistics';
 const peerURL = `${appConfig.PUBLIC_NODEWATCH_URL}/api/symbol/nodes/peer`;
 const apiURL = `${appConfig.PUBLIC_NODEWATCH_URL}/api/symbol/nodes/api`;
 const responseMap = {
@@ -15,9 +25,49 @@ const responseMap = {
 	[apiURL]: apiNodeListResponse
 };
 
+// Tests
+
 describe('variants/symbol/api/stats', () => {
-	afterEach(() => {
-		jest.restoreAllMocks();
+	describe('fetchBlockStats', () => {
+		describe('request', () => {
+			const requestCases = [
+				{
+					description: 'requests the block statistics',
+					config: {},
+					expected: { url: blockStatisticsURL }
+				}
+			];
+
+			runApiRequestTests({
+				functionToTest: fetchBlockStats,
+				response: blockStatisticsResponse,
+				cases: requestCases
+			});
+		});
+
+		describe('result', () => {
+			const resultCases = [
+				{
+					description: 'maps the block statistics',
+					config: { response: blockStatisticsResponse },
+					expected: { result: blockStatistics }
+				}
+			];
+
+			runApiResultTests({ functionToTest: fetchBlockStats, cases: resultCases });
+		});
+
+		it('rejects when the request fails', async () => {
+			// Arrange:
+			const error = { response: { data: { status: 503 } } };
+			jest.spyOn(serverUtils, 'makeRequest').mockRejectedValue(error);
+
+			// Act:
+			const result = fetchBlockStats();
+
+			// Assert:
+			await expect(result).rejects.toBe(error);
+		});
 	});
 
 	describe('fetchNodeStats', () => {

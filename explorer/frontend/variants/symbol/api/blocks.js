@@ -3,17 +3,9 @@ import { stubValue } from './stub';
 import config from '@/app/config';
 import { createApiUrl, createCursorURL, createSearchCriteria, makeRequest } from '@/app/utils/server';
 
-
-/**
- * @typedef BlockPageParams
- * @property {number} fromHeight - next page starts from this height.
- */
-
-/**
- * @typedef Page
- * @property {Array<BlockListItem>} data - the page data, an array of block list items.
- * @property {BlockPageParams|null} nextPageParams - the params to request the next page, null when the page is last.
- */
+/** @typedef {import('../types/Block').BlockListItem} BlockListItem */
+/** @typedef {import('../types/Block').ChainStatus} ChainStatus */
+/** @typedef {import('../types/Block').Page} Page */
 
 /**
  * Fetches the block page. Cursor - "fromHeight".
@@ -37,12 +29,6 @@ export const fetchChainHight = async () => {
 
 	return height;
 };
-
-/**
- * @typedef ChainStatus
- * @property {number} height - the current chain height.
- * @property {number} finalizedHeight - the latest finalized block height.
- */
 
 /**
  * Fetches the chain status from Nodewatch.
@@ -72,19 +58,6 @@ const createBlockPage = blocks => {
 		nextPageParams
 	};
 };
-
-/**
- * @typedef BlockListItem
- * @property {number} height - the block height.
- * @property {string} timestamp - the block time.
- * @property {string} hash - the block hash.
- * @property {string} harvester - the block harvester address.
- * @property {string} difficulty - the block difficulty in percent.
- * @property {number} totalFee - the block transactions total fee.
- * @property {number} transactionCount - the number of transactions in the block.
- * @property {number} statementCount - the number of statements in the block.
- * @property {number} blockReward - the harvesting reward.
- */
 
 /**
  * Maps the block list item from the DTO.

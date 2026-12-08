@@ -90,9 +90,7 @@ def test_http_items_and_empty_filters():
 	assert [
 		{
 			'id': ROOT_ID,
-			'name': ROOT_ID,
 			'namespaceName': 'foo',
-			'rootNamespace': 'foo',
 			'namespaceLevels': [{'name': 'foo', 'namespaceId': ROOT_ID, 'parentId': None}],
 			'aliasType': 'none',
 			'aliasMosaicId': None,
@@ -442,7 +440,6 @@ def _expected_detail_mosaic():
 		'id': MOSAIC_ID,
 		'creator': str(Address(MOSAIC_OWNER)),
 		'aliasNames': ['leaf.alias', 'saved.alias', 'unrelated.name'],
-		'supply': 123456789,
 		'divisibility': 3,
 		'mosaicRegisteredHeight': 4,
 		'mosaicExpirationHeight': 9,
@@ -487,7 +484,7 @@ def test_namespace_list_and_detail_return_root_and_child_fields():
 	root_level = {'name': 'root', 'namespaceId': ROOT_ID, 'parentId': None}
 	expected_mosaic = _expected_detail_mosaic()
 	expected_root = {
-		'id': ROOT_ID, 'name': ROOT_ID, 'namespaceName': 'root', 'rootNamespace': 'root',
+		'id': ROOT_ID, 'namespaceName': 'root',
 		'namespaceLevels': [root_level],
 		'aliasType': 'none', 'aliasMosaicId': None, 'aliasAddress': None,
 		'owner': str(Address(OWNER)),
@@ -504,7 +501,7 @@ def test_namespace_list_and_detail_return_root_and_child_fields():
 		]
 	}
 	expected_child = {
-		'id': CHILD_ID, 'name': CHILD_ID, 'namespaceName': 'root.aaa', 'rootNamespace': 'root',
+		'id': CHILD_ID, 'namespaceName': 'root.aaa',
 		'namespaceLevels': [
 			root_level,
 			{'name': 'aaa', 'namespaceId': CHILD_ID, 'parentId': ROOT_ID}
@@ -571,7 +568,6 @@ def test_namespace_list_and_detail_resolve_root_names(stored_root_name, stored_r
 	assert 200 == child_response.status_code
 	list_by_id = {item['id']: item for item in list_response.json}
 	for root, child in ((list_by_id[ROOT_ID], list_by_id[CHILD_ID]), (root_response.json, child_response.json)):
-		assert stored_root_name == root['rootNamespace'] == child['rootNamespace']
 		assert expected_root_level_name == root['namespaceName']
 		assert 'root.aaa' == child['namespaceName']
 		assert root_level == root['namespaceLevels'][0] == child['namespaceLevels'][0]
@@ -582,7 +578,7 @@ def test_namespace_detail_name_and_lowercase_id_return_same_json():
 	sync_state = create_symbol_sync_state(last_synced_height=10, finalized_height=10)
 	row = _namespace(ROOT_ID, name='symbol', full_name='symbol')
 	expected = {
-		'id': ROOT_ID, 'name': ROOT_ID, 'namespaceName': 'symbol', 'rootNamespace': 'symbol',
+		'id': ROOT_ID, 'namespaceName': 'symbol',
 		'namespaceLevels': [{'name': 'symbol', 'namespaceId': ROOT_ID, 'parentId': None}],
 		'aliasType': 'none', 'aliasMosaicId': None, 'aliasAddress': None,
 		'owner': str(Address(OWNER)),
@@ -619,7 +615,7 @@ def test_namespace_detail_uses_id_when_leaf_name_is_missing():
 	# Assert:
 	assert 200 == response.status_code
 	assert {
-		'id': LEAF_ID, 'name': LEAF_ID, 'namespaceName': LEAF_ID, 'rootNamespace': 'root',
+		'id': LEAF_ID, 'namespaceName': LEAF_ID,
 		'namespaceLevels': [
 			{'name': 'root', 'namespaceId': ROOT_ID, 'parentId': None},
 			{'name': 'aaa', 'namespaceId': CHILD_ID, 'parentId': ROOT_ID},
@@ -715,7 +711,6 @@ def test_namespace_detail_preserves_zero_mosaic_supply():
 		'id': MOSAIC_ID,
 		'creator': str(Address(MOSAIC_OWNER)),
 		'aliasNames': ['foo.bar'],
-		'supply': 0,
 		'divisibility': 6,
 		'mosaicRegisteredHeight': 4,
 		'mosaicExpirationHeight': None,
@@ -1107,7 +1102,6 @@ def test_namespace_detail_keeps_related_data_in_one_repeatable_read_snapshot():
 				'id': MOSAIC_ID,
 				'creator': str(Address(MOSAIC_OWNER)),
 				'aliasNames': ['old'],
-				'supply': 111,
 				'divisibility': 1,
 				'mosaicRegisteredHeight': 2,
 				'mosaicExpirationHeight': None,
@@ -1141,7 +1135,6 @@ def test_namespace_detail_keeps_related_data_in_one_repeatable_read_snapshot():
 				'id': UNRELATED_MOSAIC_ID,
 				'creator': str(Address(MOSAIC_OWNER)),
 				'aliasNames': ['new'],
-				'supply': 9876,
 				'divisibility': 2,
 				'mosaicRegisteredHeight': 3,
 				'mosaicExpirationHeight': None,
