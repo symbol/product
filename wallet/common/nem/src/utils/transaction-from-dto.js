@@ -200,16 +200,13 @@ const transferTransactionFromDTO = (transactionDTO, config) => {
 const multisigTransactionFromDTO = (transactionDTO, config) => {
 	const { transaction, meta } = transactionDTO;
 	const { networkProperties } = config;
+	const { divisibility } = networkProperties.networkCurrency;
 	const baseTransaction = baseTransactionFromDTO(transactionDTO, config);
 	const innerTransactionHash = meta?.innerHash?.data ?? meta?.data ?? null;
 
 	// The wrapped transaction is provided as otherTrans.
-	const innerTransactionDTO = transaction.otherTrans
-		? { transaction: transaction.otherTrans, meta: transactionDTO.meta || {} }
-		: null;
-	const innerTransaction = innerTransactionDTO
-		? transactionFromDTO(innerTransactionDTO, { ...config, isEmbedded: true })
-		: null;
+	const innerTransactionDTO = { transaction: transaction.otherTrans, meta: transactionDTO.meta || {} };
+	const innerTransaction = transactionFromDTO(innerTransactionDTO, { ...config, isEmbedded: true });
 
 	const cosignatures = transaction.signatures?.map(cosignature => ({
 		signerPublicKey: cosignature.signer || null,
@@ -219,16 +216,21 @@ const multisigTransactionFromDTO = (transactionDTO, config) => {
 
 	return {
 		...baseTransaction,
+		fee: createTransactionFee(
+			networkProperties,
+			absoluteToRelativeAmount(transaction.fee, divisibility),
+			absoluteToRelativeAmount(transaction.otherTrans.fee, divisibility)
+		),
 		innerTransactionHash,
-		multisigAddress: innerTransaction?.signerAddress ?? null,
+		multisigAddress: innerTransaction.signerAddress,
 		innerTransaction,
-		innerTransactions: innerTransaction ? [innerTransaction] : [],
-		recipientAddress: innerTransaction?.recipientAddress || null,
-		tokens: innerTransaction?.tokens || [],
-		amount: innerTransaction?.amount ?? '0',
+		innerTransactions: [innerTransaction],
+		recipientAddress: innerTransaction.recipientAddress || null,
+		tokens: innerTransaction.tokens || [],
+		amount: innerTransaction.amount ?? '0',
 		cosignatures,
 		receivedCosignatures: cosignatures.map(cosignature => cosignature.signerAddress),
-		message: innerTransaction?.message || null
+		message: innerTransaction.message || null
 	};
 };
 

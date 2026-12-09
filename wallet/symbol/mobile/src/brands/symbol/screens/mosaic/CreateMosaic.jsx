@@ -12,11 +12,11 @@ import {
 	validateMosaicDuration,
 	validateMosaicSupply
 } from './utils';
+import { FeeSelector } from '../../components/FeeSelector';
 import { SymbolRouter } from '../../router/SymbolRouter';
 import {
 	Checkbox,
 	Divider,
-	FeeSelector,
 	SelectTransactionSender,
 	Spacer,
 	Stack,
@@ -26,7 +26,6 @@ import {
 } from '@/app/components';
 import { useStandardTransactionWorkflow } from '@/app/components/templates/TransactionScreenTemplate/hooks';
 import {
-	useDebounce,
 	useInit,
 	useTransactionFees,
 	useTransactionSender,
@@ -36,7 +35,7 @@ import {
 } from '@/app/hooks';
 import { $t } from '@/app/localization';
 import { validateRequired } from '@/app/utils';
-import React, { useEffect } from 'react';
+import React from 'react';
 import Animated, { FadeInDown, FadeInUp, FadeOut, FadeOutUp, withDelay, withTiming } from 'react-native-reanimated';
 
 
@@ -128,23 +127,18 @@ export const CreateMosaic = () => {
 	});
 
 	// Transaction fees
-	const {
-		data: transactionFees,
-		isLoading: isFeesLoading,
-		call: fetchFees
-	} = useTransactionFees(createMosaicTransaction, walletController);
-	const calculateFeesSafely = useDebounce(fetchFees, 1000);
-	useEffect(() => {
-		if (isWalletReady && isFormValid)
-			calculateFeesSafely();
-	}, [isWalletReady, isFormValid, divisibility, supply, duration, isNeverExpiring, flags]);
+	const { data: transactionFees, isReady: isFeesReady } = useTransactionFees({
+		createTransaction: createMosaicTransaction,
+		walletController,
+		isActive: isWalletReady && isFormValid,
+		dependencies: [divisibility, supply, duration, isNeverExpiring, flags]
+	});
 
 	// Derived state
 	const blockGenerationTargetTime = networkProperties?.blockGenerationTargetTime;
 	const isButtonDisabled = !isNetworkConnectionReady
 		|| !isFormValid
-		|| isFeesLoading
-		|| !transactionFees;
+		|| !isFeesReady;
 
 	// Handlers
 	const handleExpiryToggle = isExpiring => {

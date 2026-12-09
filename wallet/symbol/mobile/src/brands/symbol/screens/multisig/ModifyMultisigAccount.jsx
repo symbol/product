@@ -1,6 +1,7 @@
 import { CosignatoryList, CosignatureCounter } from './components';
 import { useCosignatureInput, useMultisigTransaction, useMultisigTransactionState } from './hooks';
 import { createCosignatoryInputAlertData } from './utils/cosignatory-input-alert';
+import { FeeSelector } from '../../components/FeeSelector';
 import { SymbolRouter } from '../../router/SymbolRouter';
 import {
 	AccountListItem,
@@ -9,7 +10,6 @@ import {
 	ButtonPlain,
 	DialogBox,
 	Divider,
-	FeeSelector,
 	Field,
 	FlexContainer,
 	InputAddress,
@@ -19,7 +19,7 @@ import {
 	TransactionScreenTemplate
 } from '@/app/components';
 import { useStandardTransactionWorkflow } from '@/app/components/templates/TransactionScreenTemplate/hooks';
-import { useAccountDisplayData, useAsyncManager, useDebounce, useTransactionFees, useWalletController } from '@/app/hooks';
+import { useAccountDisplayData, useAsyncManager, useTransactionFees, useWalletController } from '@/app/hooks';
 import { $t } from '@/app/localization';
 import { validateAddress } from '@/app/utils';
 import React, { useEffect, useState } from 'react';
@@ -99,20 +99,16 @@ export const ModifyMultisigAccount = props => {
 
 	// Transaction fees
 	const [transactionSpeed, setTransactionSpeed] = useState(DEFAULT_TRANSACTION_SPEED);
-	const {
-		data: transactionFees,
-		isLoading: isFeesLoading,
-		call: fetchFees
-	} = useTransactionFees(() => createModificationTransaction(), walletController);
-	const calculateFeesSafely = useDebounce(fetchFees, 1000);
-	useEffect(() => {
-		if (multisigAccountInfo && cosignatories.length > 0)
-			calculateFeesSafely();
-	}, [multisigAccountInfo, cosignatories.length, minApproval, minRemoval]);
+	const { data: transactionFees, isReady: isFeesReady } = useTransactionFees({
+		createTransaction: createModificationTransaction,
+		walletController,
+		isActive: !!multisigAccountInfo && cosignatories.length > 0,
+		dependencies: [multisigAccountInfo, cosignatories.length, minApproval, minRemoval]
+	});
 
 	// Derived state
 	const cosignatoriesCount = cosignatories.length;
-	const isButtonDisabled = isFeesLoading || cosignatoriesCount === 0 || !multisigAccountInfo;
+	const isButtonDisabled = !isFeesReady || cosignatoriesCount === 0 || !multisigAccountInfo;
 
 	// Handlers
 	const handleTransactionSendComplete = () => {

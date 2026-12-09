@@ -24,7 +24,6 @@ import {
 } from '@/app/components';
 import { useStandardTransactionWorkflow } from '@/app/components/templates/TransactionScreenTemplate/hooks';
 import {
-	useDebounce,
 	useInit,
 	useRefresh,
 	useTransactionFees,
@@ -117,24 +116,19 @@ export const Harvesting = () => {
 	}, [actionType, createStartTransaction, createStopTransaction]);
 
 	// Transaction Fees
-	const {
-		data: transactionFees,
-		isLoading: isFeesLoading,
-		call: fetchFees
-	} = useTransactionFees(createTransaction, walletController);
-	const calculateFeesSafely = useDebounce(fetchFees, 1000);
-	useEffect(() => {
-		const isStartReady = actionType === HarvestingAction.START && nodeUrl;
-		const isStopReady = actionType === HarvestingAction.STOP;
-
-		if (isStartReady || isStopReady)
-			calculateFeesSafely();
-	}, [actionType, nodeUrl, createTransaction, calculateFeesSafely]);
+	const isStartReady = actionType === HarvestingAction.START && !!nodeUrl;
+	const isStopReady = actionType === HarvestingAction.STOP;
+	const { data: transactionFees, isReady: isFeesReady } = useTransactionFees({
+		createTransaction,
+		walletController,
+		isActive: isStartReady || isStopReady,
+		dependencies: [actionType, nodeUrl, senderAddress]
+	});
 
 	// Derived State
 	const isManageSectionVisible = isActionButtonVisible && !isPendingTransaction && !!transactionFees;
 	const isLoading = isStatusLoading || isSummaryLoading;
-	const isButtonDisabled = isFeesLoading
+	const isButtonDisabled = !isFeesReady
 		|| isLoading
 		|| isPendingTransaction
 		|| (actionType === HarvestingAction.START

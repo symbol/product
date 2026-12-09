@@ -1,4 +1,5 @@
-import { FeeSelector, Stack, TextBox } from '@/app/components';
+import { FeeSelector } from '../../../components/FeeSelector';
+import { Stack, TextBox } from '@/app/components';
 import { $t } from '@/app/localization';
 import React from 'react';
 
