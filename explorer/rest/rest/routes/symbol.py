@@ -5,28 +5,14 @@ from pathlib import Path
 
 from common.symbol.NativeMosaic import create_native_mosaic_info
 from common.symbol.NodeConfiguration import SymbolNodeConfiguration
-from common.symbol.ReceiptTypes import RECEIPT_GROUP_LABELS, RECEIPT_TYPE_GROUPS, RECEIPT_TYPE_LABELS
 from flask import abort, jsonify, request
 from psycopg2 import Error as PsycopgError
-from symbolchain.CryptoTypes import PublicKey
-from symbolchain.sc import NamespaceRegistrationType, TransactionType
-from symbolchain.symbol.IdGenerator import generate_namespace_path, is_mosaic_alias
-from symbolchain.symbol.Network import Address, Network
+from symbolchain.symbol.IdGenerator import is_mosaic_alias
+from symbolchain.symbol.Network import Network
 from symbollightapi.model.Exceptions import NodeException
 from zenlog import log
 
-from rest.db.SymbolDatabase import (
-	AccountListQuery,
-	AccountSortField,
-	MetadataQuery,
-	MosaicRestrictionQuery,
-	NamespaceQuery,
-	ReceiptQuery,
-	SortOrder,
-	SymbolDatabase,
-	SymbolMosaicAliasNotFound,
-	TransactionQuery
-)
+from rest.db.SymbolDatabase import MetadataQuery, MosaicRestrictionQuery, SortOrder, SymbolDatabase, SymbolMosaicAliasNotFound
 from rest.db.SymbolDatabaseCommon import SymbolDataUnavailable
 from rest.facade.SymbolRestFacade import SymbolRestFacade
 from rest.facade.SymbolTransactionNodeBacking import AiohttpTransport, SymbolNodeNotFound, SymbolTransactionNodeBacking
@@ -34,6 +20,23 @@ from rest.model.common import DatabaseConfig
 from rest.model.symbol.HarvestingBalanceRange import HarvestingBalanceRange
 from rest.model.symbol.MosaicRestriction import MosaicRestrictionEntryType
 from rest.model.symbol.validation import SymbolDataInvalid
+from rest.routes.symbol_query import (
+	MOSAIC_ID_PATTERN,
+	get_scalar_parameter,
+	parse_account_address,
+	parse_account_harvest_query,
+	parse_account_list_query,
+	parse_account_query,
+	parse_block_height,
+	parse_bounded_integer,
+	parse_mosaic_id,
+	parse_namespace_id,
+	parse_namespace_query,
+	parse_receipt_query,
+	parse_transaction_hash,
+	parse_transaction_query,
+	validate_allowed_query_parameters
+)
 
 BLOCK_LIST_QUERY_PARAMETERS = frozenset(['limit', 'fromHeight', 'sort'])
 BLOCK_STATISTICS_QUERY_PARAMETERS = frozenset()
@@ -53,25 +56,11 @@ TRANSACTION_QUERY_PARAMETERS = frozenset([
 ])
 TRANSACTION_STATISTICS_QUERY_PARAMETERS = frozenset()
 NAMESPACE_QUERY_PARAMETERS = frozenset(['limit', 'offset', 'sort', 'aliasType', 'registrationType', 'ownerAddress'])
-NAMESPACE_MAX_OFFSET = 100000
-NAMESPACE_ALIAS_TYPES = {0: 'none', 1: 'mosaic', 2: 'address'}
-NAMESPACE_REGISTRATION_TYPES = {
-	registration_type.value: registration_type.name.lower() for registration_type in NamespaceRegistrationType
-}
-RECEIPT_MAX_OFFSET = 100000
-TRANSACTION_MAX_OFFSET = 100000
 ACCOUNT_LIST_QUERY_PARAMETERS = frozenset(['limit', 'offset', 'sort_field', 'sort_order', 'mosaic_id', 'is_harvesting'])
-ACCOUNT_LIST_MAX_OFFSET = 100000
+ACCOUNT_HARVEST_QUERY_PARAMETERS = frozenset(['address', 'limit', 'offset', 'sort', 'rewardedOnly'])
 METADATA_QUERY_PARAMETERS = frozenset(['limit', 'offset'])
 ACCOUNT_METADATA_QUERY_PARAMETERS = METADATA_QUERY_PARAMETERS | {'metadataType'}
 METADATA_TYPES = ('account', 'mosaic', 'namespace')
-MAX_TRANSACTION_HEIGHT = 9223372036854775807
-MOSAIC_ID_PATTERN = re.compile(r'[0-9A-Fa-f]{16}', re.ASCII)
-NAMESPACE_NAME_LEVEL_PATTERN = r'[a-z0-9][a-z0-9_-]{0,63}'
-NAMESPACE_NAME_PATTERN = re.compile(
-	rf'{NAMESPACE_NAME_LEVEL_PATTERN}(?:\.{NAMESPACE_NAME_LEVEL_PATTERN}){{0,2}}', re.ASCII)
-MAX_NAMESPACE_NAME_SIZE = 64
-MAX_NAMESPACE_DEPTH = 3
 XYM_DIVISIBILITY = 6
 ACCOUNT_REFRESH_MAX_AGE_SETTING = 'SYMBOL_ACCOUNT_REFRESH_MAX_AGE_SECONDS'
 HARVESTING_ACTIVE_WINDOW_SETTING = 'SYMBOL_HARVESTING_ACTIVE_WINDOW_DAYS'
@@ -188,7 +177,7 @@ def setup_symbol_routes(app, symbol_api_facade):
 
 	@app.route('/api/symbol/blocks')
 	def api_get_symbol_blocks():
-		_validate_allowed_query_parameters(BLOCK_LIST_QUERY_PARAMETERS)
+		validate_allowed_query_parameters(BLOCK_LIST_QUERY_PARAMETERS)
 
 		try:
 			limit = int(request.args.get('limit', 10))
@@ -214,7 +203,7 @@ def setup_symbol_routes(app, symbol_api_facade):
 
 	@app.route('/api/symbol/block/statistics')
 	def api_get_symbol_block_statistics():
-		_validate_allowed_query_parameters(BLOCK_STATISTICS_QUERY_PARAMETERS)
+		validate_allowed_query_parameters(BLOCK_STATISTICS_QUERY_PARAMETERS)
 
 		error, result = _run_symbol_query(
 			symbol_api_facade.get_block_statistics,
@@ -227,7 +216,7 @@ def setup_symbol_routes(app, symbol_api_facade):
 	@app.route('/api/symbol/block/<height>')
 	def api_get_symbol_block_by_height(height):
 		try:
-			height = _parse_block_height(height)
+			height = parse_block_height(height)
 		except ValueError as error:
 			abort(400, error)
 
@@ -249,8 +238,8 @@ def setup_symbol_routes(app, symbol_api_facade):
 	@app.route('/api/symbol/receipts')
 	def api_get_symbol_receipts():
 		try:
-			_validate_allowed_query_parameters(RECEIPT_QUERY_PARAMETERS)
-			query = _parse_receipt_query()
+			validate_allowed_query_parameters(RECEIPT_QUERY_PARAMETERS)
+			query = parse_receipt_query()
 		except ValueError as error:
 			abort(400, error)
 
@@ -286,10 +275,10 @@ def _setup_symbol_metadata_routes(app, symbol_api_facade, run_symbol_query):
 	@app.route('/api/symbol/account/<address>/metadata')
 	def api_get_account_metadata(address):
 		try:
-			_validate_allowed_query_parameters(ACCOUNT_METADATA_QUERY_PARAMETERS)
+			validate_allowed_query_parameters(ACCOUNT_METADATA_QUERY_PARAMETERS)
 			limit, offset = _parse_metadata_pagination()
-			target = _parse_account_address(address, symbol_api_facade.network)
-			type_value = _get_scalar_parameter('metadataType')
+			target = parse_account_address(address, symbol_api_facade.network)
+			type_value = get_scalar_parameter('metadataType')
 			metadata_type = METADATA_TYPES[_parse_metadata_integer('metadataType', type_value, 0, 2)] if type_value is not None else None
 			query = MetadataQuery('account', target, metadata_type, limit, offset)
 		except ValueError as error:
@@ -300,7 +289,7 @@ def _setup_symbol_metadata_routes(app, symbol_api_facade, run_symbol_query):
 	@app.route('/api/symbol/mosaic/<mosaic_id>/metadata')
 	def api_get_mosaic_metadata(mosaic_id):
 		try:
-			_validate_allowed_query_parameters(METADATA_QUERY_PARAMETERS)
+			validate_allowed_query_parameters(METADATA_QUERY_PARAMETERS)
 			limit, offset = _parse_metadata_pagination()
 			if not MOSAIC_ID_PATTERN.fullmatch(mosaic_id):
 				raise ValueError('Invalid mosaic')
@@ -314,9 +303,9 @@ def _setup_symbol_metadata_routes(app, symbol_api_facade, run_symbol_query):
 	@app.route('/api/symbol/namespace/<name>/metadata')
 	def api_get_namespace_metadata(name):
 		try:
-			_validate_allowed_query_parameters(METADATA_QUERY_PARAMETERS)
+			validate_allowed_query_parameters(METADATA_QUERY_PARAMETERS)
 			limit, offset = _parse_metadata_pagination()
-			query = MetadataQuery('namespace', _parse_namespace_id(name), 'namespace', limit, offset)
+			query = MetadataQuery('namespace', parse_namespace_id(name), 'namespace', limit, offset)
 		except ValueError as error:
 			abort(400, error)
 
@@ -324,8 +313,8 @@ def _setup_symbol_metadata_routes(app, symbol_api_facade, run_symbol_query):
 
 
 def _parse_metadata_pagination():
-	limit = _parse_metadata_integer('limit', _get_scalar_parameter('limit', '10'), 1, 100)
-	offset = _parse_metadata_integer('offset', _get_scalar_parameter('offset', '0'), 0, 100000)
+	limit = _parse_metadata_integer('limit', get_scalar_parameter('limit', '10'), 1, 100)
+	offset = _parse_metadata_integer('offset', get_scalar_parameter('offset', '0'), 0, 100000)
 	return limit, offset
 
 
@@ -333,16 +322,16 @@ def _parse_metadata_integer(name, value, minimum, maximum):
 	if not re.fullmatch(r'[0-9]+', value, re.ASCII):
 		raise ValueError(f'{name} must be an integer')
 
-	return _parse_bounded_integer(name, value, minimum, maximum)
+	return parse_bounded_integer(name, value, minimum, maximum)
 
 
 def _setup_symbol_block_receipts_route(app, symbol_api_facade, run_symbol_query):
 	@app.route('/api/symbol/block/<height>/receipts')
 	def api_get_symbol_block_receipts(height):
 		try:
-			height = _parse_block_height(height)
-			_validate_allowed_query_parameters(BLOCK_RECEIPT_QUERY_PARAMETERS)
-			query = _parse_receipt_query(height)
+			height = parse_block_height(height)
+			validate_allowed_query_parameters(BLOCK_RECEIPT_QUERY_PARAMETERS)
+			query = parse_receipt_query(height)
 		except ValueError as error:
 			abort(400, error)
 
@@ -361,7 +350,7 @@ def _setup_symbol_block_receipts_route(app, symbol_api_facade, run_symbol_query)
 def _setup_symbol_account_routes(app, symbol_api_facade, run_symbol_query):
 	@app.route('/api/symbol/account/statistics')
 	def api_get_symbol_account_statistics():
-		_validate_allowed_query_parameters(frozenset())
+		validate_allowed_query_parameters(frozenset())
 
 		error, result = run_symbol_query(
 			symbol_api_facade.get_account_statistics,
@@ -371,11 +360,27 @@ def _setup_symbol_account_routes(app, symbol_api_facade, run_symbol_query):
 
 		return jsonify(result)
 
+	@app.route('/api/symbol/account/harvests')
+	def api_get_symbol_account_harvests():
+		try:
+			validate_allowed_query_parameters(ACCOUNT_HARVEST_QUERY_PARAMETERS)
+			query = parse_account_harvest_query(symbol_api_facade.network)
+		except ValueError as error:
+			abort(400, error)
+
+		error, result = run_symbol_query(
+			lambda: symbol_api_facade.get_account_harvests(query),
+			'Failed to get Symbol account harvests')
+		if error:
+			return error
+
+		return jsonify(result)
+
 	@app.route('/api/symbol/accounts')
 	def api_get_symbol_accounts():
 		try:
-			_validate_allowed_query_parameters(ACCOUNT_LIST_QUERY_PARAMETERS)
-			query = _parse_account_list_query(symbol_api_facade.native_mosaic_info.id)
+			validate_allowed_query_parameters(ACCOUNT_LIST_QUERY_PARAMETERS)
+			query = parse_account_list_query(symbol_api_facade.native_mosaic_info.id)
 		except ValueError as error:
 			abort(400, error)
 
@@ -390,7 +395,7 @@ def _setup_symbol_account_routes(app, symbol_api_facade, run_symbol_query):
 	@app.route('/api/symbol/account')
 	def api_get_symbol_account():
 		try:
-			address, public_key = _parse_account_query(symbol_api_facade.network)
+			address, public_key = parse_account_query(symbol_api_facade.network)
 		except ValueError as error:
 			abort(400, error)
 
@@ -409,7 +414,7 @@ def _setup_symbol_account_routes(app, symbol_api_facade, run_symbol_query):
 def _setup_symbol_node_routes(app, symbol_api_facade, run_symbol_query):
 	@app.route('/api/symbol/nodes')
 	def api_get_symbol_nodes():
-		_validate_allowed_query_parameters(NODE_QUERY_PARAMETERS)
+		validate_allowed_query_parameters(NODE_QUERY_PARAMETERS)
 
 		error, result = run_symbol_query(
 			symbol_api_facade.get_nodes,
@@ -421,7 +426,7 @@ def _setup_symbol_node_routes(app, symbol_api_facade, run_symbol_query):
 
 	@app.route('/api/symbol/node/statistics')
 	def api_get_symbol_node_statistics():
-		_validate_allowed_query_parameters(NODE_QUERY_PARAMETERS)
+		validate_allowed_query_parameters(NODE_QUERY_PARAMETERS)
 
 		error, result = run_symbol_query(
 			symbol_api_facade.get_node_statistics,
@@ -436,10 +441,10 @@ def _setup_symbol_mosaic_routes(app, symbol_api_facade, run_symbol_query):
 	@app.route('/api/symbol/mosaics')
 	def api_get_symbol_mosaics():
 		try:
-			_validate_allowed_query_parameters(MOSAIC_QUERY_PARAMETERS)
-			limit = _parse_bounded_integer('limit', _get_scalar_parameter('limit', '10'), 1, 100)
-			offset = _parse_bounded_integer('offset', _get_scalar_parameter('offset', '0'), 0, MOSAIC_MAX_OFFSET)
-			sort = _get_scalar_parameter('sort', 'DESC').upper()
+			validate_allowed_query_parameters(MOSAIC_QUERY_PARAMETERS)
+			limit = parse_bounded_integer('limit', get_scalar_parameter('limit', '10'), 1, 100)
+			offset = parse_bounded_integer('offset', get_scalar_parameter('offset', '0'), 0, MOSAIC_MAX_OFFSET)
+			sort = get_scalar_parameter('sort', 'DESC').upper()
 			if sort not in ['ASC', 'DESC']:
 				raise ValueError('Sort must be either ASC or DESC')
 		except ValueError as error:
@@ -456,8 +461,8 @@ def _setup_symbol_mosaic_routes(app, symbol_api_facade, run_symbol_query):
 	@app.route('/api/symbol/mosaic/<name>')
 	def api_get_symbol_mosaic(name):
 		try:
-			_validate_allowed_query_parameters(frozenset())
-			mosaic_id = _parse_mosaic_id(name)
+			validate_allowed_query_parameters(frozenset())
+			mosaic_id = parse_mosaic_id(name)
 		except ValueError as error:
 			abort(400, error)
 
@@ -477,7 +482,7 @@ def _setup_symbol_mosaic_restriction_routes(app, symbol_api_facade, run_symbol_q
 	def get_restrictions(mosaic_id=None):
 		try:
 			should_check_parent = mosaic_id is not None
-			_validate_allowed_query_parameters(
+			validate_allowed_query_parameters(
 				MOSAIC_RESTRICTION_CHILD_QUERY_PARAMETERS if should_check_parent else MOSAIC_RESTRICTION_QUERY_PARAMETERS)
 			query = _parse_mosaic_restriction_query(mosaic_id, symbol_api_facade.network)
 		except ValueError as error:
@@ -503,9 +508,9 @@ def _setup_symbol_mosaic_restriction_routes(app, symbol_api_facade, run_symbol_q
 
 
 def _parse_mosaic_restriction_query(path_mosaic_id, network):
-	limit = _parse_bounded_integer('limit', _get_scalar_parameter('limit', '10'), 1, 100)
-	offset = _parse_bounded_integer('offset', _get_scalar_parameter('offset', '0'), 0, MOSAIC_MAX_OFFSET)
-	query_id = _get_scalar_parameter('mosaicId')
+	limit = parse_bounded_integer('limit', get_scalar_parameter('limit', '10'), 1, 100)
+	offset = parse_bounded_integer('offset', get_scalar_parameter('offset', '0'), 0, MOSAIC_MAX_OFFSET)
+	query_id = get_scalar_parameter('mosaicId')
 	mosaic_id = path_mosaic_id if path_mosaic_id is not None else query_id
 	if mosaic_id is not None:
 		if not MOSAIC_ID_PATTERN.fullmatch(mosaic_id) or is_mosaic_alias(int(mosaic_id, 16)):
@@ -513,11 +518,11 @@ def _parse_mosaic_restriction_query(path_mosaic_id, network):
 
 		mosaic_id = mosaic_id.upper()
 
-	target = _get_scalar_parameter('targetAddress')
+	target = get_scalar_parameter('targetAddress')
 	if target is not None:
-		target = _parse_account_address(target, network)
+		target = parse_account_address(target, network)
 
-	type_value = _get_scalar_parameter('type')
+	type_value = get_scalar_parameter('type')
 	if type_value is not None and type_value not in MOSAIC_RESTRICTION_TYPES:
 		raise ValueError('Invalid restriction type')
 
@@ -535,8 +540,8 @@ def _setup_symbol_namespace_routes(app, symbol_api_facade, run_symbol_query):
 	@app.route('/api/symbol/namespaces')
 	def api_get_symbol_namespaces():
 		try:
-			_validate_allowed_query_parameters(NAMESPACE_QUERY_PARAMETERS)
-			query = _parse_namespace_query()
+			validate_allowed_query_parameters(NAMESPACE_QUERY_PARAMETERS)
+			query = parse_namespace_query()
 		except ValueError as error:
 			abort(400, error)
 
@@ -551,8 +556,8 @@ def _setup_symbol_namespace_routes(app, symbol_api_facade, run_symbol_query):
 	@app.route('/api/symbol/namespace/<name>')
 	def api_get_symbol_namespace(name):
 		try:
-			_validate_allowed_query_parameters(frozenset())
-			namespace_id = _parse_namespace_id(name)
+			validate_allowed_query_parameters(frozenset())
+			namespace_id = parse_namespace_id(name)
 		except ValueError as error:
 			abort(400, error)
 
@@ -576,8 +581,8 @@ def _setup_symbol_transactions_route(app, symbol_api_facade, run_symbol_query):
 		"""Validates transaction filters and returns the confirmed transaction page."""
 
 		try:
-			_validate_allowed_query_parameters(TRANSACTION_QUERY_PARAMETERS)
-			query = _parse_transaction_query()
+			validate_allowed_query_parameters(TRANSACTION_QUERY_PARAMETERS)
+			query = parse_transaction_query()
 		except ValueError as error:
 			abort(400, error)
 
@@ -601,8 +606,8 @@ def _setup_symbol_transaction_detail_route(app, symbol_api_facade):
 	@app.route('/api/symbol/transaction/<transaction_hash>')
 	async def api_get_symbol_transaction_detail(transaction_hash):
 		try:
-			transaction_hash = _parse_transaction_hash(transaction_hash)
-			_validate_allowed_query_parameters(frozenset())
+			transaction_hash = parse_transaction_hash(transaction_hash)
+			validate_allowed_query_parameters(frozenset())
 		except ValueError as error:
 			abort(400, error)
 
@@ -619,7 +624,7 @@ def _setup_symbol_transaction_detail_route(app, symbol_api_facade):
 def _setup_symbol_unconfirmed_transaction_route(app, symbol_api_facade):
 	@app.route('/api/symbol/transactions/unconfirmed')
 	async def api_get_symbol_unconfirmed():
-		_validate_allowed_query_parameters(frozenset())
+		validate_allowed_query_parameters(frozenset())
 		try:
 			result = await symbol_api_facade.get_unconfirmed_transactions()
 		except NodeException:
@@ -636,7 +641,7 @@ def _setup_symbol_transaction_statistics_routes(app, symbol_api_facade, run_symb
 	def api_get_symbol_tx_statistics():
 		"""Returns statistics for the healthy published Symbol chain."""
 
-		_validate_allowed_query_parameters(TRANSACTION_STATISTICS_QUERY_PARAMETERS)
+		validate_allowed_query_parameters(TRANSACTION_STATISTICS_QUERY_PARAMETERS)
 
 		error, result = run_symbol_query(
 			symbol_api_facade.get_transaction_statistics,
@@ -674,313 +679,6 @@ def _setup_symbol_transaction_statistics_routes(app, symbol_api_facade, run_symb
 			return error
 
 		return jsonify(result)
-
-
-def _validate_allowed_query_parameters(allowed_parameters):
-	unsupported_parameters = sorted(set(request.args.keys()) - allowed_parameters)
-	if unsupported_parameters:
-		abort(400, f'Unsupported query parameter: {unsupported_parameters[0]}')
-
-
-def _parse_block_height(raw_height):
-	height = int(raw_height)
-	if height < 1:
-		raise ValueError('Height must be greater than or equal to 1')
-
-	return height
-
-
-def _parse_transaction_hash(value):
-	if not re.fullmatch(r'[0-9A-Fa-f]{64}', value or '', re.ASCII):
-		raise ValueError('Hash must be a 64-character hexadecimal string')
-
-	return value.upper()
-
-
-def _parse_receipt_query(height=None):
-	limit = _parse_bounded_integer('limit', _get_scalar_parameter('limit', '10'), 1, 100)
-	offset = _parse_bounded_integer('offset', _get_scalar_parameter('offset', '0'), 0, RECEIPT_MAX_OFFSET)
-	group = _get_scalar_parameter('group')
-	if group is not None and group not in RECEIPT_GROUP_LABELS:
-		raise ValueError('Invalid receipt group')
-
-	receipt_type_arg = _get_scalar_parameter('receiptType')
-	included_receipt_type_args = request.args.getlist('includedReceiptTypes')
-	if receipt_type_arg is not None and included_receipt_type_args:
-		raise ValueError('receiptType and includedReceiptTypes cannot be used together')
-
-	receipt_type = _parse_receipt_type(receipt_type_arg) if receipt_type_arg is not None else None
-	included_receipt_types = tuple(
-		_parse_receipt_type(value, 'includedReceiptTypes') for value in included_receipt_type_args)
-	if group is not None:
-		if receipt_type is not None and RECEIPT_TYPE_GROUPS[receipt_type] != group:
-			raise ValueError('Receipt type does not belong to group')
-
-		if any(RECEIPT_TYPE_GROUPS[value] != group for value in included_receipt_types):
-			raise ValueError('Receipt type does not belong to group')
-
-	return ReceiptQuery(
-		limit=limit,
-		offset=offset,
-		height=height,
-		receipt_group=group,
-		receipt_type=RECEIPT_TYPE_LABELS[receipt_type] if receipt_type is not None else None,
-		included_receipt_types=tuple(RECEIPT_TYPE_LABELS[value] for value in included_receipt_types),
-		target_address=_parse_address('targetAddress'),
-		sender_address=_parse_address('senderAddress'))
-
-
-def _parse_account_list_query(native_mosaic_id):
-	limit = _parse_bounded_integer('limit', _get_scalar_parameter('limit', '10'), 1, 100)
-	offset = _parse_bounded_integer('offset', _get_scalar_parameter('offset', '0'), 0, ACCOUNT_LIST_MAX_OFFSET)
-	sort_field_value = _get_scalar_parameter('sort_field', 'BALANCE').upper()
-	try:
-		sort_field = AccountSortField(sort_field_value)
-	except ValueError as error:
-		raise ValueError('sort_field must be ID, IMPORTANCE, BALANCE, or HEIGHT') from error
-
-	sort_order = _get_scalar_parameter('sort_order', 'DESC').upper()
-	if sort_order != SortOrder.DESC.value:
-		raise ValueError('sort_order must be DESC')
-
-	mosaic_id = _get_scalar_parameter('mosaic_id')
-	if mosaic_id is not None:
-		if not MOSAIC_ID_PATTERN.fullmatch(mosaic_id):
-			raise ValueError('Invalid mosaic_id')
-
-		mosaic_id = mosaic_id.upper()
-
-	if sort_field == AccountSortField.BALANCE and mosaic_id is None:
-		mosaic_id = native_mosaic_id
-
-	if sort_field != AccountSortField.BALANCE and mosaic_id is not None:
-		raise ValueError('mosaic_id can only be used with BALANCE')
-
-	is_harvesting = _parse_boolean('is_harvesting', _get_scalar_parameter('is_harvesting'))
-	return AccountListQuery(sort_field, mosaic_id, limit, offset, is_harvesting)
-
-
-def _parse_namespace_query():
-	limit = _parse_bounded_integer('limit', _get_scalar_parameter('limit', '10'), 1, 100)
-	offset = _parse_bounded_integer('offset', _get_scalar_parameter('offset', '0'), 0, NAMESPACE_MAX_OFFSET)
-	sort_value = _get_scalar_parameter('sort', 'DESC').upper()
-	if sort_value not in ('ASC', 'DESC'):
-		raise ValueError('Sort must be either ASC or DESC')
-
-	alias_type_value = _get_scalar_parameter('aliasType')
-	alias_type = None
-	if alias_type_value is not None:
-		alias_type = _parse_bounded_integer('aliasType', alias_type_value, 0, 2)
-
-	registration_type_value = _get_scalar_parameter('registrationType')
-	registration_type = None
-	if registration_type_value is not None:
-		registration_type = _parse_bounded_integer('registrationType', registration_type_value, 0, 1)
-
-	return NamespaceQuery(
-		limit=limit,
-		offset=offset,
-		sort=SortOrder(sort_value),
-		alias_type=NAMESPACE_ALIAS_TYPES[alias_type] if alias_type is not None else None,
-		registration_type=NAMESPACE_REGISTRATION_TYPES[registration_type] if registration_type is not None else None,
-		owner_address=_parse_address('ownerAddress'))
-
-
-def _parse_transaction_query():
-	limit = _parse_bounded_integer('limit', _get_scalar_parameter('limit', '10'), 1, 250)
-	offset = _parse_bounded_integer('offset', _get_scalar_parameter('offset', '0'), 0, TRANSACTION_MAX_OFFSET)
-	height_arg = _get_scalar_parameter('height')
-	height = _parse_bounded_integer('height', height_arg, 1, MAX_TRANSACTION_HEIGHT) if height_arg is not None else None
-	types = _parse_transaction_types(_get_scalar_parameter('transactionTypes'))
-	address = _parse_address('address')
-	sender_address = _parse_address('senderAddress')
-	signer_public_key = _parse_public_key('signerPublicKey')
-	recipient_address = _parse_address('recipientAddress')
-	if address is not None and sender_address is not None:
-		raise ValueError('address cannot be combined with senderAddress')
-
-	if address is not None and (signer_public_key is not None or recipient_address is not None):
-		raise ValueError('address cannot be combined with signerPublicKey or recipientAddress')
-
-	transfer_mosaic_id = _parse_mosaic_id(_get_scalar_parameter('mosaic'))
-	order_value = _get_scalar_parameter('order', 'DESC').upper()
-	if order_value != SortOrder.DESC.value:
-		raise ValueError('order must be DESC')
-
-	return TransactionQuery(
-		limit=limit,
-		offset=offset,
-		height=height,
-		transaction_types=types,
-		address=address,
-		sender_address=sender_address,
-		signer_public_key=signer_public_key,
-		recipient_address=recipient_address,
-		transfer_mosaic_id=transfer_mosaic_id)
-
-
-def _parse_transaction_types(value):
-	if value is None:
-		return ()
-
-	if not value:
-		raise ValueError('transactionTypes must not be empty')
-
-	type_names = value.split(',')
-	if any(not type_name for type_name in type_names):
-		raise ValueError('transactionTypes must not contain empty values')
-
-	transaction_types = []
-	for type_name in type_names:
-		normalized_name = type_name.upper()
-		if normalized_name not in TransactionType.__members__:
-			raise ValueError(f'Unknown transactionTypes value: {type_name}')
-
-		transaction_types.append(TransactionType[normalized_name].value)
-
-	return tuple(transaction_types)
-
-
-def _parse_public_key(name):
-	value = _get_scalar_parameter(name)
-	if value is None:
-		return None
-
-	try:
-		return PublicKey(value).bytes
-	except ValueError as error:
-		raise ValueError(f'Invalid {name}') from error
-
-
-def _parse_mosaic_id(value):
-	if value is None:
-		return None
-
-	if MOSAIC_ID_PATTERN.fullmatch(value):
-		return value.upper()
-
-	parts = value.split('.')
-	if len(parts) > MAX_NAMESPACE_DEPTH:
-		raise ValueError('Invalid mosaic')
-
-	if any(len(part) > MAX_NAMESPACE_NAME_SIZE for part in parts):
-		raise ValueError('Invalid mosaic')
-
-	try:
-		return f'{generate_namespace_path(value)[-1]:016X}'
-	except ValueError as error:
-		raise ValueError('Invalid mosaic') from error
-
-
-def _parse_namespace_id(value):
-	if MOSAIC_ID_PATTERN.fullmatch(value):
-		return value.upper()
-
-	if not NAMESPACE_NAME_PATTERN.fullmatch(value):
-		raise ValueError('Invalid namespace')
-
-	return f'{generate_namespace_path(value)[-1]:016X}'
-
-
-def _parse_boolean(name, value):
-	if value is None:
-		return False
-
-	normalized_value = value.lower()
-	if normalized_value == 'true':
-		return True
-
-	if normalized_value == 'false':
-		return False
-
-	raise ValueError(f'{name} must be true or false')
-
-
-def _get_scalar_parameter(name, default=None):
-	values = request.args.getlist(name)
-	if not values:
-		return default
-
-	if len(values) != 1:
-		raise ValueError(f'{name} must not be repeated')
-
-	return values[0]
-
-
-def _parse_bounded_integer(name, value, minimum, maximum):
-	try:
-		parsed_value = int(value)
-	except (TypeError, ValueError) as error:
-		raise ValueError(f'{name} must be an integer') from error
-
-	if parsed_value < minimum or parsed_value > maximum:
-		raise ValueError(f'{name} must be between {minimum} and {maximum}')
-
-	return parsed_value
-
-
-def _parse_receipt_type(value, parameter_name='receiptType'):
-	if ',' in value:
-		if parameter_name == 'includedReceiptTypes':
-			raise ValueError('includedReceiptTypes must be repeated query parameters')
-
-		raise ValueError('Receipt type must be an integer')
-
-	try:
-		receipt_type = int(value)
-	except (TypeError, ValueError) as error:
-		raise ValueError('Receipt type must be an integer') from error
-
-	if receipt_type not in RECEIPT_TYPE_LABELS:
-		raise ValueError('Unsupported receipt type')
-
-	return receipt_type
-
-
-def _parse_address(name):
-	value = _get_scalar_parameter(name)
-	if value is None:
-		return None
-
-	try:
-		if not any(network.is_valid_address_string(value) for network in Network.NETWORKS):
-			raise ValueError(f'Invalid {name}')
-
-		return Address(value).bytes
-	except (TypeError, ValueError) as error:
-		raise ValueError(f'Invalid {name}') from error
-
-
-def _parse_account_query(network):
-	_validate_query_parameters({'address', 'publicKey'})
-	address = _get_scalar_parameter('address')
-	public_key = _get_scalar_parameter('publicKey')
-	if (address is None) == (public_key is None):
-		raise ValueError('Exactly one of address or publicKey is required')
-
-	if address is not None:
-		return _parse_account_address(address, network), None
-
-	return None, _parse_account_search_public_key(public_key)
-
-
-def _validate_query_parameters(allowed_parameters):
-	if set(request.args.keys()) - allowed_parameters:
-		raise ValueError('Unsupported query parameter')
-
-
-def _parse_account_address(value, network):
-	if not network.is_valid_address_string(value):
-		raise ValueError('Invalid address')
-
-	return Address(value).bytes
-
-
-def _parse_account_search_public_key(value):
-	if not re.fullmatch(r'[0-9A-Fa-f]{64}', value, re.ASCII) or value == '0' * 64:
-		raise ValueError('Invalid publicKey')
-
-	return PublicKey(value).bytes
 
 
 def _service_unavailable(message):

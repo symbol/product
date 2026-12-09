@@ -11,6 +11,7 @@ from rest.model.common import STATISTICS_CACHE_MAX_ENTRIES, STATISTICS_CACHE_TTL
 from rest.model.format import format_timestamp
 from rest.model.symbol.Account import SymbolAccountListView, SymbolAccountStatisticsView, SymbolAccountView
 from rest.model.symbol.Block import SymbolBlockStatisticsView
+from rest.model.symbol.Harvest import SymbolHarvestView
 from rest.model.symbol.HarvestingBalanceRange import HarvestingBalanceRange
 from rest.model.symbol.Metadata import SymbolMetadataView
 from rest.model.symbol.MosaicRestriction import create_mosaic_restriction_dto
@@ -305,6 +306,11 @@ class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes,too-many
 		statistics = self.symbol_db.get_account_statistics(
 			self.account_refresh_max_age_seconds, self.harvesting_active_window_days, self.harvesting_balance_range)
 		return SymbolAccountStatisticsView(statistics).to_dict()
+
+	def get_account_harvests(self, query):
+		"""Gets the per-block harvest rewards received by a Symbol address."""
+
+		return [SymbolHarvestView(*record).to_dict(self.native_mosaic_info) for record in self.symbol_db.get_account_harvests(query)]
 
 	async def get_unconfirmed_transactions(self):
 		"""Gets pending Symbol transactions."""
