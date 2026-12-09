@@ -14,7 +14,7 @@
 /**
  * @typedef {object} NodeStatistics
  * @property {number} total - The number of nodes in the explorer's node list.
- * @property {null} supernodes - Always null: Symbol has no supernode program.
+ * @property {null} supernodes - Always null: the Symbol variant has no supernode count source.
  */
 
 export {};
