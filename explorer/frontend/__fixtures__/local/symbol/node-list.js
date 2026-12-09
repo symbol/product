@@ -26,7 +26,7 @@ export const nodeList = [
 		version: '1.0.3.11',
 		height: 3942008,
 		mainPublicKey: 'E594C21357928A365767BDB75549A538B885BB961C7C10D7411F643DEED50A61',
-		nodePublicKey: 'B31F709225F5737FEFA316DDC773C71341A6B29A360D9FE84FD4A824130C9DD1',
+		nodePublicKey: null,
 		balance: 0,
 		roles: 2
 	}

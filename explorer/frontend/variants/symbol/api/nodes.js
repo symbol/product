@@ -3,7 +3,7 @@ import { createApiUrl, makeRequest } from '@/app/utils/server';
 /** @typedef {import('../types/Node').NodeInfo} NodeInfo */
 
 /**
- * Fetches Symbol nodes from Explorer REST in Nodewatch order (peer nodes first, then API-only nodes).
+ * Fetches the Symbol node list, peer nodes first, then API-only nodes.
  * @returns {Promise<NodeInfo[]>} The Symbol node list.
  */
 export const fetchNodeList = async () => {

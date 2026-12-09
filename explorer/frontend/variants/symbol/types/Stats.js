@@ -11,4 +11,10 @@
  * @property {string} blockDifficulty - The latest block difficulty as a two-decimal percent string.
  */
 
+/**
+ * @typedef {object} NodeStatistics
+ * @property {number} total - The number of nodes in the explorer's node list.
+ * @property {null} supernodes - Always null: Symbol has no supernode program.
+ */
+
 export {};

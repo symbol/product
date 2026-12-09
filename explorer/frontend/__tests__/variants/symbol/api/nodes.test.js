@@ -40,7 +40,7 @@ describe('variants/symbol/api/nodes', () => {
 		describe('result', () => {
 			const resultCases = [
 				{
-					description: 'maps the node list in response order',
+					description: 'maps the node list',
 					config: { response: nodeListResponse },
 					expected: { result: nodeList }
 				},

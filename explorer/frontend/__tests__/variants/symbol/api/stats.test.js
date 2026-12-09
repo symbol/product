@@ -1,6 +1,7 @@
 import { blockStatisticsResponse } from '../../../../__fixtures__/api/symbol/block-statistics';
 import { nodeStatisticsResponse } from '../../../../__fixtures__/api/symbol/node-statistics';
 import { blockStatistics } from '../../../../__fixtures__/local/symbol/block-statistics';
+import { nodeStatistics } from '../../../../__fixtures__/local/symbol/node-statistics';
 import { runApiRequestTests, runApiResultTests } from '../../../test-utils/api';
 import * as serverUtils from '@/app/utils/server';
 import { fetchBlockStats, fetchNodeStats } from '@/app/variants/symbol/api/stats';
@@ -86,7 +87,7 @@ describe('variants/symbol/api/stats', () => {
 				{
 					description: 'maps the node statistics',
 					config: { response: nodeStatisticsResponse },
-					expected: { result: { total: 3, supernodes: null } }
+					expected: { result: nodeStatistics }
 				}
 			];
 
