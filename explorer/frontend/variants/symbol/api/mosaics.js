@@ -30,7 +30,7 @@ export const fetchMosaicInfo = stubValue(stubMosaics[0]);
  * @param {object} data - Raw data from the response.
  * @returns {MosaicInfo} The mapped mosaic info.
  */
-const mosaicInfoFromDTO = data => ({
+export const mosaicInfoFromDTO = data => ({
 	id: data.id,
 	name: data.aliasNames[0] ?? data.id,
 	creator: data.creator,

@@ -10,4 +10,17 @@
  * @property {boolean} isUnlimitedDuration - Whether the namespace has unlimited duration.
  */
 
+/**
+ * @typedef {object} NamespaceMosaicGroup
+ * @property {string} namespaceId - The hex ID of the namespace.
+ * @property {string} namespaceName - The full namespace name.
+ * @property {import('./Mosaic').MosaicInfo[]} data - The mosaics linked to the namespace.
+ */
+
+/**
+ * @typedef {NamespaceInfo & {subNamespaces: string[], namespaceMosaics: NamespaceMosaicGroup[]}} NamespaceDetail
+ * @property {string[]} subNamespaces - The full names of descendant namespaces.
+ * @property {NamespaceMosaicGroup[]} namespaceMosaics - The mosaics grouped by their linked namespace.
+ */
+
 export {};
