@@ -12,7 +12,6 @@ import {
 } from '@/app/components';
 import { useStandardTransactionWorkflow } from '@/app/components/templates/TransactionScreenTemplate/hooks';
 import {
-	useDebounce,
 	useInit,
 	useTransactionFees,
 	useTransactionSender,
@@ -29,7 +28,7 @@ import {
 } from '@/app/screens/send/utils';
 import { calculateReservedFeeAmount, formatAmountInput, validateRecipient } from '@/app/utils';
 import { FeeSelector } from '@/brand/components/FeeSelector';
-import React, { useEffect, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import Animated, { FadeInDown, FadeOut } from 'react-native-reanimated';
 
 /** @typedef {import('@/app/screens/send/types/Send').SendRouteParams} SendRouteParams */
@@ -132,24 +131,12 @@ export const Send = props => {
 	});
 
 	// Transaction Fees
-	const transactionFeesManager = useTransactionFees(createTransaction, walletController);
-	const transactionFees = transactionFeesManager.data;
-	const calculateTransactionFeesSafely = useDebounce(transactionFeesManager.call, 2000);
-
-	useEffect(() => {
-		if (isRecipientValid && isAmountValid && selectedToken?.id && isWalletReady)
-			calculateTransactionFeesSafely();
-	}, [
-		isWalletReady,
-		recipientAddress,
-		isRecipientValid,
-		isAmountValid,
-		selectedToken?.id,
-		amount,
-		messageText,
-		isMessageEncrypted,
-		senderPublicKey
-	]);
+	const { data: transactionFees, isReady: isFeesReady } = useTransactionFees({
+		createTransaction,
+		walletController,
+		isActive: isRecipientValid && isAmountValid && !!selectedToken?.id && isWalletReady,
+		dependencies: [recipientAddress, selectedToken?.id, amount, messageText, isMessageEncrypted, senderPublicKey]
+	});
 
 	// Display Data
 	const reservedFeeAmount = useMemo(() => {
@@ -185,8 +172,7 @@ export const Send = props => {
 		|| !isRecipientValid
 		|| !isAmountValid
 		|| !tokens.length
-		|| !transactionFees
-		|| transactionFeesManager.isLoading;
+		|| !isFeesReady;
 
 	// Render
 	return (

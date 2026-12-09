@@ -19,7 +19,7 @@ import {
 	TransactionScreenTemplate
 } from '@/app/components';
 import { useStandardTransactionWorkflow } from '@/app/components/templates/TransactionScreenTemplate/hooks';
-import { useAsyncManager, useDebounce, useTransactionFees, useWalletController } from '@/app/hooks';
+import { useAsyncManager, useTransactionFees, useWalletController } from '@/app/hooks';
 import { $t } from '@/app/localization';
 import { generateAccount, validateAddress } from '@/app/utils';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -102,20 +102,16 @@ export const CreateMultisigAccount = props => {
 
 	// Transaction fees
 	const [transactionSpeed, setTransactionSpeed] = useState(DEFAULT_TRANSACTION_SPEED);
-	const {
-		data: transactionFees,
-		isLoading: isFeesLoading,
-		call: fetchFees
-	} = useTransactionFees(() => createNewAccountTransaction(), walletController);
-	const calculateFeesSafely = useDebounce(fetchFees, 1000);
-	useEffect(() => {
-		if (multisigAccount && cosignatories.length > 0)
-			calculateFeesSafely();
-	}, [multisigAccount, cosignatories.length, minApproval, minRemoval]);
+	const { data: transactionFees, isReady: isFeesReady } = useTransactionFees({
+		createTransaction: createNewAccountTransaction,
+		walletController,
+		isActive: !!multisigAccount && cosignatories.length > 0,
+		dependencies: [multisigAccount, cosignatories.length, minApproval, minRemoval]
+	});
 
 	// Derived state
 	const cosignatoriesCount = cosignatories.length;
-	const isButtonDisabled = isFeesLoading || isAccountGenerating || cosignatoriesCount === 0 || !multisigAccount;
+	const isButtonDisabled = !isFeesReady || isAccountGenerating || cosignatoriesCount === 0 || !multisigAccount;
 
 	// Handlers
 	const handleTransactionSendComplete = () => {

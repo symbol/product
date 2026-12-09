@@ -15,7 +15,6 @@ import {
 } from '@/app/components';
 import { useStandardTransactionWorkflow } from '@/app/components/templates/TransactionScreenTemplate/hooks';
 import {
-	useDebounce,
 	useInit,
 	useTransactionFees,
 	useValidation,
@@ -24,7 +23,7 @@ import {
 } from '@/app/hooks';
 import { $t } from '@/app/localization';
 import { createTokenDisplayData, validateRequired } from '@/app/utils';
-import React, { useEffect, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import Animated, { FadeInDown, FadeOut } from 'react-native-reanimated';
 
 /** @typedef {import('./types/Mosaic').ModifyMosaicRouteParams} ModifyMosaicRouteParams */
@@ -96,16 +95,12 @@ export const ModifyMosaic = props => {
 	});
 
 	// Transaction fees
-	const {
-		data: transactionFees,
-		isLoading: isFeesLoading,
-		call: fetchFees
-	} = useTransactionFees(createModifyMosaicTransaction, walletController);
-	const calculateFeesSafely = useDebounce(fetchFees, 1000);
-	useEffect(() => {
-		if (isWalletReady && isFormValid)
-			calculateFeesSafely();
-	}, [isWalletReady, isFormValid, newSupply]);
+	const { data: transactionFees, isReady: isFeesReady } = useTransactionFees({
+		createTransaction: createModifyMosaicTransaction,
+		walletController,
+		isActive: isWalletReady && isFormValid,
+		dependencies: [newSupply]
+	});
 
 	// Transaction workflow
 	const workflow = useStandardTransactionWorkflow({
@@ -126,8 +121,7 @@ export const ModifyMosaic = props => {
 	const isLoading = !isWalletReady || isMosaicLoading;
 	const isButtonDisabled = !isNetworkConnectionReady
 		|| !isFormValid
-		|| !transactionFees
-		|| isFeesLoading;
+		|| !isFeesReady;
 
 	return (
 		<TransactionScreenTemplate

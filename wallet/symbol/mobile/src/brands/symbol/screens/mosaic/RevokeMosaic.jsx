@@ -21,7 +21,6 @@ import {
 } from '@/app/components';
 import { useStandardTransactionWorkflow } from '@/app/components/templates/TransactionScreenTemplate/hooks';
 import {
-	useDebounce,
 	useInit,
 	useTransactionFees,
 	useWalletController,
@@ -147,16 +146,12 @@ export const RevokeMosaic = props => {
 	});
 
 	// Transaction fees
-	const {
-		data: transactionFees,
-		isLoading: isFeesLoading,
-		call: fetchFees
-	} = useTransactionFees(createRevokeMosaicTransaction, walletController);
-	const calculateFeesSafely = useDebounce(fetchFees, 1000);
-	useEffect(() => {
-		if (isWalletReady && mosaic && isAmountValid && isSourceAddressValid)
-			calculateFeesSafely();
-	}, [isWalletReady, mosaic, isAmountValid, isSourceAddressValid, sourceAddress, amount]);
+	const { data: transactionFees, isReady: isFeesReady } = useTransactionFees({
+		createTransaction: createRevokeMosaicTransaction,
+		walletController,
+		isActive: isWalletReady && !!mosaic && isAmountValid && isSourceAddressValid,
+		dependencies: [mosaic, sourceAddress, amount]
+	});
 
 	// Transaction workflow
 	const workflow = useStandardTransactionWorkflow({
@@ -172,8 +167,7 @@ export const RevokeMosaic = props => {
 		|| !isSourceAddressValid
 		|| isIndividualOwnerLoading
 		|| !isAmountValid
-		|| !transactionFees
-		|| isFeesLoading;
+		|| !isFeesReady;
 
 	// With no holders nobody owns the mosaic, so manual address entry cannot help either
 	const isFormVisible = !!sourceOptions.length;

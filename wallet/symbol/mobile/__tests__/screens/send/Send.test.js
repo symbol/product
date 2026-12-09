@@ -206,16 +206,8 @@ const createRouteProps = (overrides = {}) => ({
 
 // Transaction Fees Mock
 
-const mockTransactionFees = (data = TRANSACTION_FEES, isLoading = false) => {
-	jest.spyOn(hooks, 'useTransactionFees').mockReturnValue({
-		data,
-		isLoading,
-		call: jest.fn()
-	});
-};
-
-const mockDebounce = () => {
-	jest.spyOn(hooks, 'useDebounce').mockImplementation(callback => callback);
+const mockTransactionFees = (data = TRANSACTION_FEES, isReady = true) => {
+	jest.spyOn(hooks, 'useTransactionFees').mockReturnValue({ data, isReady });
 };
 
 describe('screens/send/Send', () => {
@@ -224,7 +216,6 @@ describe('screens/send/Send', () => {
 		jest.clearAllMocks();
 		mockLocalization();
 		mockTransactionFees(null, false);
-		mockDebounce();
 	});
 
 	afterEach(() => {
@@ -501,8 +492,7 @@ describe('screens/send/Send', () => {
 				mockWalletControllerConfigured({
 					isNetworkConnectionReady: config.isNetworkConnectionReady ?? true
 				});
-				if (config.transactionFees)
-					mockTransactionFees(config.transactionFees, false);
+				mockTransactionFees(config.transactionFees, config.isFeesReady);
 
 				const props = createRouteProps(config.routeParams ?? {});
 
@@ -524,6 +514,7 @@ describe('screens/send/Send', () => {
 				config: {
 					isNetworkConnectionReady: false,
 					transactionFees: TRANSACTION_FEES,
+					isFeesReady: true,
 					routeParams: { recipientAddress: recipientAccount.address, amount: '1' }
 				},
 				expected: { isDisabled: true }
@@ -533,6 +524,17 @@ describe('screens/send/Send', () => {
 				config: {
 					isNetworkConnectionReady: true,
 					transactionFees: null,
+					isFeesReady: false,
+					routeParams: { recipientAddress: recipientAccount.address, amount: '1' }
+				},
+				expected: { isDisabled: true }
+			},
+			{
+				description: 'send button is disabled when transaction fees are not ready',
+				config: {
+					isNetworkConnectionReady: true,
+					transactionFees: TRANSACTION_FEES,
+					isFeesReady: false,
 					routeParams: { recipientAddress: recipientAccount.address, amount: '1' }
 				},
 				expected: { isDisabled: true }
@@ -542,6 +544,7 @@ describe('screens/send/Send', () => {
 				config: {
 					isNetworkConnectionReady: true,
 					transactionFees: TRANSACTION_FEES,
+					isFeesReady: true,
 					routeParams: { recipientAddress: '', amount: '1' }
 				},
 				expected: { isDisabled: true }
@@ -565,7 +568,7 @@ describe('screens/send/Send', () => {
 					})
 				}
 			});
-			mockTransactionFees(TRANSACTION_FEES, false);
+			mockTransactionFees(TRANSACTION_FEES, true);
 			mockPasscode();
 			mockRouter();
 
@@ -595,7 +598,7 @@ describe('screens/send/Send', () => {
 					})
 				}
 			});
-			mockTransactionFees(TRANSACTION_FEES, false);
+			mockTransactionFees(TRANSACTION_FEES, true);
 			mockPasscode();
 			mockRouter();
 
