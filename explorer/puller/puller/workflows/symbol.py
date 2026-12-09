@@ -2,7 +2,7 @@ import argparse
 import asyncio
 
 from puller.facade.SymbolPuller import SymbolPuller
-from puller.workflows import refresh_symbol_accounts, sync_symbol_block
+from puller.workflows import refresh_symbol_accounts, sync_symbol_block, sync_symbol_nodes
 from puller.workflows.log_utils import configure_logging
 
 COMMANDS = (
@@ -17,6 +17,12 @@ COMMANDS = (
 		'Refresh Symbol accounts. A database lock rejects overlapping sync-block and refresh-accounts runs, including manual runs. '
 		'Once connected to the database, overlaps fail immediately with a nonzero exit; scheduling and retries are external.',
 		refresh_symbol_accounts
+	),
+	(
+		'sync-nodes',
+		'Copy the Nodewatch Symbol peer and API node lists into symbol_nodes, replacing the previous list. '
+		'Runs independently of sync-block and refresh-accounts; scheduling and retries are external.',
+		sync_symbol_nodes
 	)
 )
 
