@@ -32,6 +32,10 @@ const SCREEN_TEXT = {
 	senderTabCurrentAccount: 'component_selectTransactionSender_tab_currentAccount',
 	senderTabMultisigAccount: 'component_selectTransactionSender_tab_multisigAccount',
 
+	// Token names
+	textNativeTokenDisplay: 'Symbol • XYM',
+	textCustomTokenDisplay: 'Testnet Symbol Token 1',
+
 	// Checkbox
 	checkboxEncrypted: 'inputLabel_encrypted',
 
@@ -160,17 +164,6 @@ const createMockMultisigModule = (overrides = {}) => ({
 	...overrides
 });
 
-const createMockNetworkApi = (overrides = {}) => ({
-	account: {
-		fetchAccountInfo: jest.fn().mockResolvedValue({
-			tokens: TOKEN_LIST,
-			publicKey: currentAccount.publicKey
-		}),
-		...overrides.account
-	},
-	...overrides
-});
-
 // Wallet Controller Mock
 
 const mockWalletControllerConfigured = (overrides = {}) => {
@@ -186,7 +179,6 @@ const mockWalletControllerConfigured = (overrides = {}) => {
 		isStateReady: overrides.isStateReady ?? true,
 		isWalletReady: overrides.isWalletReady ?? true,
 		isNetworkConnectionReady: overrides.isNetworkConnectionReady ?? true,
-		networkApi: createMockNetworkApi(overrides.networkApi),
 		signTransactionBundle: jest.fn().mockResolvedValue({
 			transactions: [{ hash: 'mockHash' }]
 		}),
@@ -368,6 +360,46 @@ describe('screens/send/Send', () => {
 			// Assert:
 			screenTester.expectText([currentAccount.name]);
 			screenTester.notExpectText([SCREEN_TEXT.senderTabCurrentAccount, SCREEN_TEXT.senderTabMultisigAccount]);
+		});
+	});
+
+	describe('token selection on sender change', () => {
+		const runTokenSelectionTest = (description, config, expected) => {
+			it(description, async () => {
+				// Arrange:
+				mockWalletControllerConfigured({
+					currentAccountInfo: cosignatoryAccountInfo,
+					multisig: { multisigAccounts: [{ ...multisigAccountInfo, tokens: config.multisigAccountTokens }] }
+				});
+				const props = createRouteProps({ tokenId: customToken.id });
+
+				// Act:
+				const screenTester = new ScreenTester(Send, props);
+				await screenTester.waitForTimer(); // complete the initial load
+				screenTester.pressButton(SCREEN_TEXT.senderTabMultisigAccount);
+				await screenTester.waitForTimer(); // open the sender dropdown
+				screenTester.pressButton(multisigAccount.address);
+
+				// Assert:
+				screenTester.expectText([expected.displayedName]);
+			});
+		};
+
+		const tokenSelectionTests = [
+			{
+				description: 'keeps the selected token when the multisig account owns it',
+				config: { multisigAccountTokens: [nativeToken, customToken] },
+				expected: { displayedName: SCREEN_TEXT.textCustomTokenDisplay }
+			},
+			{
+				description: 'selects the first token when the multisig account does not own the selected token',
+				config: { multisigAccountTokens: [nativeToken] },
+				expected: { displayedName: SCREEN_TEXT.textNativeTokenDisplay }
+			}
+		];
+
+		tokenSelectionTests.forEach(test => {
+			runTokenSelectionTest(test.description, test.config, test.expected);
 		});
 	});
 

@@ -21,7 +21,7 @@ import {
 } from '@/app/hooks';
 import { $t } from '@/app/localization';
 import { Router } from '@/app/router/Router';
-import { useSendFormState, useSendTransaction, useSenderInfo } from '@/app/screens/send/hooks';
+import { useSendFormState, useSendTransaction } from '@/app/screens/send/hooks';
 import {
 	calculateTokenAvailableBalance,
 	filterActiveTokens,
@@ -97,17 +97,9 @@ export const Send = props => {
 		routeParams: route.params
 	});
 
-	// Sender Info Management
-	const {
-		senderTokenList,
-		senderPublicKey,
-		isLoading: isSenderInfoLoading
-	} = useSenderInfo({
-		walletController,
-		senderAddress,
-		selectedTokenId,
-		onTokenIdChange: changeSelectedTokenId
-	});
+	// Sender Data
+	const senderTokenList = senderAccountInfo?.tokens ?? [];
+	const senderPublicKey = senderAccountInfo?.publicKey;
 
 	// Derived Token Data
 	const nativeTokenId = networkProperties?.networkCurrency?.id;
@@ -145,14 +137,14 @@ export const Send = props => {
 	const calculateTransactionFeesSafely = useDebounce(transactionFeesManager.call, 2000);
 
 	useEffect(() => {
-		if (isRecipientValid && isAmountValid && selectedTokenId && isWalletReady)
+		if (isRecipientValid && isAmountValid && selectedToken?.id && isWalletReady)
 			calculateTransactionFeesSafely();
 	}, [
 		isWalletReady,
 		recipientAddress,
 		isRecipientValid,
 		isAmountValid,
-		selectedTokenId,
+		selectedToken?.id,
 		amount,
 		messageText,
 		isMessageEncrypted,
@@ -177,7 +169,7 @@ export const Send = props => {
 		[selectedToken, nativeTokenId, reservedFeeAmount]
 	);
 
-	const tokenPrice = getSelectedTokenPrice(selectedTokenId, nativeTokenId, price);
+	const tokenPrice = getSelectedTokenPrice(selectedToken?.id, nativeTokenId, price);
 
 	// Transaction Workflow
 	const workflow = useStandardTransactionWorkflow({
@@ -188,7 +180,7 @@ export const Send = props => {
 	});
 
 	// Derived State
-	const isLoading = !isWalletReady || isSenderInfoLoading;
+	const isLoading = !isWalletReady;
 	const isSendButtonDisabled = !isNetworkConnectionReady
 		|| !isRecipientValid
 		|| !isAmountValid
@@ -239,7 +231,7 @@ export const Send = props => {
 						<Stack gap="s">
 							<SelectToken
 								label={$t('inputLabel_token')}
-								value={selectedTokenId}
+								value={selectedToken?.id}
 								tokens={tokenListFiltered}
 								chainName={walletController.chainName}
 								onChange={changeSelectedTokenId}
