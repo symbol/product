@@ -15,6 +15,7 @@ from rest.model.symbol.Harvest import SymbolHarvestView
 from rest.model.symbol.HarvestingBalanceRange import HarvestingBalanceRange
 from rest.model.symbol.Metadata import SymbolMetadataView
 from rest.model.symbol.MosaicRestriction import create_mosaic_restriction_dto
+from rest.model.symbol.Node import SymbolNodeView
 from rest.model.symbol.Receipt import SymbolReceiptView
 from rest.model.symbol.Transaction import SymbolTransactionDetailView
 from rest.model.symbol.TransactionView import SymbolTransactionView
@@ -23,7 +24,8 @@ from rest.model.symbol.validation import SymbolDataInvalid
 DATABASE_UNAVAILABLE_MESSAGE = 'Symbol database is unavailable'
 
 
-class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes
+# The Symbol route groups share one facade and its injected dependencies.
+class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes,too-many-public-methods
 	"""Symbol Rest Facade."""
 
 	# The facade owns independent REST dependencies, account settings and the statistics cache.
@@ -131,6 +133,16 @@ class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes
 
 		blocks = self.symbol_db.get_block_statistics()
 		return SymbolBlockStatisticsView(blocks).to_dict(self.native_mosaic_info)
+
+	def get_nodes(self):
+		"""Returns the ordered Symbol node snapshot as DTOs."""
+
+		return [SymbolNodeView(record).to_dict() for record in self.symbol_db.get_nodes()]
+
+	def get_node_statistics(self):
+		"""Returns the total number of nodes in the snapshot."""
+
+		return {'total': self.symbol_db.get_node_count()}
 
 	def try_get_related_metadata(self, query):
 		"""Returns a metadata page, or None when its parent is absent."""
