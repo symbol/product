@@ -84,19 +84,31 @@ describe('utils/common', () => {
 			runFormatDateTest(timestamp, config, expectedResult);
 		});
 
-		it('formats date with days, time and seconds in local timezone', () => {
-			// Arrange:
-			const timestamp = '2024-06-07 01:01:01';
-			const config = {
-				hasDays: true,
-				hasTime: true,
-				hasSeconds: true,
-				type: 'local'
-			};
-			const expectedResult = 'translated_month_jun 7, 2024 • 01:01:01';
+		describe('in UTC+9 timezone', () => {
+			let restoreTimezone;
 
-			// Act + Assert:
-			runFormatDateTest(timestamp, config, expectedResult);
+			beforeEach(() => {
+				restoreTimezone = mockUserTimezone(-540);
+			});
+
+			afterEach(() => {
+				restoreTimezone();
+			});
+
+			it('formats date with days, time and seconds in local timezone', () => {
+				// Arrange:
+				const timestamp = '2024-06-07 20:01:01';
+				const config = {
+					hasDays: true,
+					hasTime: true,
+					hasSeconds: true,
+					type: 'local'
+				};
+				const expectedResult = 'translated_month_jun 8, 2024 • 05:01:01';
+
+				// Act + Assert:
+				runFormatDateTest(timestamp, config, expectedResult);
+			});
 		});
 
 		describe('in UTC-5 timezone', () => {
