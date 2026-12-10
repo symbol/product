@@ -1,6 +1,6 @@
 import { TRANSACTION_KIND } from '@/app/constants';
 
-/** @typedef {import('@/contract/types/Transaction').TransactionTypeInfo} TransactionTypeInfo */
+/** @typedef {import('@/app/types/Transaction').TransactionTypeInfo} TransactionTypeInfo */
 
 /**
  * Fallback for an unexpected transaction type.

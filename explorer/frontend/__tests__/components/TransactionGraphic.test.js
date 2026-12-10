@@ -11,7 +11,7 @@ const recipientAddress = 'NDQXKN6REQRVT4WE6WIU2FXQLTJFEHKK5ITD2ZSV';
 const mosaicId = 'my_namespace.token';
 const namespaceId = 'my_namespace';
 const lockAvatarAltText = 'Lock';
-const accountTarget = { name: 'recipient', renderer: 'account', localeKey: 'field_recipient' };
+const accountTarget = { name: 'recipientAddress', renderer: 'account', localeKey: 'field_recipient' };
 const mosaicTarget = { name: 'mosaicId', renderer: 'mosaic', localeKey: 'field_targetMosaic' };
 const namespaceTarget = { name: 'namespaceId', renderer: 'namespace', localeKey: 'field_targetNamespace' };
 const lockTarget = { name: 'duration', renderer: 'lock', localeKey: 'field_lock' };
@@ -24,7 +24,7 @@ describe('components/TransactionGraphic', () => {
 			// Arrange:
 			const transaction = {
 				type: transactionType,
-				sender: senderAddress,
+				senderAddress,
 				...config.transaction
 			};
 
@@ -38,9 +38,9 @@ describe('components/TransactionGraphic', () => {
 
 	const transactionGraphicCases = [
 		{
-			description: 'renders the sender title, the sender and the transaction type',
+			description: 'renders the sender title, the sender address and the transaction type',
 			config: {
-				transaction: { recipient: recipientAddress },
+				transaction: { recipientAddress },
 				target: accountTarget
 			},
 			expected: { texts: ['field_sender', senderAddress, 'transactionType_transfer'] }
@@ -48,7 +48,7 @@ describe('components/TransactionGraphic', () => {
 		{
 			description: 'renders the target title and the address when the target renderer is account',
 			config: {
-				transaction: { recipient: recipientAddress },
+				transaction: { recipientAddress },
 				target: accountTarget
 			},
 			expected: {
@@ -84,9 +84,9 @@ describe('components/TransactionGraphic', () => {
 			}
 		},
 		{
-			description: 'renders the sender and does not render the target title and the address when the target is null',
+			description: 'renders the sender address and does not render the target title and the address when the target is null',
 			config: {
-				transaction: { recipient: recipientAddress },
+				transaction: { recipientAddress },
 				target: null
 			},
 			expected: {
