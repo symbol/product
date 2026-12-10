@@ -77,7 +77,7 @@ const mosaicDetailFromDTO = data => {
 		rootNamespaceName: namespaceName && getRootNamespaceName(namespaceName),
 		// Symbol expiry is the mosaic's own, so the progress bar starts at the mosaic registration.
 		namespaceRegistrationHeight: data.mosaicRegisteredHeight,
-		// Mosaic metadata is not connected yet; the page shows its placeholder.
+		// Symbol mosaics have no description.
 		description: null,
 		// Symbol mosaics have no levy.
 		levy: null

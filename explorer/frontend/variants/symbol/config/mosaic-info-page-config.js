@@ -2,6 +2,7 @@
 
 /** @type {MosaicInfoPageConfig} */
 export const mosaicInfoPageConfig = {
+	isDescriptionVisible: false,
 	isRestrictableLabelVisible: true,
 	isRevokableLabelVisible: true
 };

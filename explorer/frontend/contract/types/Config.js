@@ -31,6 +31,7 @@
 /**
  * Mosaic info page config.
  * @typedef {object} MosaicInfoPageConfig
+ * @property {boolean} isDescriptionVisible - Whether the mosaic description is shown in the mosaic section.
  * @property {boolean} isRestrictableLabelVisible - Whether the restrictable label is shown in the mosaic section.
  * @property {boolean} isRevokableLabelVisible - Whether the revokable label is shown in the mosaic section.
  */

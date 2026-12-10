@@ -167,7 +167,9 @@ const MosaicInfo = ({ mosaicInfo, preloadedTransactions, preloadedAccounts }) =>
 								<ValueLabel type={labelRevokable.type} text={labelRevokable.text} />
 							)}
 						</div>
-						<div className="value-description">{mosaicInfo.description || 'No description'}</div>
+						{mosaicInfoPageConfig.isDescriptionVisible && (
+							<div className="value-description">{mosaicInfo.description || 'No description'}</div>
+						)}
 					</div>
 				</Section>
 				<Section className="layout-align-end" cardClassName={styles.secondSectionCard}>

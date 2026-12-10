@@ -16,6 +16,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 jest.mock('@/variant/config/mosaic-info-page-config', () => ({
 	mosaicInfoPageConfig: {
+		isDescriptionVisible: true,
 		isRestrictableLabelVisible: false,
 		isRevokableLabelVisible: false
 	}
@@ -277,6 +278,28 @@ describe('MosaicInfo', () => {
 				];
 
 				runRenderScenarioTests({ renderPage, cases: labelCases });
+			});
+
+			describe('when the variant config hides the description', () => {
+				beforeEach(() => {
+					mosaicInfoPageConfig.isDescriptionVisible = false;
+				});
+
+				afterEach(() => {
+					mosaicInfoPageConfig.isDescriptionVisible = true;
+				});
+
+				const descriptionCases = [
+					{
+						description: 'renders neither the description nor its placeholder',
+						config: { mosaicInfo: customMosaic },
+						expected: {
+							hiddenTexts: [customMosaic.description, SCREEN_TEXT.noDescription]
+						}
+					}
+				];
+
+				runRenderScenarioTests({ renderPage, cases: descriptionCases });
 			});
 		});
 
