@@ -55,8 +55,8 @@ const SCREEN_TEXT = {
 	messageTooManyTransactions: 'message_tooManyTransactionsToVisualize',
 	tableFieldHash: 'table_field_hash',
 	tableFieldType: 'table_field_type',
-	tableFieldSender: 'table_field_sender',
-	tableFieldRecipient: 'table_field_recipient',
+	tableFieldSenderAddress: 'table_field_senderAddress',
+	tableFieldRecipientAddress: 'table_field_recipientAddress',
 	tableFieldValue: 'table_field_value',
 	tableFieldFee: 'table_field_fee'
 };
@@ -314,8 +314,8 @@ describe('BlockInfo', () => {
 							SCREEN_TEXT.sectionTransactions,
 							SCREEN_TEXT.tableFieldHash,
 							SCREEN_TEXT.tableFieldType,
-							SCREEN_TEXT.tableFieldSender,
-							SCREEN_TEXT.tableFieldRecipient,
+							SCREEN_TEXT.tableFieldSenderAddress,
+							SCREEN_TEXT.tableFieldRecipientAddress,
 							SCREEN_TEXT.tableFieldValue,
 							SCREEN_TEXT.tableFieldFee
 						],

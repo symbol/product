@@ -6,12 +6,12 @@ import { TRANSACTION_TYPE } from '../transaction/transaction-types';
 
 /** @type {TransactionGraphicConfig} */
 const recipientGraphic = {
-	target: { name: 'recipient', renderer: 'account', localeKey: 'field_recipient' }
+	target: { name: 'recipientAddress', renderer: 'account', localeKey: 'field_recipient' }
 };
 
 /** @type {TransactionGraphicConfig} */
 const senderGraphic = {
-	target: { name: 'sender', renderer: 'account', localeKey: 'field_targetAccount' }
+	target: { name: 'senderAddress', renderer: 'account', localeKey: 'field_targetAccount' }
 };
 
 /** @type {TransactionGraphicConfig} */
@@ -45,7 +45,7 @@ const keyLinkBodyFields = [
 /** @type {TransactionBodyField[]} */
 const metadataBodyFields = [
 	{ name: 'scopedMetadataKey', renderer: 'text' },
-	{ name: 'valueDelta', renderer: 'copy' },
+	{ name: 'metadataValueDelta', renderer: 'copy' },
 	{ name: 'valueSizeDelta', renderer: 'text' }
 ];
 
@@ -86,10 +86,10 @@ export const transactionInfoPageConfig = {
 			bodyFields: [
 				{ name: 'divisibility', renderer: 'text' },
 				{ name: 'duration', renderer: 'text' },
-				{ name: 'supplyMutable', renderer: 'boolean' },
-				{ name: 'transferable', renderer: 'boolean' },
-				{ name: 'restrictable', renderer: 'boolean' },
-				{ name: 'revokable', renderer: 'boolean' }
+				{ name: 'isSupplyMutable', renderer: 'boolean' },
+				{ name: 'isTransferable', renderer: 'boolean' },
+				{ name: 'isRestrictable', renderer: 'boolean' },
+				{ name: 'isRevokable', renderer: 'boolean' }
 			]
 		},
 		[TRANSACTION_TYPE.MOSAIC_SUPPLY_CHANGE]: {
@@ -99,9 +99,11 @@ export const transactionInfoPageConfig = {
 			]
 		},
 		[TRANSACTION_TYPE.MOSAIC_SUPPLY_REVOCATION]: {
-			graphic: recipientGraphic,
+			graphic: {
+				target: { name: 'sourceAddress', renderer: 'account', localeKey: 'field_sourceAccount' }
+			},
 			bodyFields: [
-				{ name: 'mosaics', renderer: 'mosaicAmount' }
+				{ name: 'mosaic', renderer: 'mosaicAmount' }
 			]
 		},
 		[TRANSACTION_TYPE.MULTISIG_ACCOUNT_MODIFICATION]: {
@@ -118,14 +120,14 @@ export const transactionInfoPageConfig = {
 				target: { name: 'duration', renderer: 'lock', localeKey: 'field_lock' }
 			},
 			bodyFields: [
-				{ name: 'mosaics', renderer: 'mosaicAmount' },
-				{ name: 'hash', renderer: 'copy' }
+				{ name: 'mosaic', renderer: 'mosaicAmount' },
+				{ name: 'aggregateHash', renderer: 'copy' }
 			]
 		},
 		[TRANSACTION_TYPE.SECRET_LOCK]: {
 			graphic: recipientGraphic,
 			bodyFields: [
-				{ name: 'mosaics', renderer: 'mosaicAmount' },
+				{ name: 'mosaic', renderer: 'mosaicAmount' },
 				{ name: 'duration', renderer: 'text' },
 				{ name: 'secret', renderer: 'copy' },
 				{ name: 'hashAlgorithm', renderer: 'text' }
@@ -171,7 +173,7 @@ export const transactionInfoPageConfig = {
 			graphic: targetAddressGraphic,
 			bodyFields: [
 				{ name: 'mosaicId', renderer: 'mosaic' },
-				{ name: 'mosaicAliasNames', renderer: 'text' },
+				{ name: 'mosaicNames', renderer: 'text' },
 				{ name: 'restrictionKey', renderer: 'text' },
 				{ name: 'previousRestrictionValue', renderer: 'text' },
 				{ name: 'newRestrictionValue', renderer: 'text' }
@@ -180,7 +182,7 @@ export const transactionInfoPageConfig = {
 		[TRANSACTION_TYPE.MOSAIC_GLOBAL_RESTRICTION]: {
 			graphic: mosaicGraphic,
 			bodyFields: [
-				{ name: 'mosaicAliasNames', renderer: 'text' },
+				{ name: 'mosaicNames', renderer: 'text' },
 				{ name: 'referenceMosaicId', renderer: 'mosaic' },
 				{ name: 'restrictionKey', renderer: 'text' },
 				{ name: 'previousRestrictionType', renderer: 'translate' },
@@ -199,7 +201,7 @@ export const transactionInfoPageConfig = {
 			},
 			bodyFields: [
 				{ name: 'targetAddress', renderer: 'account' },
-				{ name: 'targetMosaicAliasNames', renderer: 'text' },
+				{ name: 'targetMosaicNames', renderer: 'text' },
 				...metadataBodyFields
 			]
 		},

@@ -1,7 +1,7 @@
 import { TRANSACTION_KIND } from '@/app/constants';
 import { UNKNOWN_TRANSACTION_TYPE_INFO } from '@/app/lib/transaction/common-transaction-types';
 
-/** @typedef {import('@/contract/types/Transaction').TransactionTypeInfo} TransactionTypeInfo */
+/** @typedef {import('@/app/types/Transaction').TransactionTypeInfo} TransactionTypeInfo */
 
 export const TRANSACTION_TYPE = {
 	TRANSFER: 'TRANSFER',

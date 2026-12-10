@@ -19,14 +19,16 @@ export const createSearchCriteria = (searchParams = {}) => {
 export const createApiUrl = path => `${config.PUBLIC_API_BASE_URL}/${path}`;
 
 // Creates a search URL with "page" mode, which uses in fetching paged data.
+// Skips the filters with no value.
 export const createSearchURL = (baseURL, searchCriteria) => {
 	const { pageNumber, pageSize, filter } = searchCriteria;
 	const limit = pageSize;
 	const offset = pageSize * (pageNumber - 1);
+	const filterEntries = Object.entries(filter).filter(([, value]) => value !== undefined && value !== null && value !== '');
 	const params = new URLSearchParams({
 		limit,
 		offset,
-		...filter
+		...Object.fromEntries(filterEntries)
 	}).toString();
 
 	return `${baseURL}?${params}`;

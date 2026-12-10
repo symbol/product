@@ -57,8 +57,8 @@ const SCREEN_TEXT = {
 	messageEmptyTable: 'message_emptyTable',
 	tableFieldHash: 'table_field_hash',
 	tableFieldType: 'table_field_type',
-	tableFieldSender: 'table_field_sender',
-	tableFieldRecipient: 'table_field_recipient',
+	tableFieldSenderAddress: 'table_field_senderAddress',
+	tableFieldRecipientAddress: 'table_field_recipientAddress',
 	tableFieldValue: 'table_field_value',
 	tableFieldFee: 'table_field_fee',
 	typeTransfer: 'transactionType_transfer'
@@ -229,8 +229,8 @@ describe('TransactionList', () => {
 							SCREEN_TEXT.buttonCsv,
 							SCREEN_TEXT.tableFieldHash,
 							SCREEN_TEXT.tableFieldType,
-							SCREEN_TEXT.tableFieldSender,
-							SCREEN_TEXT.tableFieldRecipient,
+							SCREEN_TEXT.tableFieldSenderAddress,
+							SCREEN_TEXT.tableFieldRecipientAddress,
 							SCREEN_TEXT.tableFieldValue,
 							SCREEN_TEXT.tableFieldFee,
 							// Each block header is rendered once, also for a block with several transactions.

@@ -86,12 +86,12 @@ const MosaicInfo = ({ mosaicInfo, preloadedTransactions, preloadedAccounts }) =>
 			renderValue: value => <ValueTransactionType value={value} />
 		},
 		{
-			key: 'sender',
+			key: 'senderAddress',
 			size: '20rem',
 			renderValue: value => <ValueAccount address={value} size="md" />
 		},
 		{
-			key: 'recipient',
+			key: 'recipientAddress',
 			size: '20rem',
 			renderValue: value => <ValueAccount address={value} size="md" />
 		},
