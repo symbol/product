@@ -1,9 +1,10 @@
-// Symbol variant — stats API. Block statistics come from Explorer REST; the rest are static stubs.
-import { stubAccountStats, stubMarketData, stubNodes, stubTransactionChart, stubTransactionStats } from './fixtures';
+// Symbol variant — stats API. Block and node statistics come from Explorer REST; the rest are static stubs.
+import { stubAccountStats, stubMarketData, stubTransactionChart, stubTransactionStats } from './fixtures';
 import { stubValue } from './stub';
 import { createApiUrl, makeRequest } from '@/app/utils/server';
 
 /** @typedef {import('../types/Stats').BlockStatistics} BlockStatistics */
+/** @typedef {import('../types/Stats').NodeStatistics} NodeStatistics */
 
 export const fetchAccountStats = stubValue(stubAccountStats);
 export const fetchTransactionChart = stubValue(stubTransactionChart);
@@ -19,7 +20,16 @@ export const fetchBlockStats = async () => {
 	return blockStatisticsFromDTO(blockStatisticsDTO);
 };
 
-export const fetchNodeStats = () => Promise.resolve({ total: stubNodes.length, supernodes: 2 });
+/**
+ * Fetches the node statistics.
+ * @returns {Promise<NodeStatistics>} The node statistics.
+ */
+export const fetchNodeStats = async () => {
+	const nodeStatisticsDTO = await makeRequest(createApiUrl('node/statistics'));
+
+	return nodeStatisticsFromDTO(nodeStatisticsDTO);
+};
+
 export const fetchMarketData = stubValue(stubMarketData);
 export const fetchPriceByDate = () => Promise.resolve(0.031);
 
@@ -35,4 +45,14 @@ const blockStatisticsFromDTO = data => ({
 	blockTime: data.blockTime,
 	blockFee: data.blockFee,
 	blockDifficulty: data.blockDifficulty
+});
+
+/**
+ * Maps the node statistics from the DTO.
+ * @param {object} data - Raw data from the response.
+ * @returns {NodeStatistics} The mapped node statistics.
+ */
+const nodeStatisticsFromDTO = data => ({
+	total: data.total,
+	supernodes: null
 });
