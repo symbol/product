@@ -227,6 +227,20 @@ describe('MosaicInfo', () => {
 					}
 				},
 				{
+					description: 'renders no namespace link when the mosaic has no namespace',
+					config: {
+						mosaicInfo: {
+							...customMosaic,
+							namespaceName: null,
+							rootNamespaceName: null
+						}
+					},
+					expected: {
+						texts: [SCREEN_TEXT.fieldMosaicNamespace],
+						hiddenTexts: [customMosaic.rootNamespaceName]
+					}
+				},
+				{
 					description: 'renders the remaining blocks and progress bar when the chain height is below the expiration height',
 					config: { mosaicInfo: customMosaic },
 					expected: {

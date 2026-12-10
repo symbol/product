@@ -1,7 +1,14 @@
-import { stubMosaics } from './fixtures';
-import { stubValue } from './stub';
-import { createApiUrl, createPage, createSearchCriteria, createSearchURL, makeRequest } from '@/app/utils/server';
+import { getRootNamespaceName } from '@/app/utils/common';
+import {
+	createApiUrl,
+	createPage,
+	createSearchCriteria,
+	createSearchURL,
+	createTryFetchInfoFunction,
+	makeRequest
+} from '@/app/utils/server';
 
+/** @typedef {import('../types/Mosaic').MosaicDetail} MosaicDetail */
 /** @typedef {import('../types/Mosaic').MosaicInfo} MosaicInfo */
 
 /**
@@ -23,14 +30,23 @@ export const fetchMosaicPage = async searchParams => {
 	return createPage(mosaics, searchCriteria.pageNumber, mosaicInfoFromDTO);
 };
 
-export const fetchMosaicInfo = stubValue(stubMosaics[0]);
+/**
+ * Fetches the mosaic info.
+ * @param {string} id - The mosaic ID or alias name.
+ * @returns {Promise<MosaicDetail|null>} The mosaic detail, null when the ID or alias is invalid or not found.
+ */
+export const fetchMosaicInfo = createTryFetchInfoFunction(async id => {
+	const mosaic = await makeRequest(createApiUrl(`mosaic/${id}`));
+
+	return mosaicDetailFromDTO(mosaic);
+});
 
 /**
  * Maps the mosaic info from the DTO.
  * @param {object} data - Raw data from the response.
  * @returns {MosaicInfo} The mapped mosaic info.
  */
-const mosaicInfoFromDTO = data => ({
+export const mosaicInfoFromDTO = data => ({
 	id: data.id,
 	name: data.aliasNames[0] ?? data.id,
 	creator: data.creator,
@@ -46,3 +62,24 @@ const mosaicInfoFromDTO = data => ({
 	isRestrictable: data.restrictable,
 	isRevokable: data.revokable
 });
+
+/**
+ * Maps the mosaic detail from the DTO.
+ * @param {object} data - Raw data from the response.
+ * @returns {MosaicDetail} The mapped mosaic detail.
+ */
+const mosaicDetailFromDTO = data => {
+	const namespaceName = data.aliasNames[0] ?? null;
+
+	return {
+		...mosaicInfoFromDTO(data),
+		namespaceName,
+		rootNamespaceName: namespaceName && getRootNamespaceName(namespaceName),
+		// Symbol expiry is the mosaic's own, so the progress bar starts at the mosaic registration.
+		namespaceRegistrationHeight: data.mosaicRegisteredHeight,
+		// Mosaic metadata is not connected yet; the page shows its placeholder.
+		description: null,
+		// Symbol mosaics have no levy.
+		levy: null
+	};
+};
