@@ -32,6 +32,10 @@ const SCREEN_TEXT = {
 	senderTabCurrentAccount: 'component_selectTransactionSender_tab_currentAccount',
 	senderTabMultisigAccount: 'component_selectTransactionSender_tab_multisigAccount',
 
+	// Token names
+	textNativeTokenDisplay: 'Symbol • XYM',
+	textCustomTokenDisplay: 'Testnet Symbol Token 1',
+
 	// Checkbox
 	checkboxEncrypted: 'inputLabel_encrypted',
 
@@ -160,17 +164,6 @@ const createMockMultisigModule = (overrides = {}) => ({
 	...overrides
 });
 
-const createMockNetworkApi = (overrides = {}) => ({
-	account: {
-		fetchAccountInfo: jest.fn().mockResolvedValue({
-			tokens: TOKEN_LIST,
-			publicKey: currentAccount.publicKey
-		}),
-		...overrides.account
-	},
-	...overrides
-});
-
 // Wallet Controller Mock
 
 const mockWalletControllerConfigured = (overrides = {}) => {
@@ -186,7 +179,6 @@ const mockWalletControllerConfigured = (overrides = {}) => {
 		isStateReady: overrides.isStateReady ?? true,
 		isWalletReady: overrides.isWalletReady ?? true,
 		isNetworkConnectionReady: overrides.isNetworkConnectionReady ?? true,
-		networkApi: createMockNetworkApi(overrides.networkApi),
 		signTransactionBundle: jest.fn().mockResolvedValue({
 			transactions: [{ hash: 'mockHash' }]
 		}),
@@ -214,16 +206,8 @@ const createRouteProps = (overrides = {}) => ({
 
 // Transaction Fees Mock
 
-const mockTransactionFees = (data = TRANSACTION_FEES, isLoading = false) => {
-	jest.spyOn(hooks, 'useTransactionFees').mockReturnValue({
-		data,
-		isLoading,
-		call: jest.fn()
-	});
-};
-
-const mockDebounce = () => {
-	jest.spyOn(hooks, 'useDebounce').mockImplementation(callback => callback);
+const mockTransactionFees = (data = TRANSACTION_FEES, isReady = true) => {
+	jest.spyOn(hooks, 'useTransactionFees').mockReturnValue({ data, isReady });
 };
 
 describe('screens/send/Send', () => {
@@ -232,7 +216,6 @@ describe('screens/send/Send', () => {
 		jest.clearAllMocks();
 		mockLocalization();
 		mockTransactionFees(null, false);
-		mockDebounce();
 	});
 
 	afterEach(() => {
@@ -371,6 +354,46 @@ describe('screens/send/Send', () => {
 		});
 	});
 
+	describe('token selection on sender change', () => {
+		const runTokenSelectionTest = (description, config, expected) => {
+			it(description, async () => {
+				// Arrange:
+				mockWalletControllerConfigured({
+					currentAccountInfo: cosignatoryAccountInfo,
+					multisig: { multisigAccounts: [{ ...multisigAccountInfo, tokens: config.multisigAccountTokens }] }
+				});
+				const props = createRouteProps({ tokenId: customToken.id });
+
+				// Act:
+				const screenTester = new ScreenTester(Send, props);
+				await screenTester.waitForTimer(); // complete the initial load
+				screenTester.pressButton(SCREEN_TEXT.senderTabMultisigAccount);
+				await screenTester.waitForTimer(); // open the sender dropdown
+				screenTester.pressButton(multisigAccount.address);
+
+				// Assert:
+				screenTester.expectText([expected.displayedName]);
+			});
+		};
+
+		const tokenSelectionTests = [
+			{
+				description: 'keeps the selected token when the multisig account owns it',
+				config: { multisigAccountTokens: [nativeToken, customToken] },
+				expected: { displayedName: SCREEN_TEXT.textCustomTokenDisplay }
+			},
+			{
+				description: 'selects the first token when the multisig account does not own the selected token',
+				config: { multisigAccountTokens: [nativeToken] },
+				expected: { displayedName: SCREEN_TEXT.textNativeTokenDisplay }
+			}
+		];
+
+		tokenSelectionTests.forEach(test => {
+			runTokenSelectionTest(test.description, test.config, test.expected);
+		});
+	});
+
 	describe('route params initialization', () => {
 		const runRouteParamsTest = (description, config, expected) => {
 			it(description, async () => {
@@ -469,8 +492,7 @@ describe('screens/send/Send', () => {
 				mockWalletControllerConfigured({
 					isNetworkConnectionReady: config.isNetworkConnectionReady ?? true
 				});
-				if (config.transactionFees)
-					mockTransactionFees(config.transactionFees, false);
+				mockTransactionFees(config.transactionFees, config.isFeesReady);
 
 				const props = createRouteProps(config.routeParams ?? {});
 
@@ -492,6 +514,7 @@ describe('screens/send/Send', () => {
 				config: {
 					isNetworkConnectionReady: false,
 					transactionFees: TRANSACTION_FEES,
+					isFeesReady: true,
 					routeParams: { recipientAddress: recipientAccount.address, amount: '1' }
 				},
 				expected: { isDisabled: true }
@@ -501,6 +524,17 @@ describe('screens/send/Send', () => {
 				config: {
 					isNetworkConnectionReady: true,
 					transactionFees: null,
+					isFeesReady: false,
+					routeParams: { recipientAddress: recipientAccount.address, amount: '1' }
+				},
+				expected: { isDisabled: true }
+			},
+			{
+				description: 'send button is disabled when transaction fees are not ready',
+				config: {
+					isNetworkConnectionReady: true,
+					transactionFees: TRANSACTION_FEES,
+					isFeesReady: false,
 					routeParams: { recipientAddress: recipientAccount.address, amount: '1' }
 				},
 				expected: { isDisabled: true }
@@ -510,6 +544,7 @@ describe('screens/send/Send', () => {
 				config: {
 					isNetworkConnectionReady: true,
 					transactionFees: TRANSACTION_FEES,
+					isFeesReady: true,
 					routeParams: { recipientAddress: '', amount: '1' }
 				},
 				expected: { isDisabled: true }
@@ -533,7 +568,7 @@ describe('screens/send/Send', () => {
 					})
 				}
 			});
-			mockTransactionFees(TRANSACTION_FEES, false);
+			mockTransactionFees(TRANSACTION_FEES, true);
 			mockPasscode();
 			mockRouter();
 
@@ -563,7 +598,7 @@ describe('screens/send/Send', () => {
 					})
 				}
 			});
-			mockTransactionFees(TRANSACTION_FEES, false);
+			mockTransactionFees(TRANSACTION_FEES, true);
 			mockPasscode();
 			mockRouter();
 
