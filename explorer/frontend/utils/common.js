@@ -242,8 +242,8 @@ export const getRootNamespaceName = namespaceName => namespaceName.split('.')[0]
 export const formatTransactionCSV = (row, translate) => {
 	return {
 		[translate('table_field_type')]: translate(getTransactionTypeInfo(row.type).localeKey),
-		[translate('table_field_sender')]: row.sender,
-		[translate('table_field_recipient')]: row.recipient,
+		[translate('table_field_senderAddress')]: row.senderAddress,
+		[translate('table_field_recipientAddress')]: row.recipientAddress,
 		[translate('table_field_amount')]: row.amount,
 		[translate('table_field_fee')]: row.fee,
 		[translate('table_field_timestamp')]: row.timestamp,

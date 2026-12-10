@@ -60,6 +60,8 @@ const SCREEN_TEXT = {
 	labelHarvesting: 'label_harvesting',
 	labelLinked: 'label_linked',
 	labelMultisig: 'label_multisig',
+	labelIncoming: 'label_incoming',
+	labelOutgoing: 'label_outgoing',
 	fieldLinkedAccount: 'field_linkedAccount',
 	fieldMainAccount: 'field_mainAccount',
 	fieldMinCosignatories: 'field_minCosignatories',
@@ -283,14 +285,14 @@ describe('AccountInfo', () => {
 
 			const historyCases = [
 				{
-					description: 'renders the transaction hashes when the transactions tab is selected',
+					description: 'renders the transaction hashes and directions when the transactions tab is selected',
 					config: {
 						accountInfo: cosignatoryAccount,
 						preloadedTransactions: accountTransactionListConfirmed,
 						actions: [clickText(SCREEN_TEXT.sectionTransactions)]
 					},
 					expected: {
-						texts: [SCREEN_TEXT.sectionHistory],
+						texts: [SCREEN_TEXT.sectionHistory, SCREEN_TEXT.labelOutgoing, SCREEN_TEXT.labelIncoming],
 						asyncTexts: accountTransactionListConfirmed.map(transaction => truncateString(transaction.hash, 'hash'))
 					}
 				},

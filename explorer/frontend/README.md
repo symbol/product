@@ -14,6 +14,7 @@ frontend/
 ├── pages/            # Website pages
 ├── public/           # Static assets, with per-variant subdirectories (public/<variant>/...)
 ├── styles/           # Global SCSS files
+├── types/            # Shared type definitions
 ├── utils/            # Utility functions and helpers
 └── variants/         # Per-variant code (api, components, config, styles, utils, DocumentHead)
 ```
