@@ -241,6 +241,18 @@ describe('MosaicInfo', () => {
 					}
 				},
 				{
+					description: 'renders the namespace name itself when the mosaic alias is a root namespace',
+					config: {
+						mosaicInfo: {
+							...customMosaic,
+							namespaceName: customMosaic.rootNamespaceName
+						}
+					},
+					expected: {
+						texts: [SCREEN_TEXT.fieldMosaicNamespace, customMosaic.rootNamespaceName]
+					}
+				},
+				{
 					description: 'renders the remaining blocks and progress bar when the chain height is below the expiration height',
 					config: { mosaicInfo: customMosaic },
 					expected: {
