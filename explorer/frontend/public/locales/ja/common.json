@@ -9,7 +9,7 @@
 	"button_remove": "削除",
 	"chart_series_blockTime": "秒",
 	"chart_series_difficulty": "難易度, %",
-	"chart_series_fee": "手数料, XEM",
+	"chart_series_fee": "手数料, {{ticker}}",
 	"chart_series_transactions": "取引",
 	"chart_label_block": "ブロック: {{height}}",
 	"field_averageFee": "平均手数料",
@@ -357,7 +357,7 @@
 	"transactionType_unknown": "Unknown",
 	"rewardType_harvesting": "ハーベスト報酬",
 
-	"value_averageFee": "{{value}} XEM",
+	"value_averageFee": "{{value}} {{ticker}}",
 	"value_blockGenerationTime": "{{value}}秒",
 	"value_eta": "ETA",
 	"value_remainingBlocks_one": "{{count}} block remaining",
