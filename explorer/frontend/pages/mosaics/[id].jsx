@@ -157,7 +157,7 @@ const MosaicInfo = ({ mosaicInfo, preloadedTransactions, preloadedAccounts }) =>
 							<div className="value-highlighted">{mosaicInfo.name}</div>
 						</Field>
 						<FieldTimestamp title={t('field_created')} value={mosaicInfo.registrationTimestamp} hasTime />
-						<div className="layout-flex-row-stacked">
+						<div className={`layout-flex-row-stacked ${styles.labels}`}>
 							<ValueLabel type={labelTransferable.type} text={labelTransferable.text} />
 							<ValueLabel type={labelSupplyMutable.type} text={labelSupplyMutable.text} />
 							{mosaicInfoPageConfig.isRestrictableLabelVisible && (
