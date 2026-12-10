@@ -1,6 +1,5 @@
 import {
 	Checkbox,
-	FeeSelector,
 	InputAddress,
 	InputAmount,
 	SelectToken,
@@ -13,7 +12,6 @@ import {
 } from '@/app/components';
 import { useStandardTransactionWorkflow } from '@/app/components/templates/TransactionScreenTemplate/hooks';
 import {
-	useDebounce,
 	useInit,
 	useTransactionFees,
 	useTransactionSender,
@@ -22,14 +20,15 @@ import {
 } from '@/app/hooks';
 import { $t } from '@/app/localization';
 import { Router } from '@/app/router/Router';
-import { useSendFormState, useSendTransaction, useSenderInfo } from '@/app/screens/send/hooks';
+import { useSendFormState, useSendTransaction } from '@/app/screens/send/hooks';
 import {
 	calculateTokenAvailableBalance,
 	filterActiveTokens,
 	getSelectedTokenPrice
 } from '@/app/screens/send/utils';
-import { formatAmountInput, validateRecipient } from '@/app/utils';
-import React, { useEffect, useMemo } from 'react';
+import { calculateReservedFeeAmount, formatAmountInput, validateRecipient } from '@/app/utils';
+import { FeeSelector } from '@/brand/components/FeeSelector';
+import React, { useMemo } from 'react';
 import Animated, { FadeInDown, FadeOut } from 'react-native-reanimated';
 
 /** @typedef {import('@/app/screens/send/types/Send').SendRouteParams} SendRouteParams */
@@ -67,6 +66,7 @@ export const Send = props => {
 		options: senderOptions,
 		value: senderAddress,
 		changeValue: changeSenderAddress,
+		selectedAccount: senderAccountInfo,
 		isMultisigSelected: isMultisigTransfer,
 		load: loadSenderOptions,
 		reset: resetSenderOptions
@@ -96,17 +96,9 @@ export const Send = props => {
 		routeParams: route.params
 	});
 
-	// Sender Info Management
-	const {
-		senderTokenList,
-		senderPublicKey,
-		isLoading: isSenderInfoLoading
-	} = useSenderInfo({
-		walletController,
-		senderAddress,
-		selectedTokenId,
-		onTokenIdChange: changeSelectedTokenId
-	});
+	// Sender Data
+	const senderTokenList = senderAccountInfo?.tokens ?? [];
+	const senderPublicKey = senderAccountInfo?.publicKey;
 
 	// Derived Token Data
 	const nativeTokenId = networkProperties?.networkCurrency?.id;
@@ -139,32 +131,32 @@ export const Send = props => {
 	});
 
 	// Transaction Fees
-	const transactionFeesManager = useTransactionFees(createTransaction, walletController);
-	const transactionFees = transactionFeesManager.data;
-	const calculateTransactionFeesSafely = useDebounce(transactionFeesManager.call, 2000);
-
-	useEffect(() => {
-		if (isRecipientValid && isAmountValid && selectedTokenId && isWalletReady)
-			calculateTransactionFeesSafely();
-	}, [
-		isWalletReady,
-		recipientAddress,
-		isRecipientValid,
-		isAmountValid,
-		selectedTokenId,
-		amount,
-		messageText,
-		isMessageEncrypted,
-		senderPublicKey
-	]);
+	const { data: transactionFees, isReady: isFeesReady } = useTransactionFees({
+		createTransaction,
+		walletController,
+		isActive: isRecipientValid && isAmountValid && !!selectedToken?.id && isWalletReady,
+		dependencies: [recipientAddress, selectedToken?.id, amount, messageText, isMessageEncrypted, senderPublicKey]
+	});
 
 	// Display Data
+	const reservedFeeAmount = useMemo(() => {
+		if (!transactionFees || !senderAccountInfo)
+			return null;
+
+		return calculateReservedFeeAmount(
+			walletController.chainName,
+			transactionFees,
+			transactionSpeed,
+			networkProperties,
+			senderAccountInfo
+		);
+	}, [walletController.chainName, transactionFees, transactionSpeed, senderAccountInfo, networkProperties]);
 	const availableBalance = useMemo(
-		() => calculateTokenAvailableBalance(selectedToken, nativeTokenId, transactionFees, transactionSpeed),
-		[selectedToken, nativeTokenId, transactionFees, transactionSpeed]
+		() => calculateTokenAvailableBalance(selectedToken, nativeTokenId, reservedFeeAmount),
+		[selectedToken, nativeTokenId, reservedFeeAmount]
 	);
 
-	const tokenPrice = getSelectedTokenPrice(selectedTokenId, nativeTokenId, price);
+	const tokenPrice = getSelectedTokenPrice(selectedToken?.id, nativeTokenId, price);
 
 	// Transaction Workflow
 	const workflow = useStandardTransactionWorkflow({
@@ -175,13 +167,12 @@ export const Send = props => {
 	});
 
 	// Derived State
-	const isLoading = !isWalletReady || isSenderInfoLoading;
+	const isLoading = !isWalletReady;
 	const isSendButtonDisabled = !isNetworkConnectionReady
 		|| !isRecipientValid
 		|| !isAmountValid
 		|| !tokens.length
-		|| !transactionFees
-		|| transactionFeesManager.isLoading;
+		|| !isFeesReady;
 
 	// Render
 	return (
@@ -226,7 +217,7 @@ export const Send = props => {
 						<Stack gap="s">
 							<SelectToken
 								label={$t('inputLabel_token')}
-								value={selectedTokenId}
+								value={selectedToken?.id}
 								tokens={tokenListFiltered}
 								chainName={walletController.chainName}
 								onChange={changeSelectedTokenId}
@@ -269,6 +260,7 @@ export const Send = props => {
 								value={transactionSpeed}
 								feeTiers={transactionFees}
 								ticker={ticker}
+								networkProperties={networkProperties}
 								onChange={changeTransactionSpeed}
 							/>
 						</Animated.View>

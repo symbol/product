@@ -33,6 +33,7 @@
     "button_walletImport": "Import Wallet",
     "component_expirationProgress_label_expired": "Expired",
     "component_expirationProgress_label_expireIn": "Expires %{inTime}",
+    "component_feeSelector_alert_multisigFee_description": "You do not pay any fee for this transaction. The fee is deducted from the multisig account. Also please note, that each cosignature (approval) by another cosignatory costs %{amount} %{ticker} and is deducted from the multisig account as well.",
     "component_inputAmount_dialog_maxAmount_description": "Are you sure you want to use the entire available amount?\n\nAvailable amount: %{amount}",
     "component_inputAmount_dialog_maxAmount_title": "Confirm Amount",
     "component_inputAmount_label_available": "Available",

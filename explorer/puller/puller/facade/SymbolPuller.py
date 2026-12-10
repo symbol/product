@@ -2448,12 +2448,18 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 			cutoff_timestamp = started_at - timedelta(days=HARVESTING_ACTIVE_WINDOW_DAYS)
 			recently_harvesting_addresses = self.symbol_db.get_recently_harvesting_addresses(cutoff_timestamp)
 
+			malformed_page_error = 'Malformed Symbol accounts page response'
 			account_search_order = 0
 			page_number = 1
+			cursor = None
 			while True:
-				response = await self.get_symbol_node(
-					f'/accounts?pageSize={ACCOUNT_PAGE_SIZE}&pageNumber={page_number}&orderBy=id&order=desc')
-				items = self._get_node_page_data(response, 'Malformed Symbol accounts page response')
+				url = f'/accounts?pageSize={ACCOUNT_PAGE_SIZE}&orderBy=id&order=desc'
+				if cursor is not None:
+					url += f'&offset={cursor}'
+
+				response = await self.get_symbol_node(url)
+				items = self._get_node_page_data(response, malformed_page_error)
+				is_short_page = len(items) < ACCOUNT_PAGE_SIZE
 				account_entries = []
 				for item in items:
 					account_row, mosaic_rows = create_account_row(
@@ -2474,9 +2480,17 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 					account_search_order += 1
 
 				self.symbol_db.upsert_account_refresh_page(account_entries, page_number)
-				if len(items) < ACCOUNT_PAGE_SIZE:
+				if is_short_page:
 					break
 
+				next_cursor = items[-1].get('id')
+				if not isinstance(next_cursor, str) or not next_cursor:
+					raise ValueError(malformed_page_error)
+
+				if next_cursor == cursor:
+					raise ValueError('Symbol accounts page cursor did not advance')
+
+				cursor = next_cursor
 				page_number += 1
 
 			self.symbol_db.finalize_account_refresh(

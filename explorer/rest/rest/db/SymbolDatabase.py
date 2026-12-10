@@ -75,6 +75,11 @@ MOSAIC_COLUMNS = '''
 	alias_names
 '''
 
+NODE_COLUMNS = (
+	'list_order, main_public_key, node_public_key, endpoint, name, version, height, finalized_height, '
+	'balance, roles, is_healthy, is_ssl_enabled, rest_version'
+)
+
 TRANSACTION_COLUMNS = ', '.join(f'transactions.{column}' for column in (
 	'id',
 	'hash',
@@ -144,6 +149,8 @@ class SortOrder(str, Enum):
 	DESC = 'DESC'
 
 
+AccountHarvestQuery = namedtuple('AccountHarvestQuery', ['address', 'limit', 'offset', 'sort', 'is_rewarded_only'])
+AccountHarvestRecord = namedtuple('AccountHarvestRecord', ['height', 'timestamp', 'amount'])
 TransactionQuery = namedtuple(
 	'TransactionQuery',
 	['limit', 'offset', 'height', 'transaction_types', 'address', 'signer_public_key', 'recipient_address',
@@ -163,8 +170,8 @@ MosaicRestrictionRecord = namedtuple(
 	'MosaicRestrictionRecord', ['composite_hash', 'mosaic_id', 'entry_type', 'target_address', 'restrictions'])
 NamespaceMosaicGroupRecord = namedtuple('NamespaceMosaicGroupRecord', ['namespace_id', 'namespace_name', 'data'])
 NamespaceDetailRecord = namedtuple('NamespaceDetailRecord', ['namespace', 'sub_namespaces', 'namespace_mosaics'])
-NamespaceHierarchy = namedtuple('NamespaceHierarchy', ['levels', 'root_name'])
 BlockStatisticsRecord = namedtuple('BlockStatisticsRecord', ['height', 'timestamp', 'total_fee', 'difficulty'])
+NodeRecord = namedtuple('NodeRecord', NODE_COLUMNS)
 AccountRecord = namedtuple(
 	'AccountRecord',
 	['address', 'public_key', 'account_type', 'address_height', 'importance_percentage', 'linked_public_key',
@@ -209,6 +216,11 @@ def _create_sync_state(columns, result):
 		return None
 
 	return dict(zip(columns, result))
+
+
+def _create_node_record(row):
+	list_order, main_public_key, node_public_key, *node_fields = row
+	return NodeRecord(list_order, bytes(main_public_key), None if node_public_key is None else bytes(node_public_key), *node_fields)
 
 
 # Symbol REST queries share this pool and its snapshot helpers.
@@ -480,6 +492,20 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 				raise
 			connection.commit()
 
+	def get_nodes(self):
+		"""Returns the complete node snapshot in Nodewatch list order."""
+
+		with self._read_snapshot() as cursor:
+			cursor.execute(f'SELECT {NODE_COLUMNS} FROM symbol_nodes ORDER BY list_order')
+			return [_create_node_record(row) for row in cursor.fetchall()]
+
+	def get_node_count(self):
+		"""Counts every row in the node snapshot."""
+
+		with self._read_snapshot() as cursor:
+			cursor.execute('SELECT COUNT(*) FROM symbol_nodes')
+			return cursor.fetchone()[0]
+
 	def try_get_mosaic_restrictions(self, query):
 		"""Returns a restriction page, or None when a required parent is missing.
 
@@ -565,6 +591,42 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 					return None
 
 				return self._fetch_account_record(cursor, account_row, sync_state['finalized_epoch'])
+
+	def get_account_harvests(self, query):
+		"""Gets a page of per-block harvest rewards from one repeatable-read snapshot."""
+
+		with self.connection() as connection:
+			with connection.cursor() as cursor:
+				self._start_read_transaction(cursor)
+				sync_state = self._fetch_sync_state(cursor)
+				if try_get_readable_height(sync_state) is None:
+					raise SymbolDataUnavailable('Symbol account harvest data is unavailable: sync state is unreadable')
+
+				# Reject unsafe pages before OFFSET can be applied to a truncated range.
+				if _is_generic_page_range_unavailable(sync_state):
+					raise SymbolDataUnavailable('Symbol account harvest data is unavailable: unbounded query range is unsafe')
+
+				sort = query.sort.value
+				reward_condition = 'HAVING SUM(receipts.amount) > 0' if query.is_rewarded_only else ''
+				cursor.execute(
+					f'''
+					SELECT page.height, blocks.timestamp, page.amount
+					FROM (
+						SELECT receipts.height, SUM(receipts.amount)::bigint AS amount
+						FROM symbol_receipts AS receipts
+						WHERE receipts.target_address = %s
+							AND receipts.receipt_type = 'harvestFee'::symbol_receipt_type
+							AND receipts.height <= %s
+						GROUP BY receipts.height
+						{reward_condition}
+						ORDER BY receipts.height {sort}
+						LIMIT %s OFFSET %s
+					) AS page
+					JOIN symbol_blocks AS blocks ON blocks.height = page.height
+					ORDER BY page.height {sort}
+					''',
+					(query.address, sync_state['last_synced_height'], query.limit, query.offset))
+				return [AccountHarvestRecord(*row) for row in cursor.fetchall()]
 
 	# Named snapshot and enrichment values keep transaction ownership explicit in one method.
 	def get_account_list(self, query, max_age_seconds, harvesting_active_window_days):  # pylint: disable=too-many-locals
@@ -1298,8 +1360,8 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 				for row in row_by_id.values():
 					self._assert_namespace_row_is_safe(row, readable_height)
 
-				namespace_hierarchies = {
-					row['namespace_id']: self._create_namespace_hierarchy(row, row_by_id) for row in page_rows}
+				namespace_levels = {
+					row['namespace_id']: self._create_namespace_levels(row, row_by_id) for row in page_rows}
 				self._validate_namespace_families(cursor, page_rows, readable_height)
 
 				descendant_counts = self._fetch_namespace_descendant_counts(
@@ -1309,7 +1371,7 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 
 				return [self._create_namespace_view(
 					row,
-					namespace_hierarchies[row['namespace_id']],
+					namespace_levels[row['namespace_id']],
 					block_timestamps.get(row['start_height']),
 					descendant_counts[row['namespace_id']])
 					for row in page_rows]
@@ -1423,11 +1485,11 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 					descendant_rows = self._fetch_namespace_descendants(
 						cursor, target, row_by_id, readable_height)
 
-				hierarchy = self._create_namespace_hierarchy(target, row_by_id)
+				levels = self._create_namespace_levels(target, row_by_id)
 				block_timestamps = self._fetch_namespace_block_timestamps(
 					cursor, [target['start_height']])
 				namespace_view = self._create_namespace_view(
-					target, hierarchy, block_timestamps.get(target['start_height']), len(descendant_rows))
+					target, levels, block_timestamps.get(target['start_height']), len(descendant_rows))
 
 				all_selected_rows = [target, *descendant_rows]
 				alias_rows = [row for row in all_selected_rows if row['alias_type'] == 'mosaic']
@@ -1442,12 +1504,11 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 					for row in descendant_rows]
 				return NamespaceDetailRecord(namespace_view, sub_namespaces, mosaic_groups)
 
-	def _create_namespace_view(self, row, hierarchy, start_timestamp, sub_namespace_count):
+	def _create_namespace_view(self, row, levels, start_timestamp, sub_namespace_count):
 		return SymbolNamespaceView(
 			namespace_id=row['namespace_id'],
 			full_name=row['full_name'],
-			root_name=hierarchy.root_name,
-			levels=hierarchy.levels,
+			levels=levels,
 			alias_type=row['alias_type'],
 			alias_mosaic_id=row['alias_mosaic_id'],
 			alias_address=self._format_namespace_address(row['alias_address']),
@@ -1489,7 +1550,7 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 			frontier = next_frontier
 
 		for row in descendant_rows:
-			cls._create_namespace_hierarchy(row, row_by_id)
+			cls._create_namespace_levels(row, row_by_id)
 
 		descendant_rows.sort(key=lambda row: (cls._namespace_public_name(row), row['namespace_id'].upper()))
 		return descendant_rows
@@ -1521,7 +1582,7 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 			row_by_id[row['namespace_id']] = row
 
 		for row in family_rows:
-			cls._create_namespace_hierarchy(row, family_by_id)
+			cls._create_namespace_levels(row, family_by_id)
 
 		return descendant_rows
 
@@ -1736,7 +1797,7 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 			raise SymbolDataUnavailable('Symbol namespace data is unavailable')
 
 	@staticmethod
-	def _create_namespace_hierarchy(row, row_by_id):
+	def _create_namespace_levels(row, row_by_id):
 		path = []
 		current = row
 		seen = set()
@@ -1769,7 +1830,7 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 				'parentId': level['parent_id'].upper() if level['parent_id'] else None
 			})
 
-		return NamespaceHierarchy(levels, path[-1]['name'])
+		return levels
 
 	@staticmethod
 	def _format_namespace_address(value):

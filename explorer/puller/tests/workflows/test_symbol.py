@@ -27,6 +27,7 @@ def test_help_lists_symbol_commands(capsys):
 	output = capsys.readouterr().out
 	assert 'sync-block' in output
 	assert 'refresh-accounts' in output
+	assert 'sync-nodes' in output
 
 
 def test_no_command_prints_help(capsys):
@@ -40,6 +41,7 @@ def test_no_command_prints_help(capsys):
 	assert 'Run a Symbol puller workflow.' in output
 	assert 'sync-block' in output
 	assert 'refresh-accounts' in output
+	assert 'sync-nodes' in output
 
 
 def test_unknown_command_is_rejected(capsys):
@@ -105,8 +107,8 @@ def test_sync_block_rejects_non_positive_limit(option, capsys):
 
 @pytest.mark.parametrize(
 	('command', 'expected_text'),
-	[('sync-block', '--max-height'), ('refresh-accounts', '--symbol-node')],
-	ids=['sync-block', 'refresh-accounts'])
+	[('sync-block', '--max-height'), ('refresh-accounts', '--symbol-node'), ('sync-nodes', '--nodewatch-url')],
+	ids=['sync-block', 'refresh-accounts', 'sync-nodes'])
 def test_command_help(command, expected_text, capsys):
 	# Act + Assert:
 	with pytest.raises(SystemExit) as exception:

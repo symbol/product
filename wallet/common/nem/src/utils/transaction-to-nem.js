@@ -10,7 +10,7 @@ import {
 	TransactionType
 } from '../constants';
 import { NemFacade, TransactionFactory } from 'symbol-sdk/nem';
-import { relativeToAbsoluteAmount } from 'wallet-common-core';
+import { SdkError, relativeToAbsoluteAmount } from 'wallet-common-core';
 
 /** @typedef {import('../types/Network').NetworkProperties} NetworkProperties */
 /** @typedef {import('../types/Transaction').Transaction} Transaction */
@@ -38,7 +38,7 @@ const textEncoder = new TextEncoder();
 const mapSignerPublicKey = signerPublicKey =>
 	signerPublicKey || '0000000000000000000000000000000000000000000000000000000000000000';
 
-const mapFee = fee => (fee?.token ? BigInt(relativeToAbsoluteAmount(fee.token.amount, fee.token.divisibility)) : 0n);
+const mapFee = fee => (fee?.transactionFee ? BigInt(relativeToAbsoluteAmount(fee.transactionFee, fee.token.divisibility)) : 0n);
 
 const mapDeadline = deadline => (deadline
 	? { timestamp: deadline.adjusted.timestamp, deadline: deadline.adjusted.deadline }
@@ -143,6 +143,9 @@ const createNemTransaction = (descriptor, networkIdentifier) => {
  * @returns {object} The NEM SDK format transaction, or null for an unsupported type.
  */
 export const transactionToNem = (transaction, config) => {
+	if (transaction.type !== TransactionType.MULTISIG && transaction.fee?.innerTransactionFee)
+		throw new SdkError('Failed to convert transaction. Only a multisig transaction has an inner transaction fee.');
+
 	switch (transaction.type) {
 	case TransactionType.TRANSFER:
 		return transferTransactionToNem(transaction, config);
@@ -234,11 +237,29 @@ const cosignatureTransactionToNem = (transaction, config) => {
 
 const multisigTransactionToNem = (transaction, config) => {
 	const { networkIdentifier } = config.networkProperties;
-	const nemInnerTransaction = transactionToNem(transaction.innerTransaction, config);
+	const { fee, innerTransaction } = transaction;
+	const isFeeEmpty = !fee?.transactionFee && !fee?.innerTransactionFee;
+	const isFeeComplete = !!fee?.transactionFee && !!fee?.innerTransactionFee;
+
+	if (!isFeeEmpty && !isFeeComplete)
+		throw new SdkError('Failed to convert multisig transaction. Only one of the two fees is set.');
+
+	const innerTransactionWithFee = {
+		...innerTransaction,
+		fee: isFeeEmpty ? null : {
+			token: { 
+				...fee.token, 
+				amount: fee.innerTransactionFee 
+			},
+			transactionFee: fee.innerTransactionFee,
+			innerTransactionFee: null
+		}
+	};
+	const nemInnerTransaction = transactionToNem(innerTransactionWithFee, config);
 	const descriptor = {
 		type: 'multisig_transaction_v1',
 		signerPublicKey: mapSignerPublicKey(transaction.signerPublicKey),
-		fee: mapFee(transaction.fee),
+		fee: mapFee(fee),
 		...mapDeadline(transaction.deadline),
 		innerTransaction: TransactionFactory.toNonVerifiableTransaction(nemInnerTransaction)
 	};

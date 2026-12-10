@@ -188,7 +188,7 @@ const transferWithNativeAndMosaic = {
 export const multisigTransfer = {
 	type: 4100,
 	signerPublicKey: bob.publicKey,
-	fee: createFee('0.15'),
+	fee: createFee('0.25', '0.15', '0.1'),
 	deadline: multisigDeadline,
 	innerTransaction: {
 		type: 257,
@@ -196,7 +196,6 @@ export const multisigTransfer = {
 		recipientAddress: bob.address,
 		tokens: [{ ...networkCurrency, amount: '10' }],
 		message: null,
-		fee: createFee('0.1'),
 		deadline: standardDeadline
 	}
 };
@@ -487,12 +486,11 @@ const mosaicSupplyChangeJson = {
 const multisigImportanceTransfer = {
 	type: 4100,
 	signerPublicKey: bob.publicKey,
-	fee: createFee('0.15'),
+	fee: createFee('0.3', '0.15', '0.15'),
 	deadline: multisigDeadline,
 	innerTransaction: {
 		type: 2049,
 		signerPublicKey: alice.publicKey,
-		fee: createFee('0.15'),
 		deadline: standardDeadline,
 		linkAction: 'Link',
 		linkedPublicKey: carol.publicKey
@@ -739,7 +737,7 @@ const multisigTransferRead = {
 	type: 4100,
 	timestamp: CREATION_TIMESTAMP_MS,
 	deadline: multisigDeadline,
-	fee: createFee('0.15'),
+	fee: createFee('0.25', '0.15', '0.1'),
 	signerAddress: bob.address,
 	signerPublicKey: BOB_PUBLIC_KEY,
 	innerTransaction: multisigTransferInnerRead,
@@ -764,7 +762,7 @@ const multisigImportanceTransferRead = {
 	type: 4100,
 	timestamp: CREATION_TIMESTAMP_MS,
 	deadline: multisigDeadline,
-	fee: createFee('0.15'),
+	fee: createFee('0.3', '0.15', '0.15'),
 	signerAddress: bob.address,
 	signerPublicKey: BOB_PUBLIC_KEY,
 	innerTransaction: multisigImportanceTransferInnerRead,
