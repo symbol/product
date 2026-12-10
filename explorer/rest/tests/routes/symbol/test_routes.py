@@ -387,6 +387,19 @@ def test_blocks_uses_cursor_sort():
 	assert (10, 5, SortOrder.ASC) == facade.blocks_query
 
 
+def test_blocks_accepts_max_limit():
+	# Arrange:
+	facade = SymbolBlockFacade()
+
+	# Act:
+	response = _create_symbol_test_client(facade).get('/api/symbol/blocks?limit=250')
+
+	# Assert:
+	assert 200 == response.status_code
+	assert [{'height': 2}] == response.json
+	assert (None, 250, SortOrder.DESC) == facade.blocks_query
+
+
 def test_block_stats_200_dispatch_once():
 	# Arrange:
 	facade = SymbolBlockFacade()
@@ -444,8 +457,8 @@ def test_blocks_rejects_limit():
 
 	# Act + Assert:
 	_assert_bad_request_response(
-		client.get('/api/symbol/blocks?limit=101'),
-		'Limit must be between 1 and 100')
+		client.get('/api/symbol/blocks?limit=251'),
+		'Limit must be between 1 and 250')
 
 
 def test_blocks_rejects_zero_limit():
@@ -455,7 +468,7 @@ def test_blocks_rejects_zero_limit():
 	# Act + Assert:
 	_assert_bad_request_response(
 		client.get('/api/symbol/blocks?limit=0'),
-		'Limit must be between 1 and 100')
+		'Limit must be between 1 and 250')
 
 
 def test_blocks_rejects_from_height():

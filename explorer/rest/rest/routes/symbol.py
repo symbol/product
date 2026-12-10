@@ -39,6 +39,7 @@ from rest.routes.symbol_query import (
 )
 
 BLOCK_LIST_QUERY_PARAMETERS = frozenset(['limit', 'fromHeight', 'sort'])
+BLOCK_LIST_MAX_LIMIT = 250  # Matches NEM MAX_PAGE_LIMIT so a 240-block chart needs one request.
 BLOCK_STATISTICS_QUERY_PARAMETERS = frozenset()
 NODE_QUERY_PARAMETERS = frozenset()
 MOSAIC_QUERY_PARAMETERS = frozenset(['limit', 'offset', 'sort'])
@@ -184,8 +185,9 @@ def setup_symbol_routes(app, symbol_api_facade):
 			from_height_arg = request.args.get('fromHeight')
 			from_height = int(from_height_arg) if from_height_arg is not None else None
 			sort = request.args.get('sort', 'DESC').upper()
-			if limit < 1 or limit > 100:
-				raise ValueError('Limit must be between 1 and 100')
+			if limit < 1 or limit > BLOCK_LIST_MAX_LIMIT:
+				raise ValueError(f'Limit must be between 1 and {BLOCK_LIST_MAX_LIMIT}')
+
 			if from_height is not None and from_height < 1:
 				raise ValueError('fromHeight must be greater than or equal to 1')
 			if sort not in ['ASC', 'DESC']:
