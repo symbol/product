@@ -19,6 +19,7 @@ import ValueTransactionHash from '@/app/components/ValueTransactionHash';
 import ValueTransactionType from '@/app/components/ValueTransactionType';
 import styles from '@/app/styles/pages/MosaicInfo.module.scss';
 import { createPageHref, nullableValueToText, usePagination } from '@/app/utils';
+import { mosaicInfoPageConfig } from '@/variant/config/mosaic-info-page-config';
 import Head from 'next/head';
 import Link from 'next/link';
 import { useTranslation } from 'next-i18next';
@@ -59,6 +60,14 @@ const MosaicInfo = ({ mosaicInfo, preloadedTransactions, preloadedAccounts }) =>
 	const labelSupplyMutable = {
 		type: mosaicInfo.isSupplyMutable ? 'true' : 'false',
 		text: t('label_supplyMutable')
+	};
+	const labelRestrictable = {
+		type: mosaicInfo.isRestrictable ? 'true' : 'false',
+		text: t('label_restrictable')
+	};
+	const labelRevokable = {
+		type: mosaicInfo.isRevokable ? 'true' : 'false',
+		text: t('label_revokable')
 	};
 	const isExpirationShown = !mosaicInfo.isUnlimitedDuration;
 
@@ -151,6 +160,12 @@ const MosaicInfo = ({ mosaicInfo, preloadedTransactions, preloadedAccounts }) =>
 						<div className="layout-flex-row-stacked">
 							<ValueLabel type={labelTransferable.type} text={labelTransferable.text} />
 							<ValueLabel type={labelSupplyMutable.type} text={labelSupplyMutable.text} />
+							{mosaicInfoPageConfig.isRestrictableLabelVisible && (
+								<ValueLabel type={labelRestrictable.type} text={labelRestrictable.text} />
+							)}
+							{mosaicInfoPageConfig.isRevokableLabelVisible && (
+								<ValueLabel type={labelRevokable.type} text={labelRevokable.text} />
+							)}
 						</div>
 						<div className="value-description">{mosaicInfo.description || 'No description'}</div>
 					</div>

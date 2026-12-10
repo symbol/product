@@ -22,6 +22,11 @@ export const requiredConfigs = [
 		typeName: 'HomePageConfig'
 	},
 	{
+		path: 'config/mosaic-info-page-config',
+		exportName: 'mosaicInfoPageConfig',
+		typeName: 'MosaicInfoPageConfig'
+	},
+	{
 		path: 'config/transaction-info-page-config',
 		exportName: 'transactionInfoPageConfig',
 		typeName: 'TransactionInfoPageConfig'

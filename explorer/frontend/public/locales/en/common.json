@@ -392,6 +392,8 @@
 	"label_harvesting_description": "This account harvested at least one block within the last {{days}} days.",
 	"label_transferable": "Transferable",
 	"label_supplyMutable": "Supply Mutable",
+	"label_restrictable": "Restrictable",
+	"label_revokable": "Revokable",
 	"label_send": "Send",
 	"label_receive": "Receive",
 	"label_none": "None",

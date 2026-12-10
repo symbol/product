@@ -29,6 +29,13 @@
  */
 
 /**
+ * Mosaic info page config.
+ * @typedef {object} MosaicInfoPageConfig
+ * @property {boolean} isRestrictableLabelVisible - Whether the restrictable label is shown in the mosaic section.
+ * @property {boolean} isRevokableLabelVisible - Whether the revokable label is shown in the mosaic section.
+ */
+
+/**
  * ValueMessage config.
  * @typedef {object} ValueMessageConfig
  * @property {Record<string, string>} labelLocaleKeys - Label localization key for each message type.

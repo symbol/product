@@ -397,6 +397,8 @@
 	"label_harvesting_description": "このアカウントは過去{{days}}日間に少なくとも1つのブロックをハーベストしました。",
 	"label_transferable": "転送可能",
 	"label_supplyMutable": "供給可変",
+	"label_restrictable": "制限可能",
+	"label_revokable": "回収可能",
 	"label_send": "送信",
 	"label_receive": "受信",
 	"label_none": "なし",

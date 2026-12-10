@@ -9,9 +9,17 @@ import * as MosaicService from '@/app/api/mosaics';
 import * as TransactionService from '@/app/api/transactions';
 import MosaicInfo, { getServerSideProps } from '@/app/pages/mosaics/[id]';
 import { truncateString } from '@/app/utils';
+import { mosaicInfoPageConfig } from '@/variant/config/mosaic-info-page-config';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 // Mocks
+
+jest.mock('@/variant/config/mosaic-info-page-config', () => ({
+	mosaicInfoPageConfig: {
+		isRestrictableLabelVisible: false,
+		isRevokableLabelVisible: false
+	}
+}));
 
 jest.mock('@/app/api/mosaics', () => {
 	return {
@@ -72,6 +80,8 @@ const SCREEN_TEXT = {
 	fieldLevyRecipient: 'field_levyRecipient',
 	labelTransferable: 'label_transferable',
 	labelSupplyMutable: 'label_supplyMutable',
+	labelRestrictable: 'label_restrictable',
+	labelRevokable: 'label_revokable',
 	valueExpiration: 'value_expiration',
 	valueExpired: 'value_expired',
 	valueNeverExpired: 'value_neverExpired',
@@ -200,10 +210,74 @@ describe('MosaicInfo', () => {
 							false: 2
 						}
 					}
+				},
+				{
+					description: 'hides the restrictable and revokable labels when the variant config hides them',
+					config: { mosaicInfo: customMosaic },
+					expected: {
+						hiddenTexts: [SCREEN_TEXT.labelRestrictable, SCREEN_TEXT.labelRevokable]
+					}
 				}
 			];
 
 			runRenderScenarioTests({ renderPage, cases: mosaicCases });
+
+			describe('when the variant config shows the restrictable and revokable labels', () => {
+				beforeEach(() => {
+					mosaicInfoPageConfig.isRestrictableLabelVisible = true;
+					mosaicInfoPageConfig.isRevokableLabelVisible = true;
+				});
+
+				afterEach(() => {
+					mosaicInfoPageConfig.isRestrictableLabelVisible = false;
+					mosaicInfoPageConfig.isRevokableLabelVisible = false;
+				});
+
+				const labelCases = [
+					{
+						description: 'renders the restrictable and revokable labels',
+						config: {
+							mosaicInfo: {
+								...customMosaic,
+								isRestrictable: true,
+								isRevokable: false
+							}
+						},
+						expected: {
+							texts: [SCREEN_TEXT.labelRestrictable, SCREEN_TEXT.labelRevokable],
+							altOccurrences: { true: 3, false: 1 }
+						}
+					},
+					{
+						description: 'renders danger icons when the mosaic is not restrictable or revokable',
+						config: {
+							mosaicInfo: {
+								...customMosaic,
+								isRestrictable: false,
+								isRevokable: false
+							}
+						},
+						expected: {
+							altOccurrences: { true: 2, false: 2 }
+						}
+					},
+					{
+						description: 'renders a positive icon when the mosaic is revokable and not restrictable',
+						config: {
+							mosaicInfo: {
+								...customMosaic,
+								isRestrictable: false,
+								isRevokable: true
+							}
+						},
+						expected: {
+							altOccurrences: { true: 3, false: 1 }
+						}
+					}
+				];
+
+				runRenderScenarioTests({ renderPage, cases: labelCases });
+			});
 		});
 
 		describe('section: details', () => {
