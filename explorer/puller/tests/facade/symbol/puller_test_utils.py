@@ -14,6 +14,7 @@ from symbolchain.symbol.Network import Address, Network
 
 from puller.facade.SymbolPuller import DEFAULT_MAX_TRANSACTIONS_PER_BATCH, MAX_PAGE_SIZE, DatabaseConfiguration, SymbolPuller
 from puller.model.symbol.Block import create_block_row
+from tests.test.SymbolAccountRestrictionTestUtils import ACCOUNT_RESTRICTION_PATH_PREFIX, account_restriction_response
 from tests.test.SymbolDatabaseTestUtils import fetch_normalized_sync_state
 from tests.test.SymbolTestConstants import BENEFICIARY_ADDRESS, RECIPIENT_ADDRESS, SIGNER_PUBLIC_KEY
 
@@ -38,7 +39,8 @@ COMPLETE_BATCH_STATE_SUPPLEMENTAL_TABLES = (
 	'symbol_metadata',
 	'symbol_hash_locks',
 	'symbol_secret_locks',
-	'symbol_mosaic_restrictions')
+	'symbol_mosaic_restrictions',
+	'symbol_account_restrictions')
 COMPLETE_BATCH_STATE_TABLE_GROUPS = (
 	COMPLETE_BATCH_STATE_DURABLE_TABLES,
 	COMPLETE_BATCH_STATE_CURRENT_TABLES,
@@ -499,7 +501,8 @@ class FakeConnector:  # pylint: disable=too-many-instance-attributes
 		mosaics_by_id=None,
 		mosaics_response=None,
 		metadata_by_query=None,
-		network_properties=None
+		network_properties=None,
+		account_restrictions_by_address=None
 	):  # pylint: disable=too-many-arguments,too-many-positional-arguments
 		self.chain_height = chain_height
 		self.pages = pages
@@ -517,6 +520,7 @@ class FakeConnector:  # pylint: disable=too-many-instance-attributes
 		self.mosaics_by_id = mosaics_by_id or {}
 		self.mosaics_response = mosaics_response
 		self.metadata_by_query = metadata_by_query or {}
+		self.account_restrictions_by_address = account_restrictions_by_address or {}
 		self.network_properties = network_properties if network_properties is not None else create_network_properties()
 		self.paths = []
 		self.post_payloads_list = []
@@ -526,7 +530,7 @@ class FakeConnector:  # pylint: disable=too-many-instance-attributes
 	def post_payloads(self):
 		return self.post_payloads_list
 
-	async def get(self, url_path, *_):  # pylint: disable=too-many-branches,too-many-return-statements,too-many-locals
+	async def get(self, url_path, *_):  # pylint: disable=too-many-branches,too-many-return-statements,too-many-locals,too-many-statements
 		self.paths.append(url_path)
 		if 'chain/info' == url_path:
 			return create_chain_info(self.chain_height, self.finalized_height)
@@ -621,6 +625,9 @@ class FakeConnector:  # pylint: disable=too-many-instance-attributes
 			if isinstance(response, Exception):
 				raise response
 			return response
+
+		if url_path.startswith(ACCOUNT_RESTRICTION_PATH_PREFIX):
+			return account_restriction_response(self.account_restrictions_by_address, url_path)
 
 		raise KeyError(url_path)
 

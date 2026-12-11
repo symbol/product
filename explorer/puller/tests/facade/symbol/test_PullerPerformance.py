@@ -6,6 +6,7 @@ from symbolchain.symbol.Network import Address
 from symbollightapi.model.Exceptions import NodeException
 
 from puller.facade.SymbolPuller import SymbolRollbackError
+from tests.test.SymbolAccountRestrictionTestUtils import create_account_restriction_item
 from tests.test.SymbolLockTestUtils import create_secret_lock_item
 from tests.test.SymbolMetadataTestUtils import SCOPED_METADATA_KEY, create_metadata_item, metadata_path
 from tests.test.SymbolMosaicTestUtils import MOSAIC_ID, create_mosaic_item
@@ -37,10 +38,10 @@ BATCH_EVENT_KEYS = {
 	'http_retry_count', 'http_get_attempt_count', 'http_post_attempt_count', 'rate_limit_wait_ms',
 	'db_commit_count', 'db_commit_attempt_count', 'block_fetch_ms', 'transaction_fetch_ms', 'receipt_fetch_ms',
 	'resolution_fetch_ms', 'account_fetch_ms', 'namespace_fetch_ms', 'mosaic_fetch_ms', 'metadata_fetch_ms',
-	'hash_lock_fetch_ms', 'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms', 'dirty_account_count',
-	'dirty_namespace_count', 'dirty_mosaic_count', 'dirty_metadata_count', 'dirty_hash_lock_count',
-	'dirty_secret_lock_count', 'dirty_mosaic_restriction_count', 'block_transaction_receipt_write_ms',
-	'account_multisig_write_ms', 'current_state_write_ms', 'db_write_total_ms', 'db_commit_ms',
+	'hash_lock_fetch_ms', 'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms', 'account_restriction_fetch_ms',
+	'dirty_account_count', 'dirty_namespace_count', 'dirty_mosaic_count', 'dirty_metadata_count', 'dirty_hash_lock_count',
+	'dirty_secret_lock_count', 'dirty_mosaic_restriction_count', 'dirty_account_restriction_count',
+	'block_transaction_receipt_write_ms', 'account_multisig_write_ms', 'current_state_write_ms', 'db_write_total_ms', 'db_commit_ms',
 	'http_get_attempts_by_category', 'http_post_attempts_by_category'
 }
 WORKFLOW_EVENT_KEYS = {
@@ -49,16 +50,16 @@ WORKFLOW_EVENT_KEYS = {
 	'http_success_count', 'http_retry_count', 'http_get_attempt_count', 'http_post_attempt_count',
 	'rate_limit_wait_ms', 'db_commit_count', 'db_commit_attempt_count', 'block_fetch_ms', 'transaction_fetch_ms',
 	'receipt_fetch_ms', 'resolution_fetch_ms', 'account_fetch_ms', 'namespace_fetch_ms', 'mosaic_fetch_ms',
-	'metadata_fetch_ms', 'hash_lock_fetch_ms', 'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms',
-	'dirty_account_count', 'dirty_namespace_count', 'dirty_mosaic_count', 'dirty_metadata_count',
-	'dirty_hash_lock_count', 'dirty_secret_lock_count', 'dirty_mosaic_restriction_count',
+	'metadata_fetch_ms', 'hash_lock_fetch_ms', 'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms', 'account_restriction_fetch_ms',
+	'dirty_account_count', 'dirty_namespace_count', 'dirty_mosaic_count', 'dirty_metadata_count', 'dirty_hash_lock_count',
+	'dirty_secret_lock_count', 'dirty_mosaic_restriction_count', 'dirty_account_restriction_count',
 	'block_transaction_receipt_write_ms', 'account_multisig_write_ms', 'current_state_write_ms',
 	'db_write_total_ms', 'db_commit_ms', 'http_get_attempts_by_category', 'http_post_attempts_by_category'
 }
 TIMING_FIELDS = {
 	'elapsed_ms', 'block_fetch_ms', 'transaction_fetch_ms', 'receipt_fetch_ms', 'resolution_fetch_ms',
 	'account_fetch_ms', 'namespace_fetch_ms', 'mosaic_fetch_ms', 'metadata_fetch_ms', 'hash_lock_fetch_ms',
-	'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms', 'block_transaction_receipt_write_ms',
+	'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms', 'account_restriction_fetch_ms', 'block_transaction_receipt_write_ms',
 	'account_multisig_write_ms', 'current_state_write_ms', 'db_write_total_ms', 'db_commit_ms'
 }
 
@@ -286,6 +287,7 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 			'hash_lock': 0,
 			'secret_lock': 0,
 			'mosaic_restriction': 0,
+			'account_restriction': 0,
 			'chain_or_network': 0,
 			'other': 0
 		}
@@ -329,6 +331,7 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 			'dirty_hash_lock_count': 0,
 			'dirty_secret_lock_count': 0,
 			'dirty_mosaic_restriction_count': 0,
+			'dirty_account_restriction_count': 0,
 			'http_get_attempts_by_category': self._expected_http_categories(
 				block=1, confirmed_transaction=1, transaction_statement=1, account_multisig=1),
 			'http_post_attempts_by_category': self._expected_http_categories(account_batch=1),
@@ -360,6 +363,7 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 			'dirty_hash_lock_count': 0,
 			'dirty_secret_lock_count': 0,
 			'dirty_mosaic_restriction_count': 0,
+			'dirty_account_restriction_count': 0,
 			'http_get_attempts_by_category': self._expected_http_categories(
 				block=1, confirmed_transaction=1, transaction_statement=1, account_multisig=1,
 				mosaic_batch=1, chain_or_network=2),
@@ -801,6 +805,31 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 				}]
 			}})
 
+	def test_sync_block_headers_records_account_restriction_fetch_metrics(self):
+		# Arrange:
+		clock = IncrementingClock()
+		self.puller._time_source = clock  # pylint: disable=protected-access
+		transaction = create_node_transaction(
+			1,
+			transaction_id='account-operation-restriction',
+			type=TransactionType.ACCOUNT_OPERATION_RESTRICTION.value)
+		address = bytes.fromhex(SIGNER_ADDRESS)
+		connector = FakeConnector(
+			1,
+			{0: [create_node_block(1, transactions_count=1, total_transactions_count=1)]},
+			transactions_by_path={transaction_path(1, 1): create_transaction_page([transaction])},
+			account_restrictions_by_address={str(Address(address)): create_account_restriction_item(address)})
+
+		# Act:
+		batch_event, workflow_event = self._run_sync(connector)[:2]
+
+		# Assert:
+		self.assertEqual((1, 1), (batch_event['dirty_account_restriction_count'], workflow_event['dirty_account_restriction_count']))
+		self.assertEqual((1, 1), (batch_event['account_restriction_fetch_ms'], workflow_event['account_restriction_fetch_ms']))
+		self.assertEqual((1, 1), (
+			batch_event['http_get_attempts_by_category']['account_restriction'],
+			workflow_event['http_get_attempts_by_category']['account_restriction']))
+
 	def test_sync_block_headers_connects_fetch_and_db_measurements_to_batch_and_workflow_events(self):
 		# Arrange:
 		clock = IncrementingClock()
@@ -823,7 +852,8 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 			'metadata_fetch_ms': 1,
 			'hash_lock_fetch_ms': 1,
 			'secret_lock_fetch_ms': 1,
-			'mosaic_restriction_fetch_ms': 1
+			'mosaic_restriction_fetch_ms': 1,
+			'account_restriction_fetch_ms': 1
 		}
 		expected_workflow_fetch_times = {
 			'block_fetch_ms': 1,
@@ -836,16 +866,17 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 			'metadata_fetch_ms': 1,
 			'hash_lock_fetch_ms': 1,
 			'secret_lock_fetch_ms': 1,
-			'mosaic_restriction_fetch_ms': 1
+			'mosaic_restriction_fetch_ms': 1,
+			'account_restriction_fetch_ms': 1
 		}
 		self.assertEqual(expected_batch_fetch_times, {field: batch_event[field] for field in (
 			'block_fetch_ms', 'transaction_fetch_ms', 'receipt_fetch_ms', 'resolution_fetch_ms', 'account_fetch_ms',
 			'namespace_fetch_ms', 'mosaic_fetch_ms', 'metadata_fetch_ms', 'hash_lock_fetch_ms',
-			'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms')})
+			'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms', 'account_restriction_fetch_ms')})
 		self.assertEqual(expected_workflow_fetch_times, {field: workflow_event[field] for field in (
 			'block_fetch_ms', 'transaction_fetch_ms', 'receipt_fetch_ms', 'resolution_fetch_ms', 'account_fetch_ms',
 			'namespace_fetch_ms', 'mosaic_fetch_ms', 'metadata_fetch_ms', 'hash_lock_fetch_ms',
-			'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms')})
+			'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms', 'account_restriction_fetch_ms')})
 		self.assertEqual(8, batch_event['db_commit_ms'])
 		self.assertEqual(8, batch_event['db_commit_count'])
 		self.assertEqual(10, workflow_event['db_commit_ms'])

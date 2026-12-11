@@ -32,6 +32,7 @@ from puller.facade.RequestRateLimiter import RequestRateLimiter
 from puller.facade.SymbolPullerConnector import SymbolPullerConnector
 from puller.facade.SymbolSyncPerformance import SyncPerformance, request_category
 from puller.model.symbol.Account import HARVESTING_ACTIVE_WINDOW_DAYS, create_account_row, create_multisig_row
+from puller.model.symbol.AccountRestriction import ACCOUNT_RESTRICTION_TRANSACTION_TYPES, create_account_restriction_row
 from puller.model.symbol.Block import create_block_row
 from puller.model.symbol.format import is_exact_integer
 from puller.model.symbol.Lock import (
@@ -81,6 +82,7 @@ RESOLUTION_FETCH_CONCURRENCY = 10
 METADATA_FETCH_CONCURRENCY = 10
 LOCK_FETCH_CONCURRENCY = 10
 MOSAIC_RESTRICTION_FETCH_CONCURRENCY = 10
+ACCOUNT_RESTRICTION_FETCH_CONCURRENCY = 10
 DEFAULT_MAX_REQUESTS_PER_SECOND = 20
 DEFAULT_MAX_TRANSACTIONS_PER_BATCH = 100_000
 ACCOUNT_PAGE_SIZE = 100
@@ -93,6 +95,7 @@ SYMBOL_HTTP_CONNECTION_POOL_LIMIT = max(
 	METADATA_FETCH_CONCURRENCY,
 	LOCK_FETCH_CONCURRENCY,
 	MOSAIC_RESTRICTION_FETCH_CONCURRENCY,
+	ACCOUNT_RESTRICTION_FETCH_CONCURRENCY,
 	MAX_PAGE_SIZE,
 	ACCOUNT_BATCH_FETCH_SIZE)
 
@@ -1122,6 +1125,12 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 		mosaic_restriction_keys.update(self.symbol_db.get_confirmed_mosaic_restriction_keys_since(height))
 		mosaic_restriction_entries = await self._fetch_dirty_mosaic_restrictions(
 			list(mosaic_restriction_keys), observed_height)
+		# An orphaned transaction can remove an account's last rule and its current row.
+		# The persisted transaction signer is then the only source for its address.
+		account_restriction_addresses = set(self.symbol_db.get_account_restriction_addresses_updated_from_height(height))
+		account_restriction_addresses.update(self.symbol_db.get_confirmed_account_restriction_addresses_since(height))
+		account_restriction_entries = await self._fetch_dirty_account_restrictions(
+			list(account_restriction_addresses), observed_height)
 		return RollbackRefreshEntries(
 			namespace_entries,
 			mosaic_entries,
@@ -1129,7 +1138,8 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 			hash_lock_entries,
 			secret_lock_entries,
 			mosaic_restriction_entries,
-			account_entries)
+			account_entries,
+			account_restriction_entries=account_restriction_entries)
 
 	async def _fetch_rollback_accounts(  # pylint: disable=too-many-locals
 		self, dirty_addresses, observed_height, native_mosaic_info):
@@ -1418,6 +1428,12 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 		with batch.measure('mosaic_restriction_fetch_ms', 'mosaic_restriction_fetch'):
 			dirty_mosaic_restriction_entries = await self._fetch_dirty_mosaic_restrictions(
 				list(dirty_mosaic_restriction_keys), observed_height)
+		dirty_account_restriction_addresses = self._collect_dirty_account_restriction_addresses_for_batch(
+			transaction_rows_by_height)
+		batch.set_count('dirty_account_restriction_count', len(dirty_account_restriction_addresses))
+		with batch.measure('account_restriction_fetch_ms', 'account_restriction_fetch'):
+			dirty_account_restriction_entries = await self._fetch_dirty_account_restrictions(
+				dirty_account_restriction_addresses, observed_height)
 		with batch.measure('db_write_total_ms', 'db_write'):
 			self.symbol_db.mark_sync_write_intent(batch_rows[0]['height'])
 			with batch.measure('block_transaction_receipt_write_ms', 'db_write'):
@@ -1431,6 +1447,7 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 				self._write_dirty_hash_locks(dirty_hash_lock_entries)
 				self._write_dirty_secret_locks(dirty_secret_lock_entries)
 				self._write_dirty_mosaic_restrictions(dirty_mosaic_restriction_entries)
+				self._write_dirty_account_restrictions(dirty_account_restriction_entries)
 
 	async def _sync_finalization_lock_cleanup(self, finalized_height):
 		"""Reconciles all current Lock rows whose end height has reached finalization."""
@@ -2230,6 +2247,17 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 
 		return dirty_keys
 
+	@staticmethod
+	def _collect_dirty_account_restriction_addresses_for_batch(transaction_rows_by_height):
+		"""Collects signers whose account restrictions were modified."""
+
+		return {
+			transaction_row['signer_address']
+			for transaction_rows in transaction_rows_by_height.values()
+			for transaction_row in transaction_rows
+			if transaction_row['type'] in ACCOUNT_RESTRICTION_TRANSACTION_TYPES
+		}
+
 	async def _fetch_dirty_hash_locks(self, hash_keys, observed_height):
 		"""Fetches Hash Lock detail state in bounded concurrent batches."""
 
@@ -2328,6 +2356,21 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 		return await gather_in_chunks(
 			restriction_keys, MOSAIC_RESTRICTION_FETCH_CONCURRENCY, fetch_entry)
 
+	async def _fetch_dirty_account_restrictions(self, addresses, observed_height):
+		"""Fetches exact account restriction state in bounded concurrent batches."""
+
+		async def fetch_entry(address):
+			# POST /restrictions/account silently omits addresses. Deleting on omission could erase
+			# state with no subsequent transaction to refresh it. Observed maxima per 100 blocks
+			# were 28 mainnet and 116 testnet signers (2026-12-11), so use one exact GET per signer.
+			response = await self.get_symbol_node(f'/restrictions/account/{Address(address)}', not_found_as_error=False)
+			if _is_not_found_response(response):
+				return {'address': address, 'row': None}
+
+			return {'address': address, 'row': create_account_restriction_row(response, address, observed_height)}
+
+		return await gather_in_chunks(list(addresses), ACCOUNT_RESTRICTION_FETCH_CONCURRENCY, fetch_entry)
+
 	def _write_dirty_hash_locks(self, entries):
 		"""Writes fetched Hash Lock current-state changes after all batch fetches complete."""
 
@@ -2348,6 +2391,12 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 
 		for entry in entries:
 			self.symbol_db.replace_mosaic_restrictions(entry['key'], entry['rows'])
+
+	def _write_dirty_account_restrictions(self, entries):
+		"""Replaces fetched account restriction rows after all batch fetches complete."""
+
+		for entry in entries:
+			self.symbol_db.replace_account_restriction(entry['address'], entry['row'])
 
 	async def _fetch_dirty_accounts_for_batch(  # pylint: disable=too-many-locals
 		self,
