@@ -601,7 +601,7 @@ def _setup_symbol_transactions_route(app, symbol_api_facade, run_symbol_query):
 		return jsonify(result)
 
 	_setup_symbol_transaction_detail_route(app, symbol_api_facade)
-	_setup_symbol_unconfirmed_transaction_route(app, symbol_api_facade)
+	_setup_symbol_pending_transaction_routes(app, symbol_api_facade)
 
 
 def _setup_symbol_transaction_detail_route(app, symbol_api_facade):
@@ -623,17 +623,28 @@ def _setup_symbol_transaction_detail_route(app, symbol_api_facade):
 		return jsonify(result)
 
 
-def _setup_symbol_unconfirmed_transaction_route(app, symbol_api_facade):
-	@app.route('/api/symbol/transactions/unconfirmed')
-	async def api_get_symbol_unconfirmed():
+def _setup_symbol_pending_transaction_routes(app, symbol_api_facade):
+	"""Registers the Node-backed unconfirmed and partial transaction lists."""
+
+	async def get_pending_transactions(get_transactions, error_message):
 		validate_allowed_query_parameters(frozenset())
 		try:
-			result = await symbol_api_facade.get_unconfirmed_transactions()
+			result = await get_transactions()
 		except NodeException:
-			log.error('Failed to get Symbol unconfirmed transactions')
+			log.error(error_message)
 			return _service_unavailable('Symbol node data is unavailable')
 
 		return jsonify(result)
+
+	@app.route('/api/symbol/transactions/unconfirmed')
+	async def api_get_symbol_unconfirmed():
+		return await get_pending_transactions(
+			symbol_api_facade.get_unconfirmed_transactions, 'Failed to get Symbol unconfirmed transactions')
+
+	@app.route('/api/symbol/transactions/partial')
+	async def api_get_symbol_partial():
+		return await get_pending_transactions(
+			symbol_api_facade.get_partial_transactions, 'Failed to get Symbol partial transactions')
 
 
 def _setup_symbol_transaction_statistics_routes(app, symbol_api_facade, run_symbol_query):
