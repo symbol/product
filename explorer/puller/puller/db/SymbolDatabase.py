@@ -13,6 +13,7 @@ from symbolchain.sc import ReceiptType, TransactionType
 from zenlog import log
 
 from puller.model.symbol.Account import ACCOUNT_TYPE_VALUES
+from puller.model.symbol.AccountRestriction import ACCOUNT_RESTRICTION_TRANSACTION_TYPES
 from puller.model.symbol.Block import BLOCK_TYPE_VALUES
 from puller.model.symbol.Lock import LOCK_HASH_ALGORITHM_LABELS, LOCK_STATUS_LABELS, create_hash_lock_key, create_secret_lock_search_key
 from puller.model.symbol.Metadata import (
@@ -42,8 +43,8 @@ from .DatabaseConnection import DatabaseConnection
 RollbackRefreshEntries = namedtuple(
 	'RollbackRefreshEntries',
 	['namespace_entries', 'mosaic_entries', 'metadata_entries', 'hash_lock_entries', 'secret_lock_entries',
-		'mosaic_restriction_entries', 'account_entries'],
-	defaults=((), (), (), (), (), (), ()))
+		'mosaic_restriction_entries', 'account_entries', 'account_restriction_entries'],
+	defaults=((), (), (), (), (), (), (), ()))
 
 
 class AccountRetentionTimeLimit(Exception):
@@ -394,6 +395,16 @@ SYMBOL_MOSAIC_RESTRICTION_INDEXES = [
 	'CREATE INDEX IF NOT EXISTS idx_symbol_mosaic_restrictions_updated_height '
 	'ON symbol_mosaic_restrictions(updated_at_height)'
 ]
+SYMBOL_ACCOUNT_RESTRICTION_DEFINITIONS = [
+	'address bytea PRIMARY KEY',
+	'restrictions jsonb NOT NULL',
+	'raw_payload jsonb NOT NULL',
+	'updated_at_height bigint NOT NULL'
+]
+SYMBOL_ACCOUNT_RESTRICTION_INDEXES = [
+	'CREATE INDEX IF NOT EXISTS idx_symbol_account_restrictions_updated_height '
+	'ON symbol_account_restrictions(updated_at_height)'
+]
 SYMBOL_HASH_LOCK_DEFINITIONS = [
 	'hash bytea PRIMARY KEY',
 	'owner_address bytea NOT NULL',
@@ -649,6 +660,9 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 			cursor.execute(index_sql)
 		_create_table(cursor, 'symbol_mosaic_restrictions', SYMBOL_MOSAIC_RESTRICTION_DEFINITIONS)
 		for index_sql in SYMBOL_MOSAIC_RESTRICTION_INDEXES:
+			cursor.execute(index_sql)
+		_create_table(cursor, 'symbol_account_restrictions', SYMBOL_ACCOUNT_RESTRICTION_DEFINITIONS)
+		for index_sql in SYMBOL_ACCOUNT_RESTRICTION_INDEXES:
 			cursor.execute(index_sql)
 		_create_table(cursor, 'symbol_hash_locks', SYMBOL_HASH_LOCK_DEFINITIONS)
 		_create_table(cursor, 'symbol_secret_locks', SYMBOL_SECRET_LOCK_DEFINITIONS)
@@ -1181,6 +1195,11 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 			SymbolDatabase._execute_replace_mosaic_restrictions(cursor, entry['key'], entry['rows'])
 
 	@staticmethod
+	def _execute_account_restriction_entries(cursor, entries):
+		for entry in entries:
+			SymbolDatabase._execute_replace_account_restriction(cursor, entry['address'], entry['row'])
+
+	@staticmethod
 	def _execute_refresh_mosaic_alias_names(cursor, mosaic_ids):
 		for mosaic_id in mosaic_ids:
 			cursor.execute(
@@ -1530,6 +1549,60 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 		if entry_type is MosaicRestrictionEntryType.GLOBAL:
 			resolved_target = None
 		return create_mosaic_restriction_key(entry_type, mosaic_id, resolved_target)
+
+	def replace_account_restriction(self, address, row):
+		"""Replaces one account's current restrictions. A None row deletes its state."""
+
+		with self._database_transaction() as cursor:
+			self._execute_replace_account_restriction(cursor, address, row)
+
+	@staticmethod
+	def _execute_replace_account_restriction(cursor, address, row):
+		cursor.execute('DELETE FROM symbol_account_restrictions WHERE address = %s', (address,))
+		if row is None:
+			return
+
+		cursor.execute(
+			'''
+			INSERT INTO symbol_account_restrictions (address, restrictions, raw_payload, updated_at_height)
+			VALUES (%(address)s, %(restrictions)s, %(raw_payload)s, %(updated_at_height)s)
+			''',
+			{**row, 'restrictions': Json(row['restrictions']), 'raw_payload': Json(row['raw_payload'])})
+
+	def get_account_restriction_addresses_updated_from_height(self, height):  # pylint: disable=invalid-name
+		"""Gets restricted account addresses whose current state was observed at or after a height."""
+
+		cursor = self.connection.cursor()
+		cursor.execute(
+			'''
+			SELECT address
+			FROM symbol_account_restrictions
+			WHERE updated_at_height >= %s
+			ORDER BY updated_at_height, address
+			''',
+			(height,))
+
+		return [bytes(row[0]) for row in cursor.fetchall()]
+
+	def get_confirmed_account_restriction_addresses_since(self, height):  # pylint: disable=invalid-name
+		"""Gets distinct account restriction signers from persisted transactions at or after a height."""
+
+		# Separate type predicates used idx_symbol_transactions_type_height on the live databases.
+		# An = ANY predicate chose the height-desc index and scanned the whole table (2026-12-11).
+		parameters = tuple(value for transaction_type in ACCOUNT_RESTRICTION_TRANSACTION_TYPES for value in (transaction_type, height))
+		cursor = self.connection.cursor()
+		cursor.execute(
+			'''
+			SELECT signer_address FROM symbol_transactions WHERE type = %s AND height >= %s
+			UNION
+			SELECT signer_address FROM symbol_transactions WHERE type = %s AND height >= %s
+			UNION
+			SELECT signer_address FROM symbol_transactions WHERE type = %s AND height >= %s
+			ORDER BY signer_address
+			''',
+			parameters)
+
+		return [bytes(row[0]) for row in cursor.fetchall()]
 
 	def upsert_hash_lock(self, hash_lock_row):
 		"""Upserts one Hash Lock current-state row by its aggregate bonded hash."""
@@ -2349,6 +2422,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 			self._execute_hash_lock_entries(cursor, refresh_entries.hash_lock_entries)
 			self._execute_secret_lock_entries(cursor, refresh_entries.secret_lock_entries)
 			self._execute_mosaic_restriction_entries(cursor, refresh_entries.mosaic_restriction_entries)
+			self._execute_account_restriction_entries(cursor, refresh_entries.account_restriction_entries)
 			self._execute_rollback_account_entries(cursor, refresh_entries.account_entries)
 			self._execute_upsert_sync_state(cursor, sync_state)
 
@@ -2362,6 +2436,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 		cursor.execute('DELETE FROM symbol_hash_locks WHERE updated_at_height >= %s', (height,))
 		cursor.execute('DELETE FROM symbol_secret_locks WHERE updated_at_height >= %s', (height,))
 		cursor.execute('DELETE FROM symbol_mosaic_restrictions WHERE updated_at_height >= %s', (height,))
+		cursor.execute('DELETE FROM symbol_account_restrictions WHERE updated_at_height >= %s', (height,))
 
 	@staticmethod
 	def _execute_rollback_account_entries(cursor, entries):
