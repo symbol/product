@@ -19,7 +19,9 @@ from flask import Flask
 from psycopg2 import OperationalError
 from psycopg2.extras import Json
 from puller.db.SymbolDatabase import SymbolDatabase as PullerSymbolDatabase
+from puller.model.symbol.AccountRestriction import create_account_restriction_row
 from symbolchain.CryptoTypes import PublicKey
+from symbolchain.sc import AccountRestrictionFlags, TransactionType
 from symbolchain.symbol.Network import Address, Network
 
 from rest import create_app, setup_symbol_facade
@@ -338,6 +340,7 @@ def _expected_account_detail(**field_overrides):
 		'harvestedFees': None,
 		'minCosignatories': 0,
 		'minRemoval': None,
+		'restrictions': [],
 		'remoteAddress': None
 	}
 	expected.update(field_overrides)
@@ -353,6 +356,8 @@ def _assert_account_dto_json_types(account):
 	assert type(account['isMultisig']) is bool
 	assert type(account['minCosignatories']) is int
 	assert account['minRemoval'] is None or type(account['minRemoval']) is int
+	for restriction in account['restrictions']:
+		assert type(restriction['restrictionFlags']) is int
 	for mosaic in account['mosaics']:
 		assert type(mosaic['amount']) in (int, float)
 		assert type(mosaic['isCreatedByAccount']) is bool
@@ -563,6 +568,7 @@ def test_account_multisig_address_scope(symbol_database_config):
 		'harvestedFees': None,
 		'minCosignatories': 0,
 		'minRemoval': None,
+		'restrictions': [],
 		'remoteAddress': None
 	}
 	assert (200, expected_a) == (responses['account_a'].status_code, responses['account_a'].json)
@@ -598,6 +604,74 @@ def test_account_dto_without_receipt(symbol_database_config):
 	assert 200 == public_key_response.status_code
 	assert expected_account == address_response.json
 	assert expected_account == public_key_response.json
+	_assert_account_dto_json_types(address_response.json)
+	_assert_account_dto_json_types(public_key_response.json)
+
+
+def test_account_dto_with_restrictions(symbol_database_config):
+	# Arrange:
+	address_flags = (AccountRestrictionFlags.ADDRESS | AccountRestrictionFlags.BLOCK).value
+	mosaic_flags = AccountRestrictionFlags.MOSAIC_ID.value
+	operation_flags = (AccountRestrictionFlags.TRANSACTION_TYPE | AccountRestrictionFlags.OUTGOING).value
+	restriction_only_mosaic_id = '5ABC789000000000'
+	restriction_row = create_account_restriction_row({'accountRestrictions': {
+		'version': 1,
+		'address': ACCOUNT_ADDRESS.hex().upper(),
+		'restrictions': [
+			{'restrictionFlags': address_flags, 'values': [OTHER_ADDRESS.hex().upper()]},
+			{'restrictionFlags': mosaic_flags, 'values': [restriction_only_mosaic_id.lower(), '0123456789ABCDEF']},
+			{'restrictionFlags': operation_flags, 'values': [TransactionType.TRANSFER.value]}
+		]
+	}}, ACCOUNT_ADDRESS, 100)
+	with tempfile.TemporaryDirectory() as temp_directory:
+		db_config_path = _create_config_file(temp_directory, database_config=symbol_database_config)
+		app_config_path = _create_app_config(temp_directory, db_config_path)
+		_seed_symbol_account_database(
+			symbol_database_config,
+			create_symbol_sync_state(last_synced_height=100, finalized_height=100, finalized_epoch=150))
+		with PullerSymbolDatabase(symbol_database_config) as database:
+			database.replace_account_restriction(ACCOUNT_ADDRESS, restriction_row)
+			seed_alias(database, 'mosaic', restriction_only_mosaic_id, 'restriction-mosaic')
+
+		with rest_settings_env(app_config_path):
+			app = _create_symbol_app()
+			try:
+				client = app.test_client()
+
+				# Act:
+				address_response = client.get('/api/symbol/account?address=TD6TLAMJMDD3DC3S6SNFLGH2T5YSUNKNWM7N4VY')
+				public_key_response = client.get('/api/symbol/account?publicKey=' + ('01' * 32))
+			finally:
+				app.extensions['symbol_database'].close()
+
+	# Assert:
+	expected_account = _expected_account_detail(restrictions=[{
+		'restrictionFlags': address_flags,
+		'restrictionType': 'Block Incoming Address',
+		'valueType': 'address',
+		'direction': 'incoming',
+		'permission': 'block',
+		'values': ['TCEUGLPCMO5Y72EEISSNUKGTMCN5RO4PVYMK5FI']
+	}, {
+		'restrictionFlags': mosaic_flags,
+		'restrictionType': 'Allow Incoming Mosaic',
+		'valueType': 'mosaic',
+		'direction': 'incoming',
+		'permission': 'allow',
+		'values': [
+			{'id': '5ABC789000000000', 'name': 'restriction-mosaic'},
+			{'id': '0123456789ABCDEF', 'name': '0123456789ABCDEF'}
+		]
+	}, {
+		'restrictionFlags': operation_flags,
+		'restrictionType': 'Allow Outgoing Operation',
+		'valueType': 'operation',
+		'direction': 'outgoing',
+		'permission': 'allow',
+		'values': ['TRANSFER']
+	}])
+	assert (200, expected_account) == (address_response.status_code, address_response.json)
+	assert (200, expected_account) == (public_key_response.status_code, public_key_response.json)
 	_assert_account_dto_json_types(address_response.json)
 	_assert_account_dto_json_types(public_key_response.json)
 
