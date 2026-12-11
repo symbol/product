@@ -18,6 +18,10 @@
 	min-height: 33rem;
 }
 
+.labels {
+	row-gap: $spacing-base;
+}
+
 @media #{$screen-mobile} {
 	.firstSection {
 		max-width: 100%;

@@ -394,6 +394,8 @@
 	"label_harvesting_description": "Toj account je harvestil najmenje jedin blok v prošlyh {{days}} dnjah.",
 	"label_transferable": "Transferabelno",
 	"label_supplyMutable": "Proměnljiva Dostava",
+	"label_restrictable": "Restrictable",
+	"label_revokable": "Revokable",
 	"label_send": "Poslati",
 	"label_receive": "Otrěmati",
 	"label_none": "Ničto",

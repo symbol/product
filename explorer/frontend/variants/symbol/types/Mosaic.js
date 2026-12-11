@@ -15,4 +15,19 @@
  * @property {boolean} isRevokable - Whether the creator can revoke the mosaic from holders.
  */
 
+/**
+ * @typedef {MosaicInfo & {
+ *   namespaceName: string|null,
+ *   rootNamespaceName: string|null,
+ *   namespaceRegistrationHeight: number,
+ *   description: null,
+ *   levy: null
+ * }} MosaicDetail
+ * @property {string|null} namespaceName - The first linked alias name, or null when the mosaic has no alias.
+ * @property {string|null} rootNamespaceName - The root of the namespace name.
+ * @property {number} namespaceRegistrationHeight - The mosaic registration height, where the expiry progress starts.
+ * @property {null} description - Null because Symbol mosaics have no description.
+ * @property {null} levy - Null because Symbol mosaics have no levy.
+ */
+
 export {};
