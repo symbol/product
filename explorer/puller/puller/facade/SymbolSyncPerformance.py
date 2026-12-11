@@ -17,6 +17,7 @@ HTTP_CATEGORIES = (
 	'hash_lock',
 	'secret_lock',
 	'mosaic_restriction',
+	'account_restriction',
 	'chain_or_network',
 	'other'
 )
@@ -32,7 +33,8 @@ PHASE_FIELDS = (
 	'metadata_fetch_ms',
 	'hash_lock_fetch_ms',
 	'secret_lock_fetch_ms',
-	'mosaic_restriction_fetch_ms'
+	'mosaic_restriction_fetch_ms',
+	'account_restriction_fetch_ms'
 )
 
 DIRTY_FIELDS = (
@@ -42,7 +44,8 @@ DIRTY_FIELDS = (
 	'dirty_metadata_count',
 	'dirty_hash_lock_count',
 	'dirty_secret_lock_count',
-	'dirty_mosaic_restriction_count'
+	'dirty_mosaic_restriction_count',
+	'dirty_account_restriction_count'
 )
 
 COUNT_FIELDS = (
@@ -130,6 +133,8 @@ def request_category(method, url_path):  # pylint: disable=too-many-return-state
 		return 'secret_lock'
 	if path == 'restrictions/mosaic':
 		return 'mosaic_restriction'
+	if path.startswith('restrictions/account/'):
+		return 'account_restriction'
 	return 'other'
 
 
