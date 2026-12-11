@@ -313,9 +313,17 @@ class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes,too-many
 		return [SymbolHarvestView(*record).to_dict(self.native_mosaic_info) for record in self.symbol_db.get_account_harvests(query)]
 
 	async def get_unconfirmed_transactions(self):
-		"""Gets pending Symbol transactions."""
+		"""Gets unconfirmed Symbol transactions."""
 
-		unconfirmed_transactions = await self.symbol_connector.get_unconfirmed_transactions()
-		transactions = self.symbol_db.get_unconfirmed_transactions(unconfirmed_transactions, self.network)
+		return await self._get_pending_transactions(self.symbol_connector.get_unconfirmed_transactions)
+
+	async def get_partial_transactions(self):
+		"""Gets partial Symbol transactions (aggregate bonded, awaiting cosignatures)."""
+
+		return await self._get_pending_transactions(self.symbol_connector.get_partial_transactions)
+
+	async def _get_pending_transactions(self, get_node_transactions):
+		node_transactions = await get_node_transactions()
+		transactions = self.symbol_db.get_unconfirmed_transactions(node_transactions, self.network)
 
 		return [SymbolTransactionView(transaction).to_dict() for transaction in transactions]
