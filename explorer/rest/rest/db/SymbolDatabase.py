@@ -6,11 +6,13 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum
 
 from common.symbol.NativeMosaic import normalize_mosaic_id
+from symbolchain.sc import AccountRestrictionFlags
 from symbolchain.symbol.IdGenerator import is_mosaic_alias
 from symbolchain.symbol.Network import Address
 from zenlog import log
 
 from rest.model.symbol.Block import BLOCK_STATISTICS_WINDOW, SymbolBlockView
+from rest.model.symbol.format import MOSAIC_ID_PATTERN
 from rest.model.symbol.Mosaic import SymbolMosaicView
 from rest.model.symbol.MosaicRestriction import MosaicRestrictionEntryType
 from rest.model.symbol.Namespace import SymbolNamespaceView
@@ -176,7 +178,8 @@ AccountRecord = namedtuple(
 	'AccountRecord',
 	['address', 'public_key', 'account_type', 'address_height', 'importance_percentage', 'linked_public_key',
 		'node_public_key', 'vrf_public_key', 'voting_public_keys', 'activity_buckets', 'finalized_epoch', 'alias_names',
-		'mosaics', 'multisig'], defaults=(None,))
+		'mosaics', 'multisig', 'restriction'], defaults=(None, None))
+AccountRestrictionRecord = namedtuple('AccountRestrictionRecord', ['rules', 'mosaic_alias_names'])
 AccountListQuery = namedtuple(
 	'AccountListQuery', ['sort_field', 'mosaic_id', 'limit', 'offset', 'is_harvesting'], defaults=(False,))
 AccountListRecord = namedtuple(
@@ -199,6 +202,35 @@ AccountStatisticsRecord = namedtuple(
 
 def _address(value):
 	return str(Address(bytes(value)))
+
+
+def _restriction_mosaic_ids(rules):
+	if not isinstance(rules, list):
+		return set()
+
+	mosaic_ids = set()
+	for rule in rules:
+		if not isinstance(rule, dict):
+			continue
+
+		flags = rule.get('restrictionFlags')
+		if isinstance(flags, bool) or not isinstance(flags, int):
+			continue
+
+		if flags & ~AccountRestrictionFlags.BLOCK.value != AccountRestrictionFlags.MOSAIC_ID.value:
+			continue
+
+		values = rule.get('values')
+		if not isinstance(values, list):
+			continue
+
+		for value in values:
+			if isinstance(value, str):
+				mosaic_id = value.upper()
+				if MOSAIC_ID_PATTERN.fullmatch(mosaic_id):
+					mosaic_ids.add(mosaic_id)
+
+	return mosaic_ids
 
 
 def _is_generic_page_range_unavailable(sync_state):
@@ -966,11 +998,19 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 			ORDER BY account_mosaics.mosaic_id ASC''',
 			(address,))
 		mosaic_rows = cursor.fetchall()
-		mosaic_ids = tuple(row[0] for row in mosaic_rows)
+
+		# In this snapshot, try_get_account rejects the dirty marker that the Puller sets before writing and clears at checkpoint.
+		# The same guard rejects the repairing status that the Puller commits with rollback repairs.
+		cursor.execute('SELECT restrictions FROM symbol_account_restrictions WHERE address = %s', (address,))
+		restriction_row = cursor.fetchone()
+		restriction_mosaic_ids = _restriction_mosaic_ids(restriction_row[0]) if restriction_row else set()
 		account_aliases_by_id, alias_names_by_mosaic = cls._fetch_alias_names(
-			cursor, (address_text,), mosaic_ids)
+			cursor, (address_text,), tuple(restriction_mosaic_ids | {row[0] for row in mosaic_rows}))
 		mosaics = tuple(MosaicRecord(
 			row[0], row[1], row[2], row[3], row[4], tuple(alias_names_by_mosaic[row[0]])) for row in mosaic_rows)
+		restriction = AccountRestrictionRecord(
+			restriction_row[0], {mosaic_id: tuple(alias_names_by_mosaic[mosaic_id]) for mosaic_id in restriction_mosaic_ids}
+		) if restriction_row else None
 
 		return AccountRecord(
 			address,
@@ -986,7 +1026,8 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 			finalized_epoch,
 			tuple(account_aliases_by_id[address_text]),
 			mosaics,
-			multisig)
+			multisig,
+			restriction)
 
 	@staticmethod
 	def _resolve_transfer_mosaic_id(cursor, query, sync_state):

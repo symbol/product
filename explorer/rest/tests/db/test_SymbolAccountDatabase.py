@@ -1,9 +1,11 @@
+from copy import deepcopy
 from decimal import Decimal
 from unittest import TestCase
 
 from psycopg2.extras import Json
+from symbolchain.sc import AccountRestrictionFlags
 
-from rest.db.SymbolDatabase import AccountRecord, MosaicRecord, MultisigRecord, SymbolDatabase
+from rest.db.SymbolDatabase import AccountRecord, AccountRestrictionRecord, MosaicRecord, MultisigRecord, SymbolDatabase
 from rest.db.SymbolDatabaseCommon import SymbolDataUnavailable
 from rest.model.symbol.validation import SymbolDataInvalid
 
@@ -29,6 +31,15 @@ def seed_account(puller_database, account_row=None, mosaic_rows=None):
 
 def seed_account_alias(puller_database, name, artifact_id='TD6TLAMJMDD3DC3S6SNFLGH2T5YSUNKNWM7N4VY'):
 	seed_alias(puller_database, 'account', artifact_id, name)
+
+
+def _seed_account_restriction(puller_database, address, rules):
+	puller_database.replace_account_restriction(address, {
+		'address': address,
+		'restrictions': rules,
+		'raw_payload': {'accountRestrictions': {'version': 1, 'address': address.hex().upper(), 'restrictions': rules}},
+		'updated_at_height': 100
+	})
 
 
 ACCOUNT_B_PUBLIC_KEY = bytes.fromhex('03' * 32)
@@ -396,6 +407,124 @@ class SymbolAccountDatabaseTest(TestCase):
 		# Assert:
 		self.assertEqual(('account-name',), result.alias_names)
 		self.assertEqual((), result.mosaics)
+
+	def test_try_get_account_returns_restriction_rules_for_the_requested_address(self):
+		# Arrange:
+		rules = [{'restrictionFlags': AccountRestrictionFlags.ADDRESS.value, 'values': [OTHER_ADDRESS.hex().upper()]}]
+		decoy_rules = [{'restrictionFlags': AccountRestrictionFlags.ADDRESS.value, 'values': [ACCOUNT_ADDRESS.hex().upper()]}]
+		expected = AccountRestrictionRecord(deepcopy(rules), {})
+		with symbol_test_database(create_symbol_sync_state(100, 100)) as (db_config, puller_database):
+			seed_account(puller_database)
+			seed_account(puller_database, create_account_b_row(), [])
+			_seed_account_restriction(puller_database, OTHER_ADDRESS, decoy_rules)
+			_seed_account_restriction(puller_database, ACCOUNT_ADDRESS, rules)
+			with SymbolDatabase(db_config) as database:
+				# Act:
+				result = database.try_get_account(address=ACCOUNT_ADDRESS)
+
+		# Assert:
+		self.assertEqual(expected, result.restriction)
+
+	def test_try_get_account_returns_none_when_only_another_account_has_restrictions(self):
+		# Arrange:
+		decoy_rules = [{'restrictionFlags': AccountRestrictionFlags.ADDRESS.value, 'values': [ACCOUNT_ADDRESS.hex().upper()]}]
+		with symbol_test_database(create_symbol_sync_state(100, 100)) as (db_config, puller_database):
+			seed_account(puller_database)
+			seed_account(puller_database, create_account_b_row(), [])
+			_seed_account_restriction(puller_database, OTHER_ADDRESS, decoy_rules)
+			with SymbolDatabase(db_config) as database:
+				# Act:
+				result = database.try_get_account(address=ACCOUNT_ADDRESS)
+
+		# Assert:
+		self.assertIsNone(result.restriction)
+
+	def test_try_get_account_returns_aliases_for_held_and_restricted_mosaics(self):
+		# Arrange:
+		account_only_id = '1234567890ABCDEF'
+		shared_id = '72C0212E67A08BCE'
+		restriction_only_id = '5ABC789000000000'
+		unaliased_id = '0123456789ABCDEF'
+		rules = [{
+			'restrictionFlags': (AccountRestrictionFlags.MOSAIC_ID | AccountRestrictionFlags.BLOCK).value,
+			'values': [restriction_only_id.lower(), shared_id, unaliased_id]
+		}]
+		expected = AccountRestrictionRecord(deepcopy(rules), {
+			restriction_only_id: ('restriction-only',), shared_id: ('shared-alpha', 'shared-zeta'), unaliased_id: ()
+		})
+		with symbol_test_database(create_symbol_sync_state(100, 100)) as (db_config, puller_database):
+			seed_account(puller_database, mosaic_rows=[
+				create_account_mosaic_row(shared_id), create_account_mosaic_row(account_only_id, 123)])
+			_seed_account_restriction(puller_database, ACCOUNT_ADDRESS, rules)
+			seed_account_alias(puller_database, 'account-name')
+			seed_alias(puller_database, 'mosaic', account_only_id, 'account-only')
+			seed_alias(puller_database, 'mosaic', shared_id, 'shared-zeta')
+			seed_alias(puller_database, 'mosaic', shared_id, 'shared-alpha')
+			seed_alias(puller_database, 'mosaic', restriction_only_id, 'restriction-only')
+			with SymbolDatabase(db_config) as database:
+				# Act:
+				result = database.try_get_account(address=ACCOUNT_ADDRESS)
+
+		# Assert:
+		self.assertEqual(('account-name',), result.alias_names)
+		self.assertEqual((
+			MosaicRecord(account_only_id, 123, None, None, None, ('account-only',)),
+			MosaicRecord(shared_id, 70000000, None, None, None, ('shared-alpha', 'shared-zeta'))), result.mosaics)
+		self.assertEqual(expected, result.restriction)
+
+	def test_try_get_account_excludes_malformed_restrictions_from_mosaic_aliases(self):
+		# Arrange: persist malformed JSONB through the DB writer, bypassing the model's validation.
+		mosaic_flags = AccountRestrictionFlags.MOSAIC_ID.value
+		valid_id = '1234567890ABCDEF'
+		decoy_id = '1111111111111111'
+		cases = (
+			({'restrictionFlags': mosaic_flags, 'values': [decoy_id]}, {}),
+			([
+				'decoy rule',
+				{'values': [decoy_id]},
+				{'restrictionFlags': True, 'values': [decoy_id]},
+				{'restrictionFlags': str(mosaic_flags), 'values': [decoy_id]},
+				{'restrictionFlags': AccountRestrictionFlags.ADDRESS.value, 'values': [decoy_id]},
+				{'restrictionFlags': mosaic_flags, 'values': decoy_id},
+				{'restrictionFlags': mosaic_flags, 'values': [123, 'ABCD', 'X234567890ABCDEF', valid_id]}
+			], {valid_id: ('valid-mosaic',)})
+		)
+		with symbol_test_database(create_symbol_sync_state(100, 100)) as (db_config, puller_database):
+			seed_account(puller_database, mosaic_rows=[])
+			seed_alias(puller_database, 'mosaic', valid_id, 'valid-mosaic')
+			seed_alias(puller_database, 'mosaic', decoy_id, 'decoy')
+			for rules, alias_names in cases:
+				with self.subTest(rules=rules):
+					expected = AccountRestrictionRecord(deepcopy(rules), alias_names)
+					_seed_account_restriction(puller_database, ACCOUNT_ADDRESS, rules)
+					with SymbolDatabase(db_config) as database:
+						# Act:
+						result = database.try_get_account(address=ACCOUNT_ADDRESS)
+
+					# Assert:
+					self.assertEqual(expected, result.restriction)
+
+	def test_try_get_account_reads_restrictions_from_the_sync_state_snapshot(self):
+		# Arrange:
+		before_rules = [{'restrictionFlags': AccountRestrictionFlags.ADDRESS.value, 'values': [OTHER_ADDRESS.hex().upper()]}]
+		after_rules = [{
+			'restrictionFlags': (AccountRestrictionFlags.ADDRESS | AccountRestrictionFlags.BLOCK).value,
+			'values': [OTHER_ADDRESS.hex().upper()]
+		}]
+		with symbol_test_database(create_symbol_sync_state(100, 100)) as (db_config, puller_database):
+			seed_account(puller_database)
+			_seed_account_restriction(puller_database, ACCOUNT_ADDRESS, before_rules)
+			with PausingAfterSyncStateReadSymbolDatabase(db_config) as database:
+				# Act:
+				snapshot_result = read_during_database_snapshot(
+					database,
+					lambda: database.try_get_account(address=ACCOUNT_ADDRESS),
+					lambda: _seed_account_restriction(puller_database, ACCOUNT_ADDRESS, after_rules))
+				current_result = database.try_get_account(address=ACCOUNT_ADDRESS)
+
+		# Assert:
+		self.assertEqual(AccountRestrictionRecord(before_rules, {}), snapshot_result.restriction)
+		self.assertEqual(AccountRestrictionRecord(after_rules, {}), current_result.restriction)
 
 
 def _normalize_account_binary_fields(record):

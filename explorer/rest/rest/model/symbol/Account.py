@@ -2,18 +2,30 @@ import re
 from decimal import Decimal
 
 from symbolchain.CryptoTypes import PublicKey
+from symbolchain.sc import AccountRestrictionFlags, TransactionType
 from symbolchain.symbol.Network import Address
 
-from rest.model.symbol.format import format_amount
+from rest.model.symbol.format import MOSAIC_ID_PATTERN, format_account_restriction_type, format_amount
 from rest.model.symbol.validation import UINT64_MAX, SymbolDataInvalid
 
 ACCOUNT_TYPE_VALUES = frozenset(['unlinked', 'main', 'remote', 'remoteUnlinked'])
 HEX_64_PATTERN = re.compile(r'[0-9A-Fa-f]{64}', re.ASCII)
-MOSAIC_ID_PATTERN = re.compile(r'[0-9A-Fa-f]{16}', re.ASCII)
+ADDRESS_HEX_PATTERN = re.compile(rf'[0-9A-Fa-f]{{{2 * Address.SIZE}}}', re.ASCII)
 DECIMAL_INTEGER_PATTERN = re.compile(r'[0-9]+', re.ASCII)
 UINT32_MAX = 4294967295
 INT64_MAX = 9223372036854775807
 INT32_MAX = 2147483647
+ACCOUNT_RESTRICTION_VALUE_TYPES = {
+	AccountRestrictionFlags.ADDRESS.value: 'address',
+	AccountRestrictionFlags.MOSAIC_ID.value: 'mosaic',
+	(AccountRestrictionFlags.ADDRESS | AccountRestrictionFlags.OUTGOING).value: 'address',
+	(AccountRestrictionFlags.TRANSACTION_TYPE | AccountRestrictionFlags.OUTGOING).value: 'operation'
+}
+ALLOWED_ACCOUNT_RESTRICTION_FLAGS = frozenset(
+	directional_flags | block_flag
+	for directional_flags in ACCOUNT_RESTRICTION_VALUE_TYPES
+	for block_flag in (0, AccountRestrictionFlags.BLOCK.value)
+)
 
 
 def _invalid(field_path, reason):
@@ -185,6 +197,7 @@ class SymbolAccountView:
 			'harvestedFees': None,
 			'minCosignatories': min_cosignatories,
 			'minRemoval': min_removal,
+			'restrictions': _account_restrictions(account.restriction, self.network),
 			'remoteAddress': None
 		}
 
@@ -311,6 +324,60 @@ def _multisig_fields(multisig, network):
 		'cosignatoryAddresses': cosignatories,
 		'multisigAddresses': multisig_addresses
 	}
+
+
+def _account_restrictions(restriction, network):
+	if restriction is None:
+		return []
+
+	rules_path = 'account_restrictions.restrictions'
+	rules = _array(restriction.rules, rules_path)
+	result = []
+	for index, rule in enumerate(rules):
+		rule_path = f'{rules_path}[{index}]'
+		if not isinstance(rule, dict):
+			raise _invalid(rule_path, 'value is not an object')
+
+		flags = rule.get('restrictionFlags')
+		if isinstance(flags, bool) or not isinstance(flags, int) or flags not in ALLOWED_ACCOUNT_RESTRICTION_FLAGS:
+			raise _invalid(f'{rule_path}.restrictionFlags', 'invalid flags')
+
+		value_type = ACCOUNT_RESTRICTION_VALUE_TYPES[flags & ~AccountRestrictionFlags.BLOCK.value]
+		values = _array(rule.get('values'), f'{rule_path}.values')
+		result.append({
+			'restrictionFlags': flags,
+			'restrictionType': format_account_restriction_type(flags),
+			'valueType': value_type,
+			'direction': 'outgoing' if flags & AccountRestrictionFlags.OUTGOING.value else 'incoming',
+			'permission': 'block' if flags & AccountRestrictionFlags.BLOCK.value else 'allow',
+			'values': [
+				_account_restriction_value(value, value_type, f'{rule_path}.values[{value_index}]', network, restriction.mosaic_alias_names)
+				for value_index, value in enumerate(values)
+			]
+		})
+
+	return result
+
+
+def _account_restriction_value(value, value_type, field_path, network, mosaic_alias_names):
+	if value_type == 'address':
+		if not isinstance(value, str) or not ADDRESS_HEX_PATTERN.fullmatch(value):
+			raise _invalid(field_path, 'invalid address')
+
+		return _address(bytes.fromhex(value), network, field_path)
+
+	if value_type == 'mosaic':
+		mosaic_id = _mosaic_id(value, field_path)
+		aliases = mosaic_alias_names.get(mosaic_id, ())
+		return {'id': mosaic_id, 'name': aliases[0] if aliases else mosaic_id}
+
+	if isinstance(value, bool) or not isinstance(value, int):
+		raise _invalid(field_path, 'invalid transaction type')
+
+	try:
+		return TransactionType(value).name
+	except ValueError:
+		raise _invalid(field_path, 'invalid transaction type') from None
 
 
 def _namespaces(alias_names):
