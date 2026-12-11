@@ -85,7 +85,7 @@ describe('variants/symbol/transaction/transaction-types', () => {
 				config: { type: TRANSACTION_TYPE.MOSAIC_SUPPLY_REVOCATION },
 				expected: {
 					info: {
-						kind: 'other',
+						kind: 'revocation',
 						localeKey: 'transactionType_mosaicSupplyRevocation',
 						icon: 'revert'
 					}

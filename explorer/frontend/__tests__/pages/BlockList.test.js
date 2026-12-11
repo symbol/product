@@ -53,7 +53,7 @@ const SCREEN_TEXT = {
 
 const mockedChartText = 'Mocked React ApexCharts';
 const blockGenerationTimeText = `${SCREEN_TEXT.valueBlockGenerationTime}::value:${blockStats.blockTime}`;
-const averageFeeText = `${SCREEN_TEXT.valueAverageFee}::value:${blockStats.blockFee}`;
+const averageFeeText = `${SCREEN_TEXT.valueAverageFee}::value:${blockStats.blockFee},ticker:${config.PUBLIC_NATIVE_MOSAIC_TICKER}`;
 const timestampText = `${SCREEN_TEXT.fieldTimestampUTC}::title:${SCREEN_TEXT.fieldTimestamp}`;
 const nemUnwindLimit = config.PUBLIC_NEM_BLOCKCHAIN_UNWIND_LIMIT;
 const nemCreatedChainStatus = {

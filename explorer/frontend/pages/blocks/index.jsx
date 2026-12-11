@@ -11,6 +11,7 @@ import ValueAccount from '@/app/components/ValueAccount';
 import ValueBlockHeightWithStatus from '@/app/components/ValueBlockHeightWithStatus';
 import ValueMosaic from '@/app/components/ValueMosaic';
 import ValueTimestamp from '@/app/components/ValueTimestamp';
+import config from '@/app/config';
 import styles from '@/app/styles/pages/Home.module.scss';
 import { useAsyncCall, usePagination } from '@/app/utils';
 import { blockListPageConfig } from '@/variant/config/block-list-page-config';
@@ -95,9 +96,14 @@ const Blocks = ({ blocks, nextPageParams, stats }) => {
 					<Separator className="no-mobile" />
 					<div className="layout-grid-row layout-flex-fill">
 						<div className="layout-flex-col layout-flex-fill">
-							<Field title={t('field_averageFee')}>{t('value_averageFee', { value: stats.blockFee })}</Field>
+							<Field title={t('field_averageFee')}>
+								{t('value_averageFee', { value: stats.blockFee, ticker: config.PUBLIC_NATIVE_MOSAIC_TICKER })}
+							</Field>
 						</div>
-						<ChartLine data={stats.blockFeeChart} name={t('chart_series_fee')} />
+						<ChartLine
+							data={stats.blockFeeChart}
+							name={t('chart_series_fee', { ticker: config.PUBLIC_NATIVE_MOSAIC_TICKER })}
+						/>
 					</div>
 					<Separator className="no-mobile" />
 					<div className="layout-grid-row layout-flex-fill">
