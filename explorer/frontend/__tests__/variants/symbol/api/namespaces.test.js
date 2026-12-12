@@ -1,9 +1,15 @@
+import {
+	namespaceResponse,
+	namespaceWithMosaicsResponse,
+	nativeNamespaceResponse
+} from '../../../../__fixtures__/api/symbol/namespace-info';
 import { namespaceListResponse } from '../../../../__fixtures__/api/symbol/namespace-list';
+import { namespace, namespaceWithMosaics, nativeNamespace } from '../../../../__fixtures__/local/symbol/namespace-info';
 import { namespaceList } from '../../../../__fixtures__/local/symbol/namespace-list';
-import { runApiRequestTests, runApiResultTests } from '../../../test-utils/api';
+import { error404Response, runApiRequestTests, runApiResultTests } from '../../../test-utils/api';
 import config from '@/app/config';
 import * as server from '@/app/utils/server';
-import { fetchNamespacePage } from '@/app/variants/symbol/api/namespaces';
+import { fetchNamespaceInfo, fetchNamespacePage } from '@/app/variants/symbol/api/namespaces';
 
 // Mocks
 
@@ -18,7 +24,15 @@ jest.mock('@/app/utils/server', () => {
 
 const symbolApiBaseURL = 'https://explorer.backend/api/symbol';
 const namespacesURL = `${symbolApiBaseURL}/namespaces`;
+const namespaceURL = `${symbolApiBaseURL}/namespace`;
 const emptyPageResponse = [];
+const error400Response = {
+	response: {
+		data: {
+			status: 400
+		}
+	}
+};
 
 // Tests
 
@@ -91,6 +105,56 @@ describe('variants/symbol/api/namespaces', () => {
 
 			// Assert:
 			await expect(result).rejects.toBe(error);
+		});
+	});
+
+	describe('fetchNamespaceInfo', () => {
+		describe('request', () => {
+			const requestCases = [
+				{
+					description: 'requests the namespace by id',
+					config: { params: namespaceWithMosaicsResponse.id },
+					expected: { url: `${namespaceURL}/C440B80BCE158950` }
+				}
+			];
+
+			runApiRequestTests({
+				functionToTest: fetchNamespaceInfo,
+				response: namespaceWithMosaicsResponse,
+				cases: requestCases
+			});
+		});
+
+		describe('result', () => {
+			const resultCases = [
+				{
+					description: 'maps the native namespace',
+					config: { response: nativeNamespaceResponse },
+					expected: { result: nativeNamespace }
+				},
+				{
+					description: 'maps a namespace with sub-namespaces',
+					config: { response: namespaceWithMosaicsResponse },
+					expected: { result: namespaceWithMosaics }
+				},
+				{
+					description: 'maps a namespace without mosaics',
+					config: { response: namespaceResponse },
+					expected: { result: namespace }
+				},
+				{
+					description: 'returns null when the namespace does not exist',
+					config: { error: error404Response },
+					expected: { result: null }
+				},
+				{
+					description: 'returns null when the namespace is invalid',
+					config: { error: error400Response },
+					expected: { result: null }
+				}
+			];
+
+			runApiResultTests({ functionToTest: fetchNamespaceInfo, cases: resultCases });
 		});
 	});
 });

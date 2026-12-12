@@ -80,18 +80,6 @@ export const stubMosaics = [
 	}
 ];
 
-export const stubNamespaces = [
-	{
-		name: 'symbol', id: 'symbol', creator: 'NALVKQFQLX4W724PKKMDDQWC7KETHUBLTR727MRM', subNamespaceCount: 1, subNamespaces: ['symbol.xym'],
-		registrationTimestamp: '2024-03-25 20:17:11', registrationHeight: 1, expirationHeight: 5214679, isUnlimitedDuration: true, namespaceMosaics: []
-	},
-	{
-		name: 'holo', id: 'holo', creator: 'NDQXKN6REQRVT4WE6WIU2FXQLTJFEHKK5ITD2ZSV', subNamespaceCount: 0, subNamespaces: [],
-		registrationTimestamp: '2024-03-06 04:40:18', registrationHeight: 4661026, expirationHeight: 5186626, isUnlimitedDuration: false,
-		namespaceMosaics: [{ namespaceId: 'holo', namespaceName: 'holo', data: [{ id: 'holo.watacoin', name: 'holo.watacoin', registrationHeight: 4661037, registrationTimestamp: '2024-03-06 04:58:02', supply: 10000000 }] }]
-	}
-];
-
 export const stubNodes = [
 	{ balance: 0, endpoint: 'http://symbol-node-1.example:7890', finalizedHeight: 4695000, height: 4695085, mainPublicKey: 'D13199221E62A97C65EEE5E3A8799FE353D11918A003ABE3F32F79D68B94608F', name: 'Sym1', nodePublicKey: 'A0D322205AC7374AAEBD8C913AFFB4A2A316C55FC5E1CF137468F2D524398C33', roles: 255, version: '1.0.3.5' },
 	{ balance: 0, endpoint: 'http://symbol-node-2.example:7890', finalizedHeight: 4694900, height: 4695084, mainPublicKey: 'A7DA03C7ADC8AC430DA2332AD3D68C24D911C0A3E68D5A61CBF99D710DBCFEE8', name: 'Sym2', nodePublicKey: '3F04D922B36FCE9101D14D71547C3F1DA76D9271AF57902BB11E1EC53C7A0A52', roles: 255, version: '1.0.3.5' },
