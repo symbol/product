@@ -585,7 +585,7 @@ describe('screens/mosaic/RevokeMosaic', () => {
 				// Assert:
 				expect(walletControllerMock.modules.mosaic.createRevocationTransaction)
 					.toHaveBeenCalledWith(expect.objectContaining(expected.transactionOptions));
-				expect(walletControllerMock.signTransactionBundle).toHaveBeenCalledWith(revokeTransactionBundle);
+				expect(walletControllerMock.signTransactionBundle).toHaveBeenCalledWith(revokeTransactionBundle, undefined);
 				expect(walletControllerMock.announceSignedTransactionBundle).toHaveBeenCalledWith(signedTransactionBundle);
 			});
 		};

@@ -597,7 +597,7 @@ describe('screens/harvesting/Harvesting', () => {
 
 				// Assert:
 				expect(walletControllerMock.modules.harvesting[expected.createMethod]).toHaveBeenCalled();
-				expect(walletControllerMock.signTransactionBundle).toHaveBeenCalledWith(transactionBundle);
+				expect(walletControllerMock.signTransactionBundle).toHaveBeenCalledWith(transactionBundle, undefined);
 				expect(walletControllerMock.announceSignedTransactionBundle).toHaveBeenCalledWith(signedTransactionBundle);
 			});
 		};

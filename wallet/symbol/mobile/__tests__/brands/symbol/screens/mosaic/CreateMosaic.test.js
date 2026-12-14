@@ -459,7 +459,7 @@ describe('screens/mosaic/CreateMosaic', () => {
 				// Assert:
 				expect(walletControllerMock.modules.mosaic.createTransaction)
 					.toHaveBeenCalledWith(expect.objectContaining(expected.transactionOptions));
-				expect(walletControllerMock.signTransactionBundle).toHaveBeenCalledWith(mosaicTransactionBundle);
+				expect(walletControllerMock.signTransactionBundle).toHaveBeenCalledWith(mosaicTransactionBundle, undefined);
 				expect(walletControllerMock.announceSignedTransactionBundle).toHaveBeenCalledWith(signedTransactionBundle);
 			});
 		};
