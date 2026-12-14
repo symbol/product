@@ -8,7 +8,7 @@ import styles from '@/app/styles/components/RecentTransactions.module.scss';
 import { createAssetURL } from '@/app/utils';
 import { getTransactionTypeInfo } from '@/variant/transaction/transaction-types';
 import { isTransactionAwaitingSignatures } from '@/variant/utils/transactions';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 
 const TransactionPreview = ({ type, group, senderAddress, hash, timestamp, amount, blockTime }) => {
 	const { t } = useTranslation();

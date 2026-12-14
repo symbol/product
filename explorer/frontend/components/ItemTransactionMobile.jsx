@@ -9,7 +9,7 @@ import styles from '@/app/styles/components/ItemTransactionMobile.module.scss';
 import { createAssetURL, createPageHref } from '@/app/utils';
 import { getTransactionTypeInfo } from '@/variant/transaction/transaction-types';
 import Link from 'next/link';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 
 const ItemTransactionMobile = ({ data, isTimestampShown }) => {
 	const { hash, senderAddress, recipientAddress, value, type, timestamp, direction } = data;

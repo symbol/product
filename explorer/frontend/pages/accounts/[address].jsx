@@ -41,8 +41,8 @@ import {
 import { accountInfoPageConfig } from '@/variant/config/account-info-page-config';
 import { TRANSACTION_TYPE } from '@/variant/transaction/transaction-types';
 import Head from 'next/head';
-import { useTranslation } from 'next-i18next';
-import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
+import { useTranslation } from 'next-i18next/pages';
+import { serverSideTranslations } from 'next-i18next/pages/serverSideTranslations';
 import { useEffect } from 'react';
 
 export const getServerSideProps = async ({ locale, params }) => {

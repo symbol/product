@@ -18,7 +18,7 @@ jest.mock('next/router', () => ({
 	useRouter: () => ({ locale: 'en' })
 }));
 
-jest.mock('next-i18next', () => ({
+jest.mock('next-i18next/pages', () => ({
 	useTranslation: () => ({
 		t: (key, options) => (undefined === options?.count ? key : `${key}:${options.count}`)
 	})
