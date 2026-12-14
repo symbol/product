@@ -1,6 +1,6 @@
 import styles from '@/app/styles/components/Table.module.scss';
 import dynamic from 'next/dynamic';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 import { useMediaQuery } from 'usehooks-ts';
 const TablePageLoader = dynamic(() => import('./TablePageLoader'), { ssr: false });
 

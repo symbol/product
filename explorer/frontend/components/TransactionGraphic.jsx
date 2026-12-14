@@ -6,7 +6,7 @@ import ValueNamespace from '@/app/components/ValueNamespace';
 import ValueTransactionType from '@/app/components/ValueTransactionType';
 import styles from '@/app/styles/components/TransactionGraphic.module.scss';
 import { createAssetURL } from '@/app/utils';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 
 const targetRenderers = {
 	account: value => <ValueAccount className={styles.target} address={value} size="md" position="right" />,
