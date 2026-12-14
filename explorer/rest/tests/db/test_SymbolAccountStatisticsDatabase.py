@@ -14,6 +14,7 @@ from symbolchain.symbol.Network import Address, Network
 from rest import create_app
 from rest.db.SymbolDatabase import AccountStatisticsRecord, SymbolDatabase, SymbolDataUnavailable
 from rest.facade.SymbolRestFacade import SymbolRestFacade
+from rest.facade.TtlCache import TtlCache
 from rest.model.symbol.HarvestingBalanceRange import HarvestingBalanceRange
 from rest.routes.symbol import setup_symbol_routes
 
@@ -33,6 +34,12 @@ from ..test.SymbolDatabaseTestUtils import PausingAfterSyncStateReadSymbolDataba
 NATIVE_MOSAIC_INFO = NativeMosaicInfo(NATIVE_MOSAIC_ID, 6)
 NOW = REFRESH_COMPLETED_AT + timedelta(hours=2)
 HARVESTING_BALANCE_RANGE = HarvestingBalanceRange(10_000_000_000, 49_999_999_999_999)
+EXPECTED_ACCOUNT_STATISTICS = AccountStatisticsRecord(4, 2, 2, 1, Decimal('1'), (
+	(Decimal('0.4'), str(Address(account_address(1)))),
+	(Decimal('0.3'), str(Address(account_address(2)))),
+	(Decimal('0.2'), str(Address(account_address(3)))),
+	(Decimal('0.1'), str(Address(account_address(4))))
+))
 
 
 def create_statistics_entries(run_id='selected-run'):
@@ -280,6 +287,114 @@ class SymbolAccountStatisticsDatabaseTest(TestCase):  # pylint: disable=too-many
 			(Decimal('0.2'), str(Address(account_address(3)))),
 			(Decimal('0.1'), str(Address(account_address(4))))
 		), result.top_accounts)
+
+	def test_get_account_statistics_reuses_snapshot_aggregate_for_same_run(self):
+		# Arrange:
+		cache = TtlCache(7200, 2)
+		with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+			seed_refresh_run(writer, 'selected-run', create_statistics_entries())
+			self._seed_active_blocks(writer)
+			with self._create_database(config) as database:
+				database.get_account_statistics(7200, 7, HARVESTING_BALANCE_RANGE, cache=cache)
+				# Change the backing row after caching its original importance.
+				with writer.connection.cursor() as cursor:
+					cursor.execute(
+						'''UPDATE symbol_account_refresh_accounts SET importance_percentage = %s
+						WHERE refresh_run_id = %s AND address = %s''',
+						(Decimal('0.9'), 'selected-run', account_address(4)))
+
+				writer.connection.commit()
+
+				# Act:
+				result = database.get_account_statistics(7200, 7, HARVESTING_BALANCE_RANGE, cache=cache)
+
+		# Assert:
+		self.assertEqual(EXPECTED_ACCOUNT_STATISTICS, result)
+
+	def test_get_account_statistics_recomputes_harvesting_counts_with_cached_snapshot(self):
+		# Arrange:
+		cache = TtlCache(7200, 2)
+		with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+			seed_refresh_run(writer, 'selected-run', create_statistics_entries())
+			self._seed_active_blocks(writer)
+			with self._create_database(config) as database:
+				database.get_account_statistics(7200, 7, HARVESTING_BALANCE_RANGE, cache=cache)
+				writer.upsert_blocks([create_symbol_block(6, timestamp=NOW, beneficiary_address=account_address(3))])
+
+				# Act:
+				result = database.get_account_statistics(7200, 7, HARVESTING_BALANCE_RANGE, cache=cache)
+
+		# Assert:
+		self.assertEqual(EXPECTED_ACCOUNT_STATISTICS._replace(harvesting=3, harvesting_eligible=2), result)
+
+	def test_get_account_statistics_cached_snapshot_follows_advancing_clock(self):
+		# Arrange:
+		cache = TtlCache(7200, 2)
+		clock = [NOW]
+		with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+			seed_refresh_run(writer, 'selected-run', create_statistics_entries())
+			writer.upsert_blocks([
+				create_symbol_block(1, timestamp=NOW - timedelta(days=7), beneficiary_address=account_address(1)),
+				create_symbol_block(2, timestamp=NOW, beneficiary_address=account_address(2))
+			])
+			with self._create_database(config, clock=lambda: clock[0]) as database:
+				database.get_account_statistics(7201, 7, HARVESTING_BALANCE_RANGE, cache=cache)
+				clock[0] += timedelta(seconds=1)
+
+				# Act:
+				result = database.get_account_statistics(7201, 7, HARVESTING_BALANCE_RANGE, cache=cache)
+
+		# Assert:
+		self.assertEqual(1, result.harvesting)
+
+	def test_get_account_statistics_misses_cache_for_newly_published_run(self):
+		# Arrange:
+		cache = TtlCache(7200, 2)
+		new_entries = [create_refresh_entry('new-run', 3, 0, 0, mosaic_rows=[(NATIVE_MOSAIC_ID, 10_000_000_000)])]
+		with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+			seed_refresh_run(writer, 'old-run', create_statistics_entries('old-run'))
+			with self._create_database(config) as database:
+				database.get_account_statistics(7200, 7, HARVESTING_BALANCE_RANGE, cache=cache)
+				seed_refresh_run(writer, 'new-run', new_entries)
+				seed_published_account_snapshot(writer, 'new-run')
+
+				# Act:
+				result = database.get_account_statistics(7200, 7, HARVESTING_BALANCE_RANGE, cache=cache)
+
+		# Assert:
+		self.assertEqual(
+			AccountStatisticsRecord(1, 0, 1, 0, Decimal('0'), ((Decimal('0'), str(Address(account_address(3)))),)),
+			result)
+
+	def test_get_account_statistics_keys_cached_snapshot_by_balance_range(self):
+		# Arrange:
+		cache = TtlCache(7200, 2)
+		with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+			seed_refresh_run(writer, 'selected-run', create_statistics_entries())
+			with self._create_database(config) as database:
+				database.get_account_statistics(7200, 7, HARVESTING_BALANCE_RANGE, cache=cache)
+
+				# Act:
+				result = database.get_account_statistics(7200, 7, HarvestingBalanceRange(0, 20_000_000_000), cache=cache)
+
+		# Assert:
+		self.assertEqual(4, result.eligible_for_harvesting)
+
+	def test_get_account_statistics_checks_refresh_readability_before_cached_snapshot(self):
+		# Arrange:
+		cache = TtlCache(7200, 2)
+		with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+			seed_refresh_run(writer, 'selected-run', create_statistics_entries())
+			with self._create_database(config) as database:
+				database.get_account_statistics(7200, 7, HARVESTING_BALANCE_RANGE, cache=cache)
+				seed_account_refresh_state(writer, {'status': 'stale'})
+
+				# Act:
+				with self.assertRaises(SymbolDataUnavailable) as context:
+					database.get_account_statistics(7200, 7, HARVESTING_BALANCE_RANGE, cache=cache)
+
+		# Assert:
+		self.assertEqual('Symbol account refresh data is unavailable', str(context.exception))
 
 	def test_get_account_statistics_includes_readable_height_and_excludes_next_height(self):
 		# Arrange: distinct beneficiaries isolate the inclusive height boundary.
