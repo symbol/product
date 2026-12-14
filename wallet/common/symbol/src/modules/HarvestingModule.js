@@ -450,10 +450,7 @@ export class HarvestingModule {
 			return createMultisigAggregateBundle(innerTransactions, {
 				currentAccount,
 				networkProperties,
-				metadata: {
-					type: TransactionBundleType.MULTISIG_DELEGATED_HARVESTING,
-					cosignaturePrivateKeys: []
-				}
+				metadata: { type: TransactionBundleType.MULTISIG_DELEGATED_HARVESTING }
 			});
 		}
 

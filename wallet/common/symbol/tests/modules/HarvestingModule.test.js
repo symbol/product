@@ -191,7 +191,7 @@ const buildMultisigBundle = innerTransactions => {
 
 	return new TransactionBundle(
 		[hashLockTransaction, aggregateBondedTransaction],
-		{ type: TransactionBundleType.MULTISIG_DELEGATED_HARVESTING, cosignaturePrivateKeys: [] }
+		{ type: TransactionBundleType.MULTISIG_DELEGATED_HARVESTING }
 	);
 };
 

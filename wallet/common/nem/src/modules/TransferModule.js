@@ -10,6 +10,7 @@ import {
 	addressFromPublicKey,
 	calculateTransactionFee,
 	createDeadline,
+	createMultisigBundle,
 	createTransactionFee,
 	createTransactionFeeTiers,
 	encodePlainMessage,
@@ -102,17 +103,12 @@ export class TransferModule {
 		};
 
 		if (isMultisig) {
-			const outerTransaction = {
-				type: TransactionType.MULTISIG,
-				signerPublicKey: currentAccount.publicKey,
-				signerAddress: currentAccount.address,
-				innerTransaction: transferTransaction,
-				innerTransactions: [transferTransaction],
-				fee: fee ?? createTransactionFee(networkProperties, '0', '0'),
-				deadline: createDeadline(networkProperties.networkTime, deadlineHours)
-			};
-
-			return new TransactionBundle([outerTransaction], { type: TransactionBundleType.MULTISIG_TRANSFER });
+			return createMultisigBundle(transferTransaction, {
+				currentAccount,
+				networkProperties,
+				metadata: { type: TransactionBundleType.MULTISIG_TRANSFER },
+				fee
+			});
 		}
 
 		transferTransaction.fee = fee ?? createTransactionFee(networkProperties, '0');

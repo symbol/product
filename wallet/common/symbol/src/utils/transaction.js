@@ -12,7 +12,7 @@ import {
 } from '../constants';
 import { Hash256, PrivateKey, PublicKey, utils } from 'symbol-sdk';
 import { MessageEncoder, SymbolFacade, models } from 'symbol-sdk/symbol';
-import { SdkError, TransactionBundle, absoluteToRelativeAmount, safeOperationWithRelativeAmounts } from 'wallet-common-core';
+import { TransactionBundle, absoluteToRelativeAmount, safeOperationWithRelativeAmounts } from 'wallet-common-core';
 
 /** @typedef {import('wallet-common-core/src/types/Transaction').MessageKind} MessageKind */
 /** @typedef {import('../types/Account').PublicAccount} PublicAccount */
@@ -333,13 +333,7 @@ export const signTransactionBundle = (networkIdentifier, transactionBundle, priv
 	if (MULTISIG_BUNDLE_TYPES.includes(transactionBundle.metadata.type)) {
 		// Sign aggregate bonded transaction
 		const aggregateBondedTransaction = transactionBundle.transactions.find(tx => tx.type === TransactionType.AGGREGATE_BONDED);
-		const { cosignaturePrivateKeys = [] } = transactionBundle.metadata;
-		const signedAggregateBondedTransaction = signTransaction(
-			networkIdentifier, 
-			aggregateBondedTransaction, 
-			privateKey, 
-			cosignaturePrivateKeys
-		);
+		const signedAggregateBondedTransaction = signTransaction(networkIdentifier, aggregateBondedTransaction, privateKey);
 
 		// Sign hash lock transaction
 		const hashLockTransaction = transactionBundle.transactions.find(tx => tx.type === TransactionType.HASH_LOCK);
@@ -359,11 +353,9 @@ export const signTransactionBundle = (networkIdentifier, transactionBundle, priv
  * @param {string} networkIdentifier - The network identifier.
  * @param {Transaction} transaction - The transaction object.
  * @param {string} privateKey - The signer account private key.
- * @param {string[]} [cosignaturePrivateKeys=[]] - Optional array of private keys for cosignatures.
- *        Used for aggregate transactions that require multiple signatures.
  * @returns {SignedTransaction} The signed transaction.
  */
-export const signTransaction = (networkIdentifier, transaction, privateKey, cosignaturePrivateKeys = []) => {
+export const signTransaction = (networkIdentifier, transaction, privateKey) => {
 	// Map transaction
 	const transactionOptions = {
 		networkIdentifier
@@ -378,23 +370,6 @@ export const signTransaction = (networkIdentifier, transaction, privateKey, cosi
 	// Attach signature (this modifies transactionObject in place)
 	facade.transactionFactory.constructor.attachSignature(transactionObject, signature);
 	const hash = facade.hashTransaction(transactionObject).toString();
-
-	// Add cosignatures if provided (for aggregate transactions)
-	const transactionTypeValue = transactionObject.type.value;
-	const isAggregate = transactionTypeValue === TransactionType.AGGREGATE_BONDED 
-		|| transactionTypeValue === TransactionType.AGGREGATE_COMPLETE;
-
-	if (!isAggregate && cosignaturePrivateKeys.length > 0) 
-		throw new SdkError('Cosignatures can only be added to aggregate transactions');
-
-	if (cosignaturePrivateKeys.length > 0) {
-		const transactionHash = facade.hashTransaction(transactionObject);
-		transactionObject.cosignatures = cosignaturePrivateKeys.map(cosignerPrivateKey => {
-			const cosignerKeyPair = new SymbolFacade.KeyPair(new PrivateKey(cosignerPrivateKey));
-			
-			return SymbolFacade.cosignTransactionHash(cosignerKeyPair, transactionHash, false);
-		});
-	}
 
 	// Serialize final transaction
 	const hexPayload = utils.uint8ToHex(transactionObject.serialize());
