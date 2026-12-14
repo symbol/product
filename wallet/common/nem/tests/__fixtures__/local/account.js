@@ -27,7 +27,8 @@ export const multisigAccountInfo = {
 	isMultisig: true,
 	multisigAddresses: [],
 	cosignatories: [currentAccount.address, secondCosignatory.address],
-	minApproval: 2
+	minApproval: 2,
+	minApprovalRaw: 2
 };
 
 // AccountInfo returned for an address the node does not know (the /account/get request 404s).
