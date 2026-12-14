@@ -29,6 +29,7 @@ import config from '@/app/config';
 import { STORAGE_KEY } from '@/app/constants';
 import styles from '@/app/styles/pages/AccountInfo.module.scss';
 import {
+	createAccountTransaction,
 	formatHarvestedBlockCSV,
 	formatMosaicCSV,
 	formatTransactionCSV,
@@ -71,6 +72,7 @@ const AccountInfo = ({ accountInfo, preloadedTransactions }) => {
 	const balanceInUserCurrency = useUserCurrencyAmount(fetchPriceByDate, accountInfo.balance, userCurrency);
 	const { t } = useTranslation();
 	const transactionPagination = usePagination(fetchTransactionPage, preloadedTransactions, { address });
+	const transactions = transactionPagination.data.map(transaction => createAccountTransaction(transaction, address));
 	const harvestedBlockPagination = usePagination(fetchAccountHarvestedBlockPage, [], { address });
 	const mosaics = useClientSideFilter(accountInfo.mosaics);
 	const isMultisigSectionShown = accountInfo.isMultisig || accountInfo.cosignatoryOf.length > 0;
@@ -100,7 +102,7 @@ const AccountInfo = ({ accountInfo, preloadedTransactions }) => {
 			renderValue: value => <ValueTransactionDirection value={value} />
 		},
 		{
-			key: 'account',
+			key: 'accountAddress',
 			size: '20rem',
 			renderValue: value => <ValueAccount address={value} size="md" />
 		},
@@ -383,7 +385,7 @@ const AccountInfo = ({ accountInfo, preloadedTransactions }) => {
 									/>
 								</div>
 								<Table
-									data={transactionPagination.data}
+									data={transactions}
 									columns={transactionTableColumns}
 									renderItemMobile={data => <ItemTransactionMobile data={data} isTimestampShown />}
 									isLoading={transactionPagination.isLoading}

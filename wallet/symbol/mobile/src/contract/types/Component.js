@@ -5,6 +5,8 @@
 /** @typedef {import('@/app/types/Price').Price} Price */
 /** @typedef {import('@/app/types/RefreshController').RefreshController} RefreshController */
 /** @typedef {import('@/app/types/Token').Token} Token */
+/** @typedef {import('@/app/types/Transaction').TransactionFeeTierLevel} TransactionFeeTierLevel */
+/** @typedef {import('@/app/types/Transaction').TransactionFeeTiers} TransactionFeeTiers */
 
 /**
  * Account card widget props.
@@ -17,6 +19,17 @@
  * @property {NetworkIdentifier} networkIdentifier - Network identifier.
  * @property {boolean} [isMultisig=false] - Whether the account is a multisig account.
  * @property {function(string): void} onNameChange - Callback when account name is changed.
+ */
+
+/**
+ * Fee selector props.
+ * @typedef {object} FeeSelectorProps
+ * @property {object} [style] - Additional styles for the component container.
+ * @property {TransactionFeeTiers[]} feeTiers - Fee tiers of each transaction in the bundle.
+ * @property {TransactionFeeTierLevel} value - Selected fee tier level.
+ * @property {string} ticker - Fee currency ticker.
+ * @property {NetworkProperties} networkProperties - Network properties of the fee chain.
+ * @property {function(TransactionFeeTierLevel): void} onChange - Callback when the selected fee tier level is changed.
  */
 
 /**

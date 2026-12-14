@@ -1,35 +1,22 @@
 import { getAvailableBalance } from '@/app/utils';
 
 /** @typedef {import('@/app/types/Token').Token} Token */
-/** @typedef {import('@/app/types/Transaction').TransactionFeeTiers} TransactionFeeTiers */
-/** @typedef {import('@/app/types/Transaction').TransactionFeeTierLevel} TransactionFeeTierLevel */
 
 /**
  * Calculates the available balance for the selected token.
  * @param {Token|null} selectedToken - The selected token.
  * @param {string|null} nativeTokenId - The native currency token ID.
- * @param {TransactionFeeTiers|null} transactionFees - Transaction fee tiers.
- * @param {TransactionFeeTierLevel} transactionSpeed - Selected transaction speed.
+ * @param {string|null} reservedFeeAmount - The fee amount that must stay on the account.
  * @returns {string} The available balance.
  */
-export const calculateTokenAvailableBalance = (
-	selectedToken,
-	nativeTokenId,
-	transactionFees,
-	transactionSpeed
-) => {
+export const calculateTokenAvailableBalance = (selectedToken, nativeTokenId, reservedFeeAmount) => {
 	if (!selectedToken?.id || !selectedToken?.amount)
 		return '0';
 
-	if (!transactionFees)
+	if (!reservedFeeAmount)
 		return selectedToken.amount;
 
-	return getAvailableBalance(
-		selectedToken,
-		nativeTokenId,
-		transactionFees,
-		transactionSpeed
-	);
+	return getAvailableBalance(selectedToken, nativeTokenId, reservedFeeAmount);
 };
 
 /**

@@ -9,7 +9,7 @@ import {
 import { TransferModule } from '../../src/modules/TransferModule';
 import { createDeadline, createTransactionFee, encodePlainMessage } from '../../src/utils';
 import { networkProperties } from '../__fixtures__/local/network';
-import { incomingTransfer, outgoingTransfer } from '../__fixtures__/local/transactions';
+import { incomingTransfer, multisigTransfer, outgoingTransfer } from '../__fixtures__/local/transactions';
 import { accounts, currentAccount } from '../__fixtures__/local/wallet';
 import { expect, jest } from '@jest/globals';
 import { ControllerError, TransactionBundle } from 'wallet-common-core';
@@ -26,7 +26,18 @@ const multisigDeadline = createDeadline(networkProperties.networkTime, MULTISIG_
 // Fixtures
 
 const nativeTokens = (amount = '10') => [{ id: 'nem.xem', name: 'XEM', amount, divisibility: 6 }];
-const createFee = amount => createTransactionFee(networkProperties, amount);
+const createFee = (transactionFee, innerTransactionFee) =>
+	createTransactionFee(networkProperties, transactionFee, innerTransactionFee);
+
+const expectedMultisigInnerTransfer = {
+	type: TransactionType.TRANSFER,
+	signerPublicKey: MULTISIG_PUBLIC_KEY,
+	signerAddress: carol.address,
+	recipientAddress: RECIPIENT_ADDRESS,
+	tokens: nativeTokens('10'),
+	message: null,
+	deadline: multisigDeadline
+};
 
 const plainMessage = text => ({
 	type: MessageType.PlainText,
@@ -43,8 +54,8 @@ const encryptedMessage = (text, payload) => ({
 });
 
 // NEM fees are deterministic, so all tiers (fast, medium, slow) carry the same fee.
-const expectedFeeTiers = amount => {
-	const tier = createFee(amount);
+const expectedFeeTiers = (transactionFee, innerTransactionFee) => {
+	const tier = createFee(transactionFee, innerTransactionFee);
 
 	return { fast: tier, medium: tier, slow: tier };
 };
@@ -223,17 +234,9 @@ describe('modules/TransferModule', () => {
 						type: TransactionType.MULTISIG,
 						signerPublicKey: currentAccount.publicKey,
 						signerAddress: currentAccount.address,
-						innerTransaction: {
-							type: TransactionType.TRANSFER,
-							signerPublicKey: MULTISIG_PUBLIC_KEY,
-							signerAddress: carol.address,
-							recipientAddress: RECIPIENT_ADDRESS,
-							tokens: nativeTokens('10'),
-							message: null,
-							fee: createFee('0.05'),
-							deadline: singleDeadline
-						},
-						fee: createFee('0.15'),
+						innerTransaction: expectedMultisigInnerTransfer,
+						innerTransactions: [expectedMultisigInnerTransfer],
+						fee: createFee('0', '0'),
 						deadline: multisigDeadline
 					}], { type: TransactionBundleType.MULTISIG_TRANSFER }),
 					shouldFetchRecipientInfo: false
@@ -269,6 +272,18 @@ describe('modules/TransferModule', () => {
 			// Arrange: a 10 XEM transfer with a 10-byte message costs 0.1 XEM; a 5 XEM transfer costs 0.05 XEM.
 			const transactionBundle = new TransactionBundle([outgoingTransfer, incomingTransfer]);
 			const expectedFees = [expectedFeeTiers('0.1'), expectedFeeTiers('0.05')];
+
+			// Act:
+			const result = await transferModule.calculateTransactionFees(transactionBundle);
+
+			// Assert:
+			expect(result).toStrictEqual(expectedFees);
+		});
+
+		it('prices a multisig transaction with the wrapper fee and the inner transaction fee', async () => {
+			// Arrange:
+			const transactionBundle = new TransactionBundle([multisigTransfer]);
+			const expectedFees = [expectedFeeTiers('0.15', '0.05')];
 
 			// Act:
 			const result = await transferModule.calculateTransactionFees(transactionBundle);

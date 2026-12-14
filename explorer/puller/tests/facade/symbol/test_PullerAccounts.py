@@ -42,6 +42,7 @@ from .puller_test_utils import (
 
 ACCOUNT_RESTRICTION_TARGET_SIGNER_PUBLIC_KEY = '01' * 32
 ACCOUNT_RESTRICTION_TARGET_SIGNER_ADDRESS = '98A991D03CBA797AED52A061E6BF2F7F238D8A85CF8E8A85'
+ACCOUNT_REFRESH_PATH = 'accounts?pageSize=100&orderBy=id&order=desc'
 
 
 class MalformedAccountsBatchConnector(FakeConnector):
@@ -86,14 +87,35 @@ def _strip_id(rest_record):
 	return {key: value for key, value in rest_record.items() if 'id' != key}
 
 
+def _account_page(start, stop):
+	return [create_account_item(_address_hex(index), f'id-{index}') for index in range(start, stop)]
+
+
+def _account_refresh_paths(connector):
+	return [path for path in connector.paths if path.startswith('accounts?')]
+
+
 def _expected_importance_percentage(importance, total_importance):
 	return (Decimal(importance) / Decimal(total_importance)).quantize(Decimal('0.00000000000000000001'))
 
 
 class FailingAccountsConnector(FakeConnector):
 	async def get(self, url_path, *args):
-		if url_path.startswith('accounts?pageSize=100&pageNumber=2'):
+		if url_path.startswith(f'{ACCOUNT_REFRESH_PATH}&offset='):
+			self.paths.append(url_path)
 			raise RuntimeError('page 2 failed')
+
+		return await super().get(url_path, *args)
+
+
+class RepeatingAccountsConnector(FakeConnector):
+	async def get(self, url_path, *args):
+		if url_path.startswith(f'{ACCOUNT_REFRESH_PATH}&offset='):
+			if url_path in self.paths:
+				raise AssertionError('The refresh requested the same account offset twice')
+
+			self.paths.append(url_path)
+			return {'data': self.account_pages[1]}
 
 		return await super().get(url_path, *args)
 
@@ -112,7 +134,7 @@ class RefreshFailureConnector(FakeConnector):
 		self.refresh_error = refresh_error
 
 	async def get(self, url_path, *args):
-		if url_path.startswith('accounts?pageSize=100&pageNumber=1'):
+		if ACCOUNT_REFRESH_PATH == url_path:
 			raise self.refresh_error
 
 		return await super().get(url_path, *args)
@@ -135,9 +157,9 @@ class RetentionFailureDatabase(DelegatingSymbolDatabase):
 
 class MalformedAccountsConnector(FakeConnector):
 	async def get(self, url_path, *args):
-		if url_path.startswith('accounts?pageSize=100&pageNumber=1'):
+		if ACCOUNT_REFRESH_PATH == url_path:
 			self.paths.append(url_path)
-			return {'pagination': {'pageNumber': 1}}
+			return {'pagination': {'pageSize': 100}}
 
 		return await super().get(url_path, *args)
 
@@ -1117,9 +1139,11 @@ class SymbolPullerAccountsTest(SymbolPullerTestBase):  # pylint: disable=too-man
 
 	def test_refresh_accounts_pages_all_accounts_and_assigns_search_order_across_pages(self):
 		# Arrange:
-		page1 = []
-		for index in range(100):
-			page1.append(_strip_id(create_account_item(_address_hex(index), f'id-{index}', importance=str(index + 1))))
+		page1 = [
+			_strip_id(create_account_item(_address_hex(index), f'id-{index}', importance=str(index + 1)))
+			for index in range(99)
+		]
+		page1.append(create_account_item(_address_hex(99), 'id-99', importance='100'))
 		page2 = [_strip_id(create_account_item(_address_hex(100), 'id-100', importance='101'))]
 		connector = FakeConnector(101, {}, account_pages={1: page1, 2: page2})
 		set_symbol_connector(self.puller, connector)
@@ -1128,27 +1152,88 @@ class SymbolPullerAccountsTest(SymbolPullerTestBase):  # pylint: disable=too-man
 		asyncio.run(self.puller.refresh_accounts())
 
 		# Assert:
+		self.assertEqual([
+			ACCOUNT_REFRESH_PATH,
+			f'{ACCOUNT_REFRESH_PATH}&offset=id-99'
+		], _account_refresh_paths(connector))
+		run_id = self._assert_refresh_published(2)
+		self.assertEqual(
+			[(bytes.fromhex(_address_hex(index)), index) for index in range(101)],
+			self._fetch_refresh_search_order(run_id))
+
+	def test_refresh_accounts_chains_offsets_when_three_pages_are_needed(self):
+		# Arrange:
+		connector = FakeConnector(201, {}, account_pages={
+			1: _account_page(0, 100),
+			2: _account_page(100, 200),
+			3: _account_page(200, 201)
+		})
+		set_symbol_connector(self.puller, connector)
+
+		# Act:
+		asyncio.run(self.puller.refresh_accounts())
+
+		# Assert:
+		self.assertEqual([
+			ACCOUNT_REFRESH_PATH,
+			f'{ACCOUNT_REFRESH_PATH}&offset=id-99',
+			f'{ACCOUNT_REFRESH_PATH}&offset=id-199'
+		], _account_refresh_paths(connector))
+		run_id = self._assert_refresh_published(3)
+		self.assertEqual(
+			[(bytes.fromhex(_address_hex(index)), index) for index in range(201)],
+			self._fetch_refresh_search_order(run_id))
+
+	def test_refresh_accounts_publishes_after_empty_page_when_account_count_is_exact_page_size(self):
+		# Arrange:
+		connector = FakeConnector(100, {}, account_pages={1: _account_page(0, 100), 2: []})
+		set_symbol_connector(self.puller, connector)
+
+		# Act:
+		asyncio.run(self.puller.refresh_accounts())
+
+		# Assert:
+		self.assertEqual([
+			ACCOUNT_REFRESH_PATH,
+			f'{ACCOUNT_REFRESH_PATH}&offset=id-99'
+		], _account_refresh_paths(connector))
+		run_id = self._assert_refresh_published(2)
+		self.assertEqual(100, len(self._fetch_refresh_search_order(run_id)))
+
+	def test_refresh_accounts_publishes_when_short_page_has_no_id(self):
+		# Arrange:
+		account = _strip_id(create_account_item(_address_hex(0)))
+		connector = FakeConnector(1, {}, account_pages={1: [account]})
+		set_symbol_connector(self.puller, connector)
+
+		# Act:
+		asyncio.run(self.puller.refresh_accounts())
+
+		# Assert:
+		self.assertEqual([ACCOUNT_REFRESH_PATH], _account_refresh_paths(connector))
+		run_id = self._assert_refresh_published(1)
+		self.assertEqual([(bytes.fromhex(_address_hex(0)), 0)], self._fetch_refresh_search_order(run_id))
+
+	def _assert_refresh_published(self, expected_last_scanned_page):
+		state = self.puller.symbol_db.get_account_refresh_state()
+		run_id = state['last_successful_run_id']
+		self.assertIsNotNone(run_id)
+		self.assertEqual(
+			('healthy', expected_last_scanned_page, run_id, run_id),
+			(state['status'], state['last_scanned_page'], state['valid_run_id'], state['height_ready_run_id']))
+		return run_id
+
+	def _fetch_refresh_search_order(self, run_id):
 		cursor = self.puller.symbol_db.connection.cursor()
 		cursor.execute(
 			'''
 			SELECT address, account_search_order
 			FROM symbol_account_refresh_accounts
+			WHERE refresh_run_id = %s
 			ORDER BY account_search_order
-		'''
-		)
-		results = [(bytes(address), search_order) for address, search_order in cursor.fetchall()]
-
-		self.assertEqual(101, len(results))
-		self.assertEqual((bytes.fromhex(_address_hex(0)), 0), results[0])
-		self.assertEqual((bytes.fromhex(_address_hex(99)), 99), results[99])
-		self.assertEqual((bytes.fromhex(_address_hex(100)), 100), results[100])
-		self.assertEqual([
-			'chain/info',
-			'network/properties',
-			f'mosaics/{NATIVE_MOSAIC_ID}',
-			'accounts?pageSize=100&pageNumber=1&orderBy=id&order=desc',
-			'accounts?pageSize=100&pageNumber=2&orderBy=id&order=desc'
-		], connector.paths)
+			''',
+			(run_id,))
+		return [(bytes(address), search_order) for address, search_order in cursor.fetchall()]
 
 	def _assert_complete_refresh_state(self, state):
 		# Assert:
@@ -1767,7 +1852,57 @@ class SymbolPullerAccountsTest(SymbolPullerTestBase):  # pylint: disable=too-man
 			asyncio.run(self.puller.refresh_accounts())
 
 		# Assert:
+		self.assertEqual([ACCOUNT_REFRESH_PATH], _account_refresh_paths(connector))
 		self.assertEqual('unhealthy', self.puller.symbol_db.get_account_refresh_state()['status'])
+
+	def _assert_refresh_rejects_unusable_cursor_id(self, id_field):
+		# Arrange:
+		previous_run_id = self._publish_previous_refresh()
+		last_account = _strip_id(create_account_item(_address_hex(99))) | id_field
+		page = [*_account_page(0, 99), last_account]
+		connector = FakeConnector(101, {}, account_pages={1: page})
+		set_symbol_connector(self.puller, connector)
+
+		# Act:
+		with self.assertRaises(ValueError) as context:
+			asyncio.run(self.puller.refresh_accounts())
+
+		# Assert:
+		expected_error = 'Malformed Symbol accounts page response'
+		self.assertEqual(expected_error, str(context.exception))
+		self.assertEqual([ACCOUNT_REFRESH_PATH], _account_refresh_paths(connector))
+		self._assert_refresh_failed(previous_run_id, expected_error, 1)
+
+	def test_refresh_accounts_rejects_full_page_when_last_item_has_no_id(self):
+		self._assert_refresh_rejects_unusable_cursor_id({})
+
+	def test_refresh_accounts_rejects_full_page_when_last_item_id_is_empty(self):
+		self._assert_refresh_rejects_unusable_cursor_id({'id': ''})
+
+	def test_refresh_accounts_rejects_full_page_when_last_item_id_is_null(self):
+		self._assert_refresh_rejects_unusable_cursor_id({'id': None})
+
+	def test_refresh_accounts_rejects_full_page_when_last_item_id_is_not_string(self):
+		self._assert_refresh_rejects_unusable_cursor_id({'id': 7})
+
+	def test_refresh_accounts_rejects_offset_when_cursor_does_not_advance(self):
+		# Arrange:
+		previous_run_id = self._publish_previous_refresh()
+		connector = RepeatingAccountsConnector(101, {}, account_pages={1: _account_page(0, 100)})
+		set_symbol_connector(self.puller, connector)
+
+		# Act:
+		with self.assertRaises(ValueError) as context:
+			asyncio.run(self.puller.refresh_accounts())
+
+		# Assert:
+		expected_error = 'Symbol accounts page cursor did not advance'
+		self.assertEqual(expected_error, str(context.exception))
+		self.assertEqual([
+			ACCOUNT_REFRESH_PATH,
+			f'{ACCOUNT_REFRESH_PATH}&offset=id-99'
+		], _account_refresh_paths(connector))
+		self._assert_refresh_failed(previous_run_id, expected_error, 2)
 
 	def test_refresh_accounts_recomputes_harvesting_active_for_every_visited_account(self):
 		# Arrange:
@@ -1802,28 +1937,46 @@ class SymbolPullerAccountsTest(SymbolPullerTestBase):  # pylint: disable=too-man
 
 	def test_refresh_accounts_marks_failed_run_unhealthy_without_changing_previous_successful_run(self):
 		# Arrange:
-		seed_account_refresh_state(self.puller.symbol_db, {
-			'status': 'healthy',
-			'last_successful_run_id': 'previous-run',
-			'last_completed_height': 10
-		})
-		page1 = [create_account_item(_address_hex(index), f'id-{index}') for index in range(100)]
-		connector = FailingAccountsConnector(101, {}, account_pages={1: page1})
+		previous_run_id = self._publish_previous_refresh()
+		connector = FailingAccountsConnector(101, {}, account_pages={1: _account_page(0, 100)})
 		set_symbol_connector(self.puller, connector)
 
-		# Act / Assert:
+		# Act:
 		with self.assertRaisesRegex(RuntimeError, 'page 2 failed'):
 			asyncio.run(self.puller.refresh_accounts())
 
 		# Assert:
-		state = self.puller.symbol_db.get_account_refresh_state()
-		cursor = self.puller.symbol_db.connection.cursor()
-		cursor.execute('SELECT COUNT(*) FROM symbol_account_refresh_accounts')
+		self.assertEqual([
+			ACCOUNT_REFRESH_PATH,
+			f'{ACCOUNT_REFRESH_PATH}&offset=id-99'
+		], _account_refresh_paths(connector))
+		self._assert_refresh_failed(previous_run_id, 'page 2 failed', 1)
+		self.assertEqual(100, self._count_refresh_snapshots_at_height(101))
 
-		self.assertEqual('previous-run', state['last_successful_run_id'])
-		self.assertEqual('unhealthy', state['status'])
-		self.assertEqual('page 2 failed', state['last_error'])
-		self.assertEqual((100,), cursor.fetchone())
+	def _publish_previous_refresh(self):
+		connector = FakeConnector(10, {}, account_pages={1: [create_account_item()]})
+		set_symbol_connector(self.puller, connector)
+		asyncio.run(self.puller.refresh_accounts())
+		return self.puller.symbol_db.get_account_refresh_state()['last_successful_run_id']
+
+	def _assert_refresh_failed(self, previous_run_id, expected_error, expected_last_scanned_page):
+		state = self.puller.symbol_db.get_account_refresh_state()
+		self.assertEqual(
+			('unhealthy', expected_error, expected_last_scanned_page),
+			(state['status'], state['last_error'], state['last_scanned_page']))
+		self.assertEqual(
+			(previous_run_id, previous_run_id, previous_run_id),
+			(state['last_successful_run_id'], state['valid_run_id'], state['height_ready_run_id']))
+		self.assertEqual(
+			[(bytes.fromhex(BENEFICIARY_ADDRESS), 0)],
+			self._fetch_refresh_search_order(state['last_successful_run_id']))
+
+	def _count_refresh_snapshots_at_height(self, snapshot_height):
+		cursor = self.puller.symbol_db.connection.cursor()
+		cursor.execute(
+			'SELECT COUNT(*) FROM symbol_account_refresh_accounts WHERE snapshot_height = %s',
+			(snapshot_height,))
+		return cursor.fetchone()[0]
 
 	def _create_current_account_row(self, address_hex=BENEFICIARY_ADDRESS, **overrides):
 		return create_account_row(

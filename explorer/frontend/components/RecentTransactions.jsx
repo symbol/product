@@ -10,13 +10,13 @@ import { getTransactionTypeInfo } from '@/variant/transaction/transaction-types'
 import { isTransactionAwaitingSignatures } from '@/variant/utils/transactions';
 import { useTranslation } from 'next-i18next';
 
-const TransactionPreview = ({ type, group, signer, hash, timestamp, amount, blockTime }) => {
+const TransactionPreview = ({ type, group, senderAddress, hash, timestamp, amount, blockTime }) => {
 	const { t } = useTranslation();
 	const typeText = t(getTransactionTypeInfo(type).localeKey);
-	const labelSenderText = t('table_field_sender');
+	const labelSenderText = t('table_field_senderAddress');
 	const isUnconfirmed = group !== TRANSACTION_GROUP.CONFIRMED;
 	const isAwaitingSignatures = isTransactionAwaitingSignatures({ type, group });
-	const title = `${typeText}\n${labelSenderText}: ${signer}`;
+	const title = `${typeText}\n${labelSenderText}: ${senderAddress}`;
 
 	return (
 		<div className={styles.transactionPreview} title={title}>
@@ -48,12 +48,10 @@ const RecentTransactions = ({ data, blockTime }) => {
 			{data.map((item, key) => (
 				<TransactionPreview
 					type={item.type}
-					signer={item.signer}
+					senderAddress={item.senderAddress}
 					group={item.group}
 					hash={item.hash}
-					deadline={item.deadline}
 					timestamp={item.timestamp}
-					fee={item.fee}
 					amount={item.amount}
 					blockTime={blockTime}
 					key={key}

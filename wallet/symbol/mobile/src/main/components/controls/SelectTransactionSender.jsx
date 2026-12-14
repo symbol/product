@@ -6,7 +6,7 @@ import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
-/** @typedef {import('@/app/types/Account').SymbolAccountInfo} SymbolAccountInfo */
+/** @typedef {import('@/app/types/Account').AccountInfo} AccountInfo */
 /** @typedef {import('@/app/types/Network').ChainName} ChainName */
 
 /**
@@ -20,7 +20,7 @@ import Animated, { FadeIn } from 'react-native-reanimated';
  * The accounts a transaction can be sent from.
  * @typedef {object} SenderOptions
  * @property {SenderAccount} current - The current account (address and balance).
- * @property {SymbolAccountInfo[]} multisigAccounts - The multisig accounts the current account can send from.
+ * @property {AccountInfo[]} multisigAccounts - The multisig accounts the current account can send from.
  */
 
 const SenderTab = {

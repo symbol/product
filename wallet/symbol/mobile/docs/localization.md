@@ -17,7 +17,7 @@ Pick the widest scope that fits. Never duplicate a text under a narrower key whe
 |---|---|---|
 | Global | `<element>_<name>…` | Texts reusable on any screen: common buttons (`button_ok`), input labels (`inputLabel_address`), dialogs, error and validation messages, data families (`transactionType_*`, `month_*`). |
 | Screen | `screen_<folder>[_<section>]_<element>_<name>…` | Texts owned by one screen. Components inside a screen folder also use this scope. |
-| Component | `component_<componentName>[_<section>]_<element>_<name>…` | Reusable components under `src/main/components/` that carry their own text (`component_navigationMenu_tab_home`). Rare — most of reusable components receive text via props. |
+| Component | `component_<componentName>[_<section>]_<element>_<name>…` | Reusable components under `src/main/components/` or a brand's `components/` folder that carry their own text (`component_navigationMenu_tab_home`). Rare — most of reusable components receive text via props. |
 
 Global keys may be used anywhere. Screen and component keys only inside their owner.
 

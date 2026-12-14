@@ -80,8 +80,7 @@ import {
 } from '../../../../__fixtures__/local/symbol/transaction-list-unconfirmed';
 import { error404Response, runApiRequestTests, runApiResultTests } from '../../../test-utils/api';
 import config from '@/app/config';
-import { TRANSACTION_DIRECTION, TRANSACTION_GROUP } from '@/app/constants';
-import * as utils from '@/app/utils/server';
+import { TRANSACTION_GROUP } from '@/app/constants';
 import { fetchTransactionInfo, fetchTransactionPage } from '@/app/variants/symbol/api/transactions';
 import { TRANSACTION_TYPE } from '@/app/variants/symbol/transaction/transaction-types';
 
@@ -107,21 +106,12 @@ const transactionURL = 'https://explorer.backend/transaction';
 const emptyPageResponse = [];
 const nativeMosaicId = '72C0212E67A08BCE';
 const blockHeight = 3912970;
-const senderAddress = transferConfirmedTransaction.sender;
-const recipientAddress = transferConfirmedTransaction.recipient;
-const error400Response = {
-	response: {
-		data: {
-			status: 400
-		}
-	}
-};
-const error503Response = {
-	response: {
-		data: {
-			status: 503
-		}
-	}
+const { senderAddress, recipientAddress } = transferConfirmedListItem;
+const [nativeMosaic] = transferConfirmedListItem.value;
+const customMosaic = {
+	amount: 100,
+	id: '4EB0A0590FF41C2D',
+	name: '4EB0A0590FF41C2D'
 };
 
 // Tests
@@ -177,14 +167,14 @@ describe('variants/symbol/api/transactions', () => {
 					expected: { url: `${firstPageURL}&senderAddress=${senderAddress}` }
 				},
 				{
-					description: 'requests the recipient address with embedded transactions when "to" is provided',
+					description: 'requests the recipient address when "to" is provided',
 					config: {
 						params: { to: recipientAddress }
 					},
-					expected: { url: `${firstPageURL}&recipientAddress=${recipientAddress}&embedded=true` }
+					expected: { url: `${firstPageURL}&recipientAddress=${recipientAddress}` }
 				},
 				{
-					description: 'requests the address as the recipient with embedded transactions when "address" and "from" are provided',
+					description: 'requests the address as the recipient when "address" and "from" are provided',
 					config: {
 						params: {
 							address: recipientAddress,
@@ -192,11 +182,11 @@ describe('variants/symbol/api/transactions', () => {
 						}
 					},
 					expected: {
-						url: `${firstPageURL}&senderAddress=${senderAddress}&recipientAddress=${recipientAddress}&embedded=true`
+						url: `${firstPageURL}&senderAddress=${senderAddress}&recipientAddress=${recipientAddress}`
 					}
 				},
 				{
-					description: 'requests the address as the sender with embedded transactions when "address" and "to" are provided',
+					description: 'requests the address as the sender when "address" and "to" are provided',
 					config: {
 						params: {
 							address: senderAddress,
@@ -204,22 +194,22 @@ describe('variants/symbol/api/transactions', () => {
 						}
 					},
 					expected: {
-						url: `${firstPageURL}&senderAddress=${senderAddress}&recipientAddress=${recipientAddress}&embedded=true`
+						url: `${firstPageURL}&senderAddress=${senderAddress}&recipientAddress=${recipientAddress}`
 					}
 				},
 				{
-					description: 'requests the transaction types with embedded transactions when "types" is provided',
+					description: 'requests the transaction types when "types" is provided',
 					config: {
 						params: { types: TRANSACTION_TYPE.TRANSFER }
 					},
-					expected: { url: `${firstPageURL}&transactionTypes=${TRANSACTION_TYPE.TRANSFER}&embedded=true` }
+					expected: { url: `${firstPageURL}&transactionTypes=${TRANSACTION_TYPE.TRANSFER}` }
 				},
 				{
-					description: 'requests the mosaic with embedded transactions when "mosaic" is provided',
+					description: 'requests the mosaic when "mosaic" is provided',
 					config: {
 						params: { mosaic: nativeMosaicId }
 					},
-					expected: { url: `${firstPageURL}&mosaic=${nativeMosaicId}&embedded=true` }
+					expected: { url: `${firstPageURL}&mosaic=${nativeMosaicId}` }
 				},
 				{
 					description: 'requests the block height when "height" is provided',
@@ -287,37 +277,22 @@ describe('variants/symbol/api/transactions', () => {
 					}
 				},
 				{
-					description: 'marks a transfer as incoming when the recipient "address" is provided',
+					description: 'puts the mosaic first when "mosaic" is provided',
 					config: {
-						params: { address: recipientAddress },
-						response: [transferConfirmedListItemResponse]
+						params: { mosaic: customMosaic.id },
+						response: [
+							{
+								...transferConfirmedListItemResponse,
+								value: [nativeMosaic, customMosaic]
+							}
+						]
 					},
 					expected: {
 						result: {
 							data: [
 								{
 									...transferConfirmedListItem,
-									account: senderAddress,
-									direction: TRANSACTION_DIRECTION.INCOMING
-								}
-							],
-							pageNumber: 1
-						}
-					}
-				},
-				{
-					description: 'marks a transfer as outgoing when the sender "address" is provided',
-					config: {
-						params: { address: senderAddress },
-						response: [transferConfirmedListItemResponse]
-					},
-					expected: {
-						result: {
-							data: [
-								{
-									...transferConfirmedListItem,
-									account: recipientAddress,
-									direction: TRANSACTION_DIRECTION.OUTGOING
+									value: [customMosaic, nativeMosaic]
 								}
 							],
 							pageNumber: 1
@@ -345,8 +320,8 @@ describe('variants/symbol/api/transactions', () => {
 			const requestCases = [
 				{
 					description: 'requests the transaction by hash',
-					config: { params: transferConfirmedTransactionResponse.hash },
-					expected: { url: `${transactionURL}/${transferConfirmedTransactionResponse.hash}` }
+					config: { params: transferConfirmedTransactionResponse.transactionHash },
+					expected: { url: `${transactionURL}/${transferConfirmedTransactionResponse.transactionHash}` }
 				}
 			];
 
@@ -528,23 +503,10 @@ describe('variants/symbol/api/transactions', () => {
 					description: 'returns null when the transaction does not exist',
 					config: { error: error404Response },
 					expected: { result: null }
-				},
-				{
-					description: 'returns null when the hash is invalid',
-					config: { error: error400Response },
-					expected: { result: null }
 				}
 			];
 
 			runApiResultTests({ functionToTest: fetchTransactionInfo, cases: resultCases });
-
-			it('throws when the backend is unavailable', async () => {
-				// Arrange:
-				jest.spyOn(utils, 'makeRequest').mockRejectedValue(error503Response);
-
-				// Act & Assert:
-				await expect(fetchTransactionInfo(transferConfirmedTransactionResponse.hash)).rejects.toBe(error503Response);
-			});
 		});
 	});
 });

@@ -605,16 +605,17 @@ class FakeConnector:  # pylint: disable=too-many-instance-attributes
 				'code': 'ResourceNotFound',
 				'message': f'no resource exists with id {address_text}'
 			})
-		match = re.fullmatch(r'accounts\?pageSize=100&pageNumber=(\d+)&orderBy=id&order=desc', url_path)
+		match = re.fullmatch(r'accounts\?pageSize=100&orderBy=id&order=desc(?:&offset=([^&]+))?', url_path)
 		if match:
-			page_number = int(match.group(1))
-			return {
-				'data': self.account_pages.get(page_number, []),
-				'pagination': {
-					'pageSize': 100,
-					'pageNumber': page_number
-				}
-			}
+			offset = match.group(1)
+			if offset is None:
+				return {'data': self.account_pages.get(1, [])}
+
+			for page_number, items in self.account_pages.items():
+				if items and isinstance(items[-1], dict) and offset == items[-1].get('id'):
+					return {'data': self.account_pages.get(page_number + 1, [])}
+
+			return {'data': []}
 		if url_path.startswith('metadata?'):
 			response = self.metadata_by_query.get(url_path, {'data': []})
 			if isinstance(response, Exception):

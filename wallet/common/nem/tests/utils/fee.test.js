@@ -1,6 +1,7 @@
 import { TransactionType } from '../../src/constants';
 import {
-	calculateTotalTransactionFee,
+	calculateCosignatureFee,
+	calculateReservedFeeAmount,
 	calculateTransactionFee,
 	createTransactionFee,
 	createTransactionFeeTiers
@@ -44,17 +45,43 @@ const multiMosaicTransfer = createTransfer({
 
 describe('utils/fee', () => {
 	describe('createTransactionFee', () => {
-		it('builds a fee token descriptor from the network currency', () => {
-			// Arrange:
-			const amount = '0.15';
-			const expectedFee = { token: { amount, divisibility, id: tokenId, name } };
+		const runCreateTransactionFeeTest = (description, config, expected) => {
+			it(description, () => {
+				// Act:
+				const result = createTransactionFee(networkProperties, config.transactionFee, config.innerTransactionFee);
 
-			// Act:
-			const result = createTransactionFee(networkProperties, amount);
+				// Assert:
+				expect(result).toStrictEqual(expected.fee);
+			});
+		};
 
-			// Assert:
-			expect(result).toStrictEqual(expectedFee);
-		});
+		const createTransactionFeeTests = [
+			{
+				description: 'creates transaction fee object without inner transaction',
+				config: { transactionFee: '0.15' },
+				expected: {
+					fee: {
+						token: { amount: '0.15', divisibility, id: tokenId, name },
+						transactionFee: '0.15',
+						innerTransactionFee: null
+					}
+				}
+			},
+			{
+				description: 'creates transaction fee object with inner transaction',
+				config: { transactionFee: '0.15', innerTransactionFee: '0.05' },
+				expected: {
+					fee: {
+						token: { amount: '0.2', divisibility, id: tokenId, name },
+						transactionFee: '0.15',
+						innerTransactionFee: '0.05'
+					}
+				}
+			}
+		];
+
+		createTransactionFeeTests.forEach(test =>
+			runCreateTransactionFeeTest(test.description, test.config, test.expected));
 	});
 
 	describe('createTransactionFeeTiers', () => {
@@ -116,11 +143,6 @@ describe('utils/fee', () => {
 				description: 'adds a two-chunk message fee for a 33-byte message',
 				config: { transaction: createTransfer({ tokens: [nativeToken('10')], message: createMessage(33) }) },
 				expected: { fee: '0.15' }
-			},
-			{
-				description: 'prices a message-only transfer at the minimum fee unit plus the message fee',
-				config: { transaction: createTransfer({ tokens: [], message: createMessage(10) }) },
-				expected: { fee: '0.1' }
 			},
 			{
 				description: 'charges a flat per-mosaic fee for a small-business mosaic',
@@ -195,21 +217,73 @@ describe('utils/fee', () => {
 		});
 	});
 
-	describe('calculateTotalTransactionFee', () => {
-		it('equals the transaction fee for a non-multisig transaction', () => {
-			// Act:
-			const result = calculateTotalTransactionFee(createTransfer({ tokens: [nativeToken('10')] }), networkProperties);
+	describe('calculateCosignatureFee', () => {
+		const runCalculateCosignatureFeeTest = (description, config, expected) => {
+			it(description, () => {
+				// Act:
+				const result = calculateCosignatureFee(config.cosignatureCount, networkProperties);
 
-			// Assert:
-			expect(result).toBe('0.05');
-		});
+				// Assert:
+				expect(result).toBe(expected.fee);
+			});
+		};
 
-		it('adds the inner transaction fee to the wrapper fee for a multisig transfer', () => {
-			// Act:
-			const result = calculateTotalTransactionFee(multisigTransfer, networkProperties);
+		const calculateCosignatureFeeTests = [
+			{
+				description: 'prices one cosignature at the flat base fee',
+				config: { cosignatureCount: 1 },
+				expected: { fee: '0.15' }
+			},
+			{
+				description: 'multiplies the fee by the number of cosignatures',
+				config: { cosignatureCount: 2 },
+				expected: { fee: '0.3' }
+			}
+		];
 
-			// Assert: 0.15 XEM wrapper fee plus the 0.05 XEM inner transfer fee.
-			expect(result).toBe('0.2');
-		});
+		calculateCosignatureFeeTests.forEach(test =>
+			runCalculateCosignatureFeeTest(test.description, test.config, test.expected));
+	});
+
+	describe('calculateReservedFeeAmount', () => {
+		const runCalculateReservedFeeAmountTest = (description, config, expected) => {
+			it(description, () => {
+				// Act:
+				const result = calculateReservedFeeAmount(config.fees, networkProperties, config.senderAccountInfo);
+
+				// Assert:
+				expect(result).toBe(expected.feeAmount);
+			});
+		};
+
+		const calculateReservedFeeAmountTests = [
+			{
+				description: 'returns transaction fee for non-multisig sender',
+				config: { 
+					fees: [createTransactionFee(networkProperties, '0.05')],
+					senderAccountInfo: { isMultisig: false } 
+				},
+				expected: { feeAmount: '0.05' }
+			},
+			{
+				description: 'returns transaction fee for multisig sender without required cosignatures',
+				config: { 
+					fees: [createTransactionFee(networkProperties, '0.15', '0.05')],
+					senderAccountInfo: { isMultisig: true, minApproval: 1 }
+				},
+				expected: { feeAmount: '0.2' }
+			},
+			{
+				description: 'returns transaction fee for multisig sender including required cosignature fees',
+				config: { 
+					fees: [createTransactionFee(networkProperties, '0.15', '0.05')],
+					senderAccountInfo: { isMultisig: true, minApproval: 2 } 
+				},
+				expected: { feeAmount: '0.35' }
+			}
+		];
+
+		calculateReservedFeeAmountTests.forEach(test =>
+			runCalculateReservedFeeAmountTest(test.description, test.config, test.expected));
 	});
 });

@@ -169,34 +169,6 @@ describe('MultisigModule', () => {
 		});
 	});
 
-	describe('getMultisigAccountByAddress()', () => {
-		beforeEach(async () => {
-			const storedMultisigAccounts = createStoredMultisigAccounts(
-				'testnet',
-				currentAccount.address,
-				[multisigAccountInfo]
-			);
-			multisigModule._persistentStorageRepository.getMultisigAccounts.mockResolvedValue(storedMultisigAccounts);
-			await multisigModule.loadCache();
-		});
-
-		it('returns multisig account when address matches', () => {
-			// Act:
-			const result = multisigModule.getMultisigAccountByAddress(multisigAccountInfo.address);
-
-			// Assert:
-			expect(result).toStrictEqual(multisigAccountInfo);
-		});
-
-		it('returns null when address does not match', () => {
-			// Act:
-			const result = multisigModule.getMultisigAccountByAddress('NON_EXISTENT_ADDRESS');
-
-			// Assert:
-			expect(result).toBeNull();
-		});
-	});
-
 	describe('fetchData()', () => {
 		it('fetches and caches multisig account infos for current account', async () => {
 			// Arrange:

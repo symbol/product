@@ -1,7 +1,6 @@
 import { NEM_MESSAGE_TYPE, NEM_TRANSACTION_GROUP } from '../constants';
 import { TRANSACTION_TYPE } from '../transaction/transaction-types';
 import config from '@/app/config';
-import { ACCOUNT_STATE_CHANGE_ACTION, TRANSACTION_DIRECTION } from '@/app/constants';
 import { decodeTransactionMessage, truncateDecimals } from '@/app/utils/common';
 import {
 	createApiUrl,
@@ -12,10 +11,12 @@ import {
 	makeRequest
 } from '@/app/utils/server';
 
+/** @typedef {import('@/app/types/Transaction').TransactionBodyItem} TransactionBodyItem */
+/** @typedef {import('@/app/types/Transaction').TransactionInfo} TransactionInfo */
+/** @typedef {import('@/app/types/Transaction').TransactionListItem} TransactionListItem */
 /**
- * @typedef Page
- * @property {Array} data - the page data, an array of objects
- * @property {number} pageNumber The page number
+ * @template T
+ * @typedef {import('@/app/types/Page').Page<T>} Page
  */
 
 const RAW_MESSAGE_PREFIX = 'fe';
@@ -30,183 +31,291 @@ const SUPPLY_CHANGE_ACTION = {
 	DECREASE: 2
 };
 
-const KEY_LINK_ACTION = {
-	LINK: 1,
-	UNLINK: 2
-};
-
-const COSIGNATORY_MODIFICATION_ACTION = {
+const COSIGNATORY_MODIFICATION_TYPE = {
 	ADDITION: 1,
-	REMOVAL: 2
+	DELETION: 2
 };
 
 const linkActionMap = {
-	[KEY_LINK_ACTION.LINK]: 'link',
-	[KEY_LINK_ACTION.UNLINK]: 'unlink'
+	1: 'link',
+	2: 'unlink'
 };
 
 /**
  * Fetches the transaction page.
- * @param {object} searchParams - search parameters
- * @returns {Promise<Page>} transaction page
+ * @param {object} [searchParams] - Search parameters.
+ * @returns {Promise<Page<TransactionListItem>>} The page of transactions.
  */
 export const fetchTransactionPage = async searchParams => {
-	const searchCriteria = createSearchCriteria(searchParams);
-	const { filter } = searchCriteria;
-	const updatedFilter = { ...filter };
-	if (updatedFilter.address && updatedFilter.from) {
-		updatedFilter.to = updatedFilter.address;
-		delete updatedFilter.address;
-	} else if (updatedFilter.address && updatedFilter.to) {
-		updatedFilter.from = updatedFilter.address;
-		delete updatedFilter.address;
-	}
-	if (updatedFilter.from) {
-		updatedFilter.senderAddress = updatedFilter.from;
-		delete updatedFilter.from;
-	}
-	if (updatedFilter.to) {
-		updatedFilter.recipientAddress = updatedFilter.to;
-		delete updatedFilter.to;
-	}
-	if (updatedFilter.types) {
-		updatedFilter.transactionTypes = updatedFilter.types;
-		delete updatedFilter.types;
-	}
-	searchCriteria.filter = updatedFilter;
+	const { filter, pageNumber, pageSize } = createSearchCriteria(searchParams);
+	const { address, from, to } = filter;
+	const isUnconfirmed = filter.group === NEM_TRANSACTION_GROUP.UNCONFIRMED;
+	const endpoint = isUnconfirmed ? 'transactions/unconfirmed' : 'transactions';
+	const requestFilter = {
+		transactionTypes: filter.types,
+		mosaic: filter.mosaic,
+		height: filter.height
+	};
 
-	let url;
-	if (updatedFilter.group === NEM_TRANSACTION_GROUP.UNCONFIRMED) {
-		delete updatedFilter.group;
-		url = createSearchURL(createApiUrl('transactions/unconfirmed'), searchCriteria);
+	// With an account address, "from" and "to" select the transactions between that account and the other one.
+	if (address && from) {
+		requestFilter.senderAddress = from;
+		requestFilter.recipientAddress = address;
+	} else if (address && to) {
+		requestFilter.senderAddress = address;
+		requestFilter.recipientAddress = to;
 	} else {
-		url = createSearchURL(createApiUrl('transactions'), searchCriteria);
+		requestFilter.address = address;
+		requestFilter.senderAddress = from;
+		requestFilter.recipientAddress = to;
 	}
 
-	const transactions = await makeRequest(url);
-	const formatter = data => transactionFromDTO(data, filter);
+	const searchCriteria = { pageNumber, pageSize, filter: requestFilter };
+	const transactionDTOs = await makeRequest(createSearchURL(createApiUrl(endpoint), searchCriteria));
+	const options = { group: filter.group || NEM_TRANSACTION_GROUP.CONFIRMED, mosaic: filter.mosaic };
 
-	return createPage(transactions, searchCriteria.pageNumber, formatter);
+	return createPage(transactionDTOs, pageNumber, transactionDTO => transactionListItemFromDTO(transactionDTO, options));
 };
 
 /**
- * Fetches the transaction info.
- * @param {String} hash - requested transaction hash
- * @returns {Promise<Object>} transaction info
+ * Fetches transaction info by hash.
+ * @param {string} hash - Requested transaction hash.
+ * @returns {Promise<TransactionInfo|null>} The transaction info, null when the transaction is not found.
  */
 export const fetchTransactionInfo = createTryFetchInfoFunction(async hash => {
-	const transaction = await makeRequest(createApiUrl(`transaction/${hash}`));
-	const transactionInfo = transactionFromDTO(transaction);
-	const accountsStateMap = {};
-	const mosaicInfo = {};
+	const transactionDTO = await makeRequest(createApiUrl(`transaction/${hash}`));
 
-	transactionInfo.body.forEach(transaction => {
-		if (transaction.type !== TRANSACTION_TYPE.TRANSFER)
-			return;
-
-		const { sender, recipient } = transaction;
-		if (!accountsStateMap[sender])
-			accountsStateMap[sender] = {};
-		if (!accountsStateMap[recipient])
-			accountsStateMap[recipient] = {};
-
-		transaction.mosaics.forEach(mosaic => {
-			accountsStateMap[sender][mosaic.id] = (accountsStateMap[sender][mosaic.id] || 0) - mosaic.amount;
-			accountsStateMap[recipient][mosaic.id] = (accountsStateMap[recipient][mosaic.id] || 0) + mosaic.amount;
-			mosaicInfo[mosaic.id] = mosaic;
-		});
-	});
-
-	const accountStateChange = [];
-
-	Object.keys(accountsStateMap).forEach(address => {
-		accountStateChange.push({
-			address,
-			action: Object.values(accountsStateMap[address]).map(amount =>
-				amount > 0
-					? ACCOUNT_STATE_CHANGE_ACTION.RECEIVE
-					: amount < 0
-						? ACCOUNT_STATE_CHANGE_ACTION.SEND
-						: ACCOUNT_STATE_CHANGE_ACTION.NONE),
-			mosaic: Object.keys(accountsStateMap[address]).map(mosaicId => ({
-				...mosaicInfo[mosaicId],
-				amount: accountsStateMap[address][mosaicId]
-			}))
-		});
-	});
-
-	return {
-		...transactionInfo,
-		accountStateChange
-	};
+	return transactionInfoFromDTO(transactionDTO);
 });
 
 /**
- * Maps the transaction from the DTO.
- * @param {object} data - raw data from response
- * @param {object} filter - search filter
- * @returns {object} mapped transaction
+ * Converts a transaction DTO to a transaction list item. A multisig takes its value from the inner transaction.
+ * @param {object} transactionDTO - The transaction DTO to convert.
+ * @param {object} options - The mapping options.
+ * @param {string} options.group - The transaction group.
+ * @param {string} [options.mosaic] - The id of the mosaic to put first in the value.
+ * @returns {TransactionListItem} The transaction list item.
  */
-const transactionFromDTO = (data, filter = {}) => {
-	switch (data.transactionType) {
-	case TRANSACTION_TYPE.TRANSFER:
-		return formatTransferTransaction(data, filter);
-	case TRANSACTION_TYPE.MOSAIC_DEFINITION:
-		return formatMosaicDefinition(data, filter);
-	case TRANSACTION_TYPE.MOSAIC_SUPPLY_CHANGE:
-		return formatMosaicSupplyChange(data, filter);
-	case TRANSACTION_TYPE.NAMESPACE_REGISTRATION:
-		return formatNamespaceRegistration(data, filter);
-	case TRANSACTION_TYPE.MULTISIG_ACCOUNT_MODIFICATION:
-		return formatMultisigAccountModification(data, filter);
-	case TRANSACTION_TYPE.ACCOUNT_KEY_LINK:
-		return formatAccountKeyLink(data, filter);
-	case TRANSACTION_TYPE.MULTISIG:
-		return formatMultisigTransaction(data, filter);
-	default:
-		return formatBaseTransaction(data, filter);
-	}
-};
-
-const formatBaseTransaction = (data, filter) => {
-	const { address, group } = filter;
-	const sender = data.fromAddress;
-	const recipient = data.toAddress;
-	const isOutgoing = sender === address;
-	const isIncoming = recipient === address;
+const transactionListItemFromDTO = (transactionDTO, options) => {
+	const [innerTransactionDTO] = transactionDTO.embeddedTransactions ?? [];
+	const isRequestedMosaic = mosaic => mosaic.id === options.mosaic;
+	// The inner DTO of a multisig has no addresses, so it is merged over the outer one.
+	const value = valueFromDTO({ ...transactionDTO, ...innerTransactionDTO })
+		.sort((first, second) => Number(isRequestedMosaic(second)) - Number(isRequestedMosaic(first)));
 
 	return {
-		type: data.transactionType,
-		group: group || NEM_TRANSACTION_GROUP.CONFIRMED,
-		hash: data.transactionHash,
-		timestamp: data.timestamp,
-		deadline: data.deadline,
-		signer: sender,
-		sender,
-		recipient,
-		account: isOutgoing ? recipient : sender,
-		direction: isOutgoing ? TRANSACTION_DIRECTION.OUTGOING : isIncoming ? TRANSACTION_DIRECTION.INCOMING : null,
-		height: data.height || null,
-		signature: data.signature,
-		fee: data.fee,
-		amount: 0,
-		value: [],
-		body: [
-			{
-				type: data.transactionType,
-				sender
-			}
-		],
-		size: data.size,
-		version: data.version
+		type: transactionDTO.transactionType,
+		group: options.group,
+		hash: transactionDTO.transactionHash,
+		// The time the transaction was created.
+		timestamp: transactionDTO.timestamp,
+		deadline: transactionDTO.deadline,
+		height: transactionDTO.height || null,
+		senderAddress: transactionDTO.fromAddress,
+		recipientAddress: transactionDTO.toAddress,
+		fee: innerTransactionDTO ? multisigFeesFromDTO(transactionDTO).totalFee : transactionDTO.fee,
+		amount: getNativeMosaicAmount(value),
+		value
 	};
 };
 
-const formatTransferMessage = message => {
-	if (!message?.payload)
+/**
+ * Converts a transaction DTO to a transaction info object. A multisig takes its body from the inner transaction
+ * and adds the cosignatures and the fee parts.
+ * @param {object} transactionDTO - The transaction DTO to convert.
+ * @returns {TransactionInfo} The transaction info object.
+ */
+const transactionInfoFromDTO = transactionDTO => {
+	const [innerTransactionDTO] = transactionDTO.embeddedTransactions ?? [];
+	// The inner DTO of a multisig has no addresses, so it is merged over the outer one.
+	const bodyDTO = { ...transactionDTO, ...innerTransactionDTO };
+	const transactionInfo = {
+		type: transactionDTO.transactionType,
+		group: NEM_TRANSACTION_GROUP.CONFIRMED,
+		hash: transactionDTO.transactionHash,
+		// The time the transaction was created.
+		timestamp: transactionDTO.timestamp,
+		deadline: transactionDTO.deadline,
+		height: transactionDTO.height || null,
+		signerAddress: transactionDTO.fromAddress,
+		signature: transactionDTO.signature,
+		fee: transactionDTO.fee,
+		amount: getNativeMosaicAmount(valueFromDTO(bodyDTO)),
+		size: transactionDTO.size,
+		version: transactionDTO.version,
+		body: [bodyItemFromDTO(bodyDTO)],
+		cosignatures: [],
+		feesBreakdown: []
+	};
+
+	if (!innerTransactionDTO)
+		return transactionInfo;
+
+	const fees = multisigFeesFromDTO(transactionDTO);
+
+	return {
+		...transactionInfo,
+		signerAddress: innerTransactionDTO.initiator,
+		fee: fees.totalFee,
+		cosignatures: innerTransactionDTO.signatures.map(cosignatureDTO => ({
+			signerAddress: cosignatureDTO.signer,
+			signature: cosignatureDTO.signature,
+			fee: cosignatureDTO.fee
+		})),
+		feesBreakdown: [
+			{ type: 'multisigFee', amount: fees.multisigFee },
+			{ type: 'embeddedTransactionsFee', amount: fees.embeddedTransactionsFee },
+			{ type: 'signaturesFee', amount: fees.signaturesFee },
+			{ type: 'totalFee', amount: fees.totalFee }
+		]
+	};
+};
+
+/**
+ * Converts a transaction DTO to a body item with the fields of its transaction type.
+ * @param {object} transactionDTO - The transaction DTO to convert.
+ * @returns {TransactionBodyItem} The body item.
+ */
+const bodyItemFromDTO = transactionDTO => {
+	switch (transactionDTO.transactionType) {
+	case TRANSACTION_TYPE.TRANSFER:
+		return transferBodyItemFromDTO(transactionDTO);
+	case TRANSACTION_TYPE.MOSAIC_DEFINITION:
+		return mosaicDefinitionBodyItemFromDTO(transactionDTO);
+	case TRANSACTION_TYPE.MOSAIC_SUPPLY_CHANGE:
+		return mosaicSupplyChangeBodyItemFromDTO(transactionDTO);
+	case TRANSACTION_TYPE.NAMESPACE_REGISTRATION:
+		return namespaceRegistrationBodyItemFromDTO(transactionDTO);
+	case TRANSACTION_TYPE.MULTISIG_ACCOUNT_MODIFICATION:
+		return multisigAccountModificationBodyItemFromDTO(transactionDTO);
+	case TRANSACTION_TYPE.ACCOUNT_KEY_LINK:
+		return accountKeyLinkBodyItemFromDTO(transactionDTO);
+	default:
+		return baseBodyItemFromDTO(transactionDTO);
+	}
+};
+
+const baseBodyItemFromDTO = transactionDTO => ({
+	type: transactionDTO.transactionType,
+	senderAddress: transactionDTO.fromAddress
+});
+
+const transferBodyItemFromDTO = transactionDTO => {
+	const messageDTO = transactionDTO.value.find(item => item.message)?.message;
+
+	return {
+		...baseBodyItemFromDTO(transactionDTO),
+		recipientAddress: transactionDTO.toAddress,
+		mosaics: transactionDTO.value.filter(item => !item.message).map(mosaicFromDTO),
+		message: messageFromDTO(messageDTO)
+	};
+};
+
+const mosaicDefinitionBodyItemFromDTO = transactionDTO => {
+	const [definitionDTO] = transactionDTO.value;
+
+	return {
+		...baseBodyItemFromDTO(transactionDTO),
+		mosaicId: definitionDTO.mosaicNamespaceName,
+		rentalFeeSink: transactionDTO.toAddress,
+		rentalFee: definitionDTO.sinkFee
+	};
+};
+
+const mosaicSupplyChangeBodyItemFromDTO = transactionDTO => {
+	const [supplyChangeDTO] = transactionDTO.value;
+	const { delta } = supplyChangeDTO;
+	const isDecrease = supplyChangeDTO.supplyType === SUPPLY_CHANGE_ACTION.DECREASE;
+
+	return {
+		...baseBodyItemFromDTO(transactionDTO),
+		mosaicId: supplyChangeDTO.namespaceName,
+		delta: isDecrease ? -delta : delta
+	};
+};
+
+const namespaceRegistrationBodyItemFromDTO = transactionDTO => {
+	const [registrationDTO] = transactionDTO.value;
+
+	return {
+		...baseBodyItemFromDTO(transactionDTO),
+		namespaceId: registrationDTO.namespaceName,
+		rentalFeeSink: transactionDTO.toAddress,
+		rentalFee: registrationDTO.sinkFee
+	};
+};
+
+const multisigAccountModificationBodyItemFromDTO = transactionDTO => {
+	const [modificationDTO] = transactionDTO.value;
+	const getCosignatoryAddresses = modificationType => modificationDTO.modifications
+		.filter(modification => modification.modificationType === modificationType)
+		.map(modification => modification.cosignatoryAccount);
+
+	return {
+		...baseBodyItemFromDTO(transactionDTO),
+		minApprovalDelta: modificationDTO.minCosignatories,
+		addressAdditions: getCosignatoryAddresses(COSIGNATORY_MODIFICATION_TYPE.ADDITION),
+		addressDeletions: getCosignatoryAddresses(COSIGNATORY_MODIFICATION_TYPE.DELETION)
+	};
+};
+
+const accountKeyLinkBodyItemFromDTO = transactionDTO => {
+	const [keyLinkDTO] = transactionDTO.value;
+
+	return {
+		...baseBodyItemFromDTO(transactionDTO),
+		linkAction: linkActionMap[keyLinkDTO.mode],
+		linkedPublicKey: keyLinkDTO.remoteAccount,
+		linkedAccountAddress: keyLinkDTO.remoteAddress
+	};
+};
+
+const valueFromDTO = transactionDTO => {
+	switch (transactionDTO.transactionType) {
+	case TRANSACTION_TYPE.TRANSFER:
+		return transactionDTO.value.filter(item => !item.message).map(mosaicFromDTO);
+	case TRANSACTION_TYPE.MOSAIC_DEFINITION:
+	case TRANSACTION_TYPE.NAMESPACE_REGISTRATION:
+		return [{
+			id: config.PUBLIC_NATIVE_MOSAIC_ID,
+			name: config.PUBLIC_NATIVE_MOSAIC_ID,
+			amount: transactionDTO.value[0].sinkFee
+		}];
+	default:
+		return [];
+	}
+};
+
+const multisigFeesFromDTO = transactionDTO => {
+	const [innerTransactionDTO] = transactionDTO.embeddedTransactions;
+	const divisibility = config.PUBLIC_NATIVE_MOSAIC_DIVISIBILITY;
+	const multisigFee = truncateDecimals(transactionDTO.fee, divisibility);
+	const embeddedTransactionsFee = truncateDecimals(innerTransactionDTO.fee, divisibility);
+	const signaturesFee = truncateDecimals(
+		innerTransactionDTO.signatures.reduce((total, cosignatureDTO) => total + cosignatureDTO.fee, 0),
+		divisibility
+	);
+	const totalFee = Number((multisigFee + embeddedTransactionsFee + signaturesFee).toFixed(divisibility));
+
+	return {
+		multisigFee,
+		embeddedTransactionsFee,
+		signaturesFee,
+		totalFee
+	};
+};
+
+const mosaicFromDTO = mosaicDTO => ({
+	id: mosaicDTO.namespace,
+	name: mosaicDTO.namespace,
+	amount: mosaicDTO.amount
+});
+
+const messageFromDTO = messageDTO => {
+	if (!messageDTO?.payload)
 		return null;
 
-	const { type, payload } = message;
+	const { type, payload } = messageDTO;
 
 	if (type === MESSAGE_TYPE_CODE.ENCRYPTED)
 		return { type: NEM_MESSAGE_TYPE.ENCRYPTED, text: payload };
@@ -217,205 +326,4 @@ const formatTransferMessage = message => {
 	return { type: NEM_MESSAGE_TYPE.PLAIN, text: decodeTransactionMessage(payload) };
 };
 
-const extractTransferTransactionValue = value => {
-	const hasOwn = (item, key) => Object.prototype.hasOwnProperty.call(item, key);
-	const mosaics = value
-		.filter(item => hasOwn(item, 'amount') && hasOwn(item, 'namespace'))
-		.map(item => ({
-			id: item.namespace,
-			name: item.namespace,
-			amount: item.amount
-		}));
-	const message = formatTransferMessage(value.find(item => hasOwn(item, 'message'))?.message);
-
-	return {
-		mosaics,
-		message
-	};
-};
-
-const formatTransferTransaction = (data, filter) => {
-	const { mosaic } = filter;
-	const { mosaics, message } = extractTransferTransactionValue(data.value);
-
-	mosaics.sort((x, y) => (x.id == mosaic ? -1 : y.id == mosaic ? 1 : 0));
-
-	const nativeMosaicTransfer = mosaics.find(item => item.id === config.PUBLIC_NATIVE_MOSAIC_ID);
-	const value = [...mosaics];
-
-	return {
-		...formatBaseTransaction(data, filter),
-		amount: nativeMosaicTransfer?.amount || 0,
-		value,
-		body: [
-			{
-				type: data.transactionType,
-				sender: data.fromAddress,
-				recipient: data.toAddress,
-				mosaics,
-				message
-			}
-		]
-	};
-};
-
-const formatMosaicDefinition = (data, filter) => {
-	const rentalFee = data.value[0].sinkFee;
-	const mosaicName = data.value[0].mosaicNamespaceName;
-
-	return {
-		...formatBaseTransaction(data, filter),
-		amount: rentalFee,
-		value: [
-			{
-				id: config.PUBLIC_NATIVE_MOSAIC_ID,
-				name: config.PUBLIC_NATIVE_MOSAIC_ID,
-				amount: rentalFee
-			}
-		],
-		body: [
-			{
-				type: data.transactionType,
-				sender: data.fromAddress,
-				mosaicId: mosaicName,
-				rentalFeeSink: data.toAddress,
-				rentalFee
-			}
-		]
-	};
-};
-
-const formatMosaicSupplyChange = (data, filter) => {
-	const mosaicName = data.value[0].namespaceName;
-	const { delta } = data.value[0];
-	const isDecrease = data.value[0].supplyType === SUPPLY_CHANGE_ACTION.DECREASE;
-
-	return {
-		...formatBaseTransaction(data, filter),
-		body: [
-			{
-				type: data.transactionType,
-				sender: data.fromAddress,
-				mosaicId: mosaicName,
-				delta: isDecrease ? -delta : delta
-			}
-		]
-	};
-};
-
-const formatNamespaceRegistration = (data, filter) => {
-	const rentalFee = data.value[0].sinkFee;
-	const { namespaceName } = data.value[0];
-
-	return {
-		...formatBaseTransaction(data, filter),
-		value: [
-			{
-				id: config.PUBLIC_NATIVE_MOSAIC_ID,
-				name: config.PUBLIC_NATIVE_MOSAIC_ID,
-				amount: rentalFee
-			}
-		],
-		amount: rentalFee,
-		body: [
-			{
-				type: data.transactionType,
-				sender: data.fromAddress,
-				namespaceId: namespaceName,
-				rentalFeeSink: data.toAddress,
-				rentalFee
-			}
-		]
-	};
-};
-
-const formatMultisigAccountModification = (data, filter) => {
-	const { minCosignatories } = data.value[0];
-	const { modifications } = data.value[0];
-	const addressAdditions = modifications
-		.filter(item => item.modificationType === COSIGNATORY_MODIFICATION_ACTION.ADDITION)
-		.map(item => item.cosignatoryAccount);
-	const addressDeletions = modifications
-		.filter(item => item.modificationType === COSIGNATORY_MODIFICATION_ACTION.REMOVAL)
-		.map(item => item.cosignatoryAccount);
-
-	return {
-		...formatBaseTransaction(data, filter),
-		body: [
-			{
-				type: data.transactionType,
-				sender: data.fromAddress,
-				minCosignatories,
-				addressAdditions,
-				addressDeletions
-			}
-		]
-	};
-};
-
-const formatAccountKeyLink = (data, filter) => {
-	const linkAction = linkActionMap[data.value[0].mode];
-	const linkedPublicKey = data.value[0].remoteAccount;
-	const linkedAccountAddress = data.value[0].remoteAddress;
-
-	return {
-		...formatBaseTransaction(data, filter),
-		body: [
-			{
-				type: data.transactionType,
-				sender: data.fromAddress,
-				linkAction,
-				linkedPublicKey,
-				linkedAccountAddress
-			}
-		]
-	};
-};
-
-const formatMultisigTransaction = (data, filter) => {
-	const embeddedTransaction = data.embeddedTransactions[0];
-	const flatEmbeddedTransaction = {
-		...data,
-		...embeddedTransaction
-	};
-	if (flatEmbeddedTransaction.transactionType === TRANSACTION_TYPE.TRANSFER) {
-		const { mosaics, message } = extractTransferTransactionValue(embeddedTransaction.value);
-
-		flatEmbeddedTransaction.value = embeddedTransaction.value || [{ message: message }, ...mosaics];
-	}
-
-	const formattedTransaction = formatBaseTransaction(data, filter);
-	const formattedEmbeddedTransaction = transactionFromDTO(flatEmbeddedTransaction, filter);
-
-	// Fees breakdown
-	const multisigFee = truncateDecimals(formattedTransaction.fee, config.PUBLIC_NATIVE_MOSAIC_DIVISIBILITY);
-	const embeddedTransactionsFee = truncateDecimals(formattedEmbeddedTransaction.fee, config.PUBLIC_NATIVE_MOSAIC_DIVISIBILITY);
-	const signaturesFee = truncateDecimals(
-		embeddedTransaction.signatures.reduce((total, signature) => total + signature.fee, 0),
-		config.PUBLIC_NATIVE_MOSAIC_DIVISIBILITY
-	);
-	const feesBreakdownData = {
-		multisigFee,
-		embeddedTransactionsFee,
-		signaturesFee,
-		totalFee: truncateDecimals(
-			(signaturesFee + multisigFee + embeddedTransactionsFee).toPrecision(config.PUBLIC_NATIVE_MOSAIC_DIVISIBILITY),
-			config.PUBLIC_NATIVE_MOSAIC_DIVISIBILITY
-		)
-	};
-	const feesBreakdown = Object.entries(feesBreakdownData).map(([key, value]) => ({
-		type: key,
-		amount: value
-	}));
-
-	return {
-		...formattedTransaction,
-		signatures: embeddedTransaction.signatures,
-		signer: embeddedTransaction.initiator,
-		amount: formattedEmbeddedTransaction.amount,
-		value: formattedEmbeddedTransaction.value,
-		body: formattedEmbeddedTransaction.body,
-		fee: feesBreakdownData.totalFee,
-		feesBreakdown
-	};
-};
+const getNativeMosaicAmount = mosaics => mosaics.find(mosaic => mosaic.id === config.PUBLIC_NATIVE_MOSAIC_ID)?.amount ?? 0;

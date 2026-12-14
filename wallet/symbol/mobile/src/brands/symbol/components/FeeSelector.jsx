@@ -1,15 +1,14 @@
-/** @typedef {import('wallet-common-core/src/types/Transaction').TransactionFeeTierLevel} TransactionFeeTierLevel */
-/** @typedef {import('wallet-common-core/src/types/Transaction').TransactionFeeTiers} TransactionFeeTiers */
-
 import { useToggle } from '@/app/hooks';
 import { $t } from '@/app/localization';
 import { Colors, Shadows, Sizes, Typography } from '@/app/styles';
-import { feeSelectorConfig } from '@/brand/config/fee-selector-config';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import Slider from 'react-native-smooth-slider';
 import { safeOperationWithRelativeAmounts } from 'wallet-common-core';
+
+/** @typedef {import('@/app/types/Transaction').TransactionFeeTierLevel} TransactionFeeTierLevel */
+/** @typedef {import('@/contract/types/Component').FeeSelectorProps} FeeSelectorProps */
 
 const FeeTierLevel = {
 	SLOW: 'slow',
@@ -25,9 +24,9 @@ const THUMB_TOUCH_SIZE = { width: 60, height: 60 };
 const SLIDER_MARGIN_TOP = -18;
 
 const IMAGES = [
-	require('@/app/assets/images/components/fees-slow.png'),
-	require('@/app/assets/images/components/fees-medium.png'),
-	require('@/app/assets/images/components/fees-fast.png')
+	require('../assets/images/components/fees-slow.png'),
+	require('../assets/images/components/fees-medium.png'),
+	require('../assets/images/components/fees-fast.png')
 ];
 
 const FEE_TIER_LEVELS = [FeeTierLevel.SLOW, FeeTierLevel.MEDIUM, FeeTierLevel.FAST];
@@ -47,12 +46,7 @@ const createFeeTierOption = (level, value) => ({
 /**
  * FeeSelector component. A component for selecting transaction fee levels among slow, medium, and fast
  * options using a slider interface, featuring animated visual feedback.
- * @param {object} props - Component props.
- * @param {object} [props.style] - Additional styles for the component container.
- * @param {TransactionFeeTiers | TransactionFeeTiers[]} props.feeTiers - The fee tiers configuration.
- * @param {TransactionFeeTierLevel} props.value - The currently selected fee tier level.
- * @param {string} props.ticker - The ticker symbol for the fee currency.
- * @param {function(string): void} props.onChange - Function to call when the selected fee tier changes.
+ * @param {FeeSelectorProps} props - Component props.
  * @returns {React.ReactNode} FeeSelector component.
  */
 export const FeeSelector = ({ style, feeTiers, value, ticker, onChange }) => {
@@ -93,14 +87,11 @@ export const FeeSelector = ({ style, feeTiers, value, ticker, onChange }) => {
 	}, [feeTiers]);
 
 	// Derived values
-	const { isSelectable } = feeSelectorConfig;
 	const sliderValue = FEE_TIER_LEVELS.indexOf(value);
 	const imageSrc = IMAGES[sliderValue];
 	const selectedFeeValue = options[sliderValue].value;
 	const selectedFeeLabel = options[sliderValue].label;
-	const titleField = isSelectable ? $t('inputLabel_feeSpeed') : $t('inputLabel_fee');
-	const feeAmountText = `${selectedFeeValue} ${ticker}`;
-	const valueField = isSelectable ? `${selectedFeeLabel} | ${feeAmountText}` : feeAmountText;
+	const valueField = `${selectedFeeLabel} | ${selectedFeeValue} ${ticker}`;
 
 	// Animations
 	const animatedImageStyle = useAnimatedStyle(() => ({
@@ -123,31 +114,27 @@ export const FeeSelector = ({ style, feeTiers, value, ticker, onChange }) => {
 	};
 
 	return (
-		<View style={[styles.root, !isSelectable && styles.root_notSelectable, style]}>
+		<View style={[styles.root, style]}>
 			<View style={styles.inputContainer}>
-				{isSelectable && (
-					<Animated.Image source={imageSrc} style={[styles.image, animatedImageStyle]} />
-				)}
-				<Text style={styles.label}>{titleField}</Text>
+				<Animated.Image source={imageSrc} style={[styles.image, animatedImageStyle]} />
+				<Text style={styles.label}>{$t('inputLabel_feeSpeed')}</Text>
 				<Text style={styles.value}>{valueField}</Text>
 			</View>
-			{isSelectable && (
-				<Slider
-					key={sliderKey}
-					value={sliderValue}
-					minimumValue={SLIDER_MIN_VALUE}
-					maximumValue={SLIDER_MAX_VALUE}
-					minimumTrackTintColor={Colors.Primitives.transparent}
-					maximumTrackTintColor={Colors.Primitives.transparent}
-					style={styles.slider}
-					trackStyle={styles.track}
-					thumbStyle={styles.thumb}
-					thumbTouchSize={THUMB_TOUCH_SIZE}
-					useNativeDriver={false}
-					onValueChange={handleChange}
-					onSlidingComplete={handleSlidingComplete}
-				/>
-			)}
+			<Slider
+				key={sliderKey}
+				value={sliderValue}
+				minimumValue={SLIDER_MIN_VALUE}
+				maximumValue={SLIDER_MAX_VALUE}
+				minimumTrackTintColor={Colors.Primitives.transparent}
+				maximumTrackTintColor={Colors.Primitives.transparent}
+				style={styles.slider}
+				trackStyle={styles.track}
+				thumbStyle={styles.thumb}
+				thumbTouchSize={THUMB_TOUCH_SIZE}
+				useNativeDriver={false}
+				onValueChange={handleChange}
+				onSlidingComplete={handleSlidingComplete}
+			/>
 		</View>
 	);
 };
@@ -165,9 +152,6 @@ const styles = StyleSheet.create({
 		borderBottomColor: Colors.Components.control.default.default.border,
 		backgroundColor: Colors.Components.control.default.default.background,
 		boxShadow: Shadows.Components.control
-	},
-	root_notSelectable: {
-		borderBottomColor: Colors.Components.control.default.default.background
 	},
 	inputContainer: {
 		width: '100%',

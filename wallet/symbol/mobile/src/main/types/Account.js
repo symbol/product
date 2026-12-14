@@ -10,7 +10,9 @@
 
 /** @typedef {import('wallet-common-ethereum/src/types/Account').AccountInfo} EthereumAccountInfo */
 
-/** @typedef {SymbolAccountInfo | EthereumAccountInfo} AccountInfo */
+/** @typedef {import('wallet-common-nem/src/types/Account').AccountInfo} NemAccountInfo */
+
+/** @typedef {SymbolAccountInfo | NemAccountInfo | EthereumAccountInfo} AccountInfo */
 
 /** @typedef {import('@/app/types/Network').ChainName} ChainName */
 

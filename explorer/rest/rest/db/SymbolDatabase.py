@@ -75,6 +75,11 @@ MOSAIC_COLUMNS = '''
 	alias_names
 '''
 
+NODE_COLUMNS = (
+	'list_order, main_public_key, node_public_key, endpoint, name, version, height, finalized_height, '
+	'balance, roles, is_healthy, is_ssl_enabled, rest_version'
+)
+
 TRANSACTION_COLUMNS = ', '.join(f'transactions.{column}' for column in (
 	'id',
 	'hash',
@@ -144,6 +149,8 @@ class SortOrder(str, Enum):
 	DESC = 'DESC'
 
 
+AccountHarvestQuery = namedtuple('AccountHarvestQuery', ['address', 'limit', 'offset', 'sort', 'is_rewarded_only'])
+AccountHarvestRecord = namedtuple('AccountHarvestRecord', ['height', 'timestamp', 'amount'])
 TransactionQuery = namedtuple(
 	'TransactionQuery',
 	['limit', 'offset', 'height', 'transaction_types', 'address', 'signer_public_key', 'recipient_address',
@@ -164,6 +171,7 @@ MosaicRestrictionRecord = namedtuple(
 NamespaceMosaicGroupRecord = namedtuple('NamespaceMosaicGroupRecord', ['namespace_id', 'namespace_name', 'data'])
 NamespaceDetailRecord = namedtuple('NamespaceDetailRecord', ['namespace', 'sub_namespaces', 'namespace_mosaics'])
 BlockStatisticsRecord = namedtuple('BlockStatisticsRecord', ['height', 'timestamp', 'total_fee', 'difficulty'])
+NodeRecord = namedtuple('NodeRecord', NODE_COLUMNS)
 AccountRecord = namedtuple(
 	'AccountRecord',
 	['address', 'public_key', 'account_type', 'address_height', 'importance_percentage', 'linked_public_key',
@@ -208,6 +216,11 @@ def _create_sync_state(columns, result):
 		return None
 
 	return dict(zip(columns, result))
+
+
+def _create_node_record(row):
+	list_order, main_public_key, node_public_key, *node_fields = row
+	return NodeRecord(list_order, bytes(main_public_key), None if node_public_key is None else bytes(node_public_key), *node_fields)
 
 
 # Symbol REST queries share this pool and its snapshot helpers.
@@ -479,6 +492,20 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 				raise
 			connection.commit()
 
+	def get_nodes(self):
+		"""Returns the complete node snapshot in Nodewatch list order."""
+
+		with self._read_snapshot() as cursor:
+			cursor.execute(f'SELECT {NODE_COLUMNS} FROM symbol_nodes ORDER BY list_order')
+			return [_create_node_record(row) for row in cursor.fetchall()]
+
+	def get_node_count(self):
+		"""Counts every row in the node snapshot."""
+
+		with self._read_snapshot() as cursor:
+			cursor.execute('SELECT COUNT(*) FROM symbol_nodes')
+			return cursor.fetchone()[0]
+
 	def try_get_mosaic_restrictions(self, query):
 		"""Returns a restriction page, or None when a required parent is missing.
 
@@ -564,6 +591,42 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 					return None
 
 				return self._fetch_account_record(cursor, account_row, sync_state['finalized_epoch'])
+
+	def get_account_harvests(self, query):
+		"""Gets a page of per-block harvest rewards from one repeatable-read snapshot."""
+
+		with self.connection() as connection:
+			with connection.cursor() as cursor:
+				self._start_read_transaction(cursor)
+				sync_state = self._fetch_sync_state(cursor)
+				if try_get_readable_height(sync_state) is None:
+					raise SymbolDataUnavailable('Symbol account harvest data is unavailable: sync state is unreadable')
+
+				# Reject unsafe pages before OFFSET can be applied to a truncated range.
+				if _is_generic_page_range_unavailable(sync_state):
+					raise SymbolDataUnavailable('Symbol account harvest data is unavailable: unbounded query range is unsafe')
+
+				sort = query.sort.value
+				reward_condition = 'HAVING SUM(receipts.amount) > 0' if query.is_rewarded_only else ''
+				cursor.execute(
+					f'''
+					SELECT page.height, blocks.timestamp, page.amount
+					FROM (
+						SELECT receipts.height, SUM(receipts.amount)::bigint AS amount
+						FROM symbol_receipts AS receipts
+						WHERE receipts.target_address = %s
+							AND receipts.receipt_type = 'harvestFee'::symbol_receipt_type
+							AND receipts.height <= %s
+						GROUP BY receipts.height
+						{reward_condition}
+						ORDER BY receipts.height {sort}
+						LIMIT %s OFFSET %s
+					) AS page
+					JOIN symbol_blocks AS blocks ON blocks.height = page.height
+					ORDER BY page.height {sort}
+					''',
+					(query.address, sync_state['last_synced_height'], query.limit, query.offset))
+				return [AccountHarvestRecord(*row) for row in cursor.fetchall()]
 
 	# Named snapshot and enrichment values keep transaction ownership explicit in one method.
 	def get_account_list(self, query, max_age_seconds, harvesting_active_window_days):  # pylint: disable=too-many-locals

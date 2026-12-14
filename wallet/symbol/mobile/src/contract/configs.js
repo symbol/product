@@ -37,11 +37,6 @@ export const requiredConfigs = [
 		typeName: 'CreateWalletScreenConfig' 
 	},
 	{ 
-		path: 'config/fee-selector-config', 
-		exportName: 'feeSelectorConfig', 
-		typeName: 'FeeSelectorConfig' 
-	},
-	{ 
 		path: 'config/history-screen-config', 
 		exportName: 'historyScreenConfig', 
 		typeName: 'HistoryScreenConfig' 

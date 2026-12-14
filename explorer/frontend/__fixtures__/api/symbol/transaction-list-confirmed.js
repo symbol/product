@@ -1,135 +1,165 @@
-export const embeddedTransferConfirmedListItemResponse = {
-	aggregateHash: '48392EC5F9ED8E7F40A946C5E5617654A8B3EC0014CE0C972FEBEB1C82E8118C',
-	amount: 0,
-	embeddedIndex: 1,
-	fee: null,
-	group: 'confirmed',
-	hash: null,
-	height: 3922560,
-	isEmbedded: true,
-	message: null,
-	recipient: 'TCBUIWCPGX5KS7YKGYUX6ZVW7V2JMP7KYK3MSBY',
-	sender: 'TCBUIWCPGX5KS7YKGYUX6ZVW7V2JMP7KYK3MSBY',
-	signer: 'TCBUIWCPGX5KS7YKGYUX6ZVW7V2JMP7KYK3MSBY',
-	timestamp: '2026-11-25 11:07:54',
-	type: 'TRANSFER',
-	value: []
-};
-
-export const embeddedMultisigAccountModificationConfirmedListItemResponse = {
-	aggregateHash: '48392EC5F9ED8E7F40A946C5E5617654A8B3EC0014CE0C972FEBEB1C82E8118C',
-	amount: 0,
-	embeddedIndex: 0,
-	fee: null,
-	group: 'confirmed',
-	hash: null,
-	height: 3922560,
-	isEmbedded: true,
-	message: null,
-	recipient: null,
-	sender: 'TDAAG7HUZI7NUWTFCLHQFODTPJ5AQRJ7XJ4LDXQ',
-	signer: 'TDAAG7HUZI7NUWTFCLHQFODTPJ5AQRJ7XJ4LDXQ',
-	timestamp: '2026-11-25 11:07:54',
-	type: 'MULTISIG_ACCOUNT_MODIFICATION',
-	value: []
-};
+/* eslint-disable max-len */
 
 export const aggregateCompleteConfirmedListItemResponse = {
-	aggregateHash: null,
-	amount: 0,
-	embeddedIndex: null,
+	deadline: '2026-11-25 13:07:48',
+	embeddedTransactions: [
+		{
+			deadline: null,
+			embeddedTransactions: null,
+			fee: null,
+			fromAddress: 'TDAAG7HUZI7NUWTFCLHQFODTPJ5AQRJ7XJ4LDXQ',
+			height: 3922560,
+			signature: null,
+			size: null,
+			timestamp: '2026-11-25 11:07:54',
+			toAddress: null,
+			transactionHash: null,
+			transactionType: 'MULTISIG_ACCOUNT_MODIFICATION',
+			value: [
+				{
+					addressAdditions: [
+						'TCWN3SBHE4XMHEJLY2N4DSKFPM64QA7TYW4FYJI',
+						'TBSKJ6AHSPRBWVVZGRTTWXENKI2E4VZJNU5GWXQ',
+						'TCSOO6SGMBS4VICZS3Z3MBMN7T7YEFFZG6FCEII'
+					],
+					addressDeletions: [],
+					minApprovalDelta: 2,
+					minRemovalDelta: 2
+				}
+			],
+			version: 1
+		},
+		{
+			deadline: null,
+			embeddedTransactions: null,
+			fee: null,
+			fromAddress: 'TCBUIWCPGX5KS7YKGYUX6ZVW7V2JMP7KYK3MSBY',
+			height: 3922560,
+			signature: null,
+			size: null,
+			timestamp: '2026-11-25 11:07:54',
+			toAddress: 'TCBUIWCPGX5KS7YKGYUX6ZVW7V2JMP7KYK3MSBY',
+			transactionHash: null,
+			transactionType: 'TRANSFER',
+			value: [],
+			version: 1
+		}
+	],
 	fee: 0.187704,
-	group: 'confirmed',
-	hash: '48392EC5F9ED8E7F40A946C5E5617654A8B3EC0014CE0C972FEBEB1C82E8118C',
+	fromAddress: 'TCBUIWCPGX5KS7YKGYUX6ZVW7V2JMP7KYK3MSBY',
 	height: 3922560,
-	isEmbedded: false,
-	message: null,
-	recipient: null,
-	sender: 'TCBUIWCPGX5KS7YKGYUX6ZVW7V2JMP7KYK3MSBY',
-	signer: 'TCBUIWCPGX5KS7YKGYUX6ZVW7V2JMP7KYK3MSBY',
+	signature: '69A40A30A1F4208480CF88F9F78A2B872E203D4C62A14B2E639815DC9DCBE571CD7CA06F35EFC99A2C28EFA31B98C417A29B725B1CA1BF5E1D31C9EB39C5EC02',
+	size: 792,
 	timestamp: '2026-11-25 11:07:54',
-	type: 'AGGREGATE_COMPLETE',
-	value: []
+	toAddress: null,
+	transactionHash: '48392EC5F9ED8E7F40A946C5E5617654A8B3EC0014CE0C972FEBEB1C82E8118C',
+	transactionType: 'AGGREGATE_COMPLETE',
+	value: [
+		{
+			cosignatures: [
+				{
+					signature: 'F86A09B6A683B15F85BFE1D6C12E3E9D9F40BD411BE313730FC6EC13711DEDCCB6500E07C71BBCC309C994BC19D3BF93894D6EEEA91ABBC720880863A955E707',
+					signerPublicKey: 'EF68094FA454CCA9C0F3E445CDB3EC1652BF0E11FB947F34553F130775CAD4AA',
+					version: '0'
+				},
+				{
+					signature: 'BDD2F6518E667F07ABB4207628B2B8795895E0D0E8844F29FE998E1910D74C1CBED7E8B78464A6A3902EC1538B460EFF98306016615679C7AAED7D0A9275E30C',
+					signerPublicKey: '63EBB680E2BA99155C0173BB408E019AE9A5B457EA60F35B50A04D1B3784F836',
+					version: '0'
+				},
+				{
+					signature: '04334024B5C88ABD38AC1BB2E6B0A1EF7EEFE77CC529C37EB0CC720410DF11149B4DC9427C0CBAF4B90DB6A6545832040E0344FBA6EDAD4E443DF4095893730D',
+					signerPublicKey: 'CAA9871552B719417039F9807735A5F44F5562B74832E36AC19E4A02FB68EDF7',
+					version: '0'
+				},
+				{
+					signature: 'E46AA62904C12650CF3A30157AC4FE9DA0A6B619906F1A847421A8B41E0E84DC886D757BC5B55D4FA75031F59521959D0E679C4C971F393AB14F38F189FDA209',
+					signerPublicKey: '3D783A6FBF461960192C7F6B9056EDF29965B0526A7A5FFED5977F8C4A49BE22',
+					version: '0'
+				}
+			],
+			transactionsHash: '9BE3B434AB71A6A53E6CF41CB603354DD2BC3BBD5CD9CA8371FE018BE462F247'
+		}
+	],
+	version: 3
 };
 
 export const mosaicDefinitionConfirmedListItemResponse = {
-	aggregateHash: null,
-	amount: 0,
-	embeddedIndex: null,
+	deadline: '2026-11-25 04:53:09',
+	embeddedTransactions: null,
 	fee: 0.015,
-	group: 'confirmed',
-	hash: '9D70BEEDEAD9BE028F51CF279E509E5180D41858E1DE98CA466E5CD131B686A8',
+	fromAddress: 'TB4VO2VMNCLN7EJQB26XG55GPDKR27DHWIHD7QY',
 	height: 3921571,
-	isEmbedded: false,
-	message: null,
-	recipient: null,
-	sender: 'TB4VO2VMNCLN7EJQB26XG55GPDKR27DHWIHD7QY',
-	signer: 'TB4VO2VMNCLN7EJQB26XG55GPDKR27DHWIHD7QY',
+	signature: '42C6B91B4A914D836D31FA29242E4C28A55D3092CE24469D9BE80D9B708ED7AEA97EA8D4963F7E033F2BD2B85C9E0D3927BC028403A9ED17F831E7510B54CD0A',
+	size: 150,
 	timestamp: '2026-11-25 02:53:23',
-	type: 'MOSAIC_DEFINITION',
+	toAddress: null,
+	transactionHash: '9D70BEEDEAD9BE028F51CF279E509E5180D41858E1DE98CA466E5CD131B686A8',
+	transactionType: 'MOSAIC_DEFINITION',
 	value: [
 		{
-			amount: 0,
+			divisibility: 0,
+			duration: '0',
+			flags: 11,
 			id: '406FE5941F06BCBE',
-			name: '406FE5941F06BCBE'
+			nonce: 15243112
 		}
-	]
+	],
+	version: 1
 };
 
 export const hashLockConfirmedListItemResponse = {
-	aggregateHash: null,
-	amount: 0,
-	embeddedIndex: null,
+	deadline: '2026-11-24 15:30:02',
+	embeddedTransactions: null,
 	fee: 0.0276,
-	group: 'confirmed',
-	hash: '6D2A21E0D436A84F3374A4E6D4ADC4879B5FAF0E480ABBC5EBBA3604EC1B9C6D',
+	fromAddress: 'TB3QU2P6QYN3BQVTIBK5BKPLLXKNDNO4RLQ7C3Q',
 	height: 3919965,
-	isEmbedded: false,
-	message: null,
-	recipient: null,
-	sender: 'TB3QU2P6QYN3BQVTIBK5BKPLLXKNDNO4RLQ7C3Q',
-	signer: 'TB3QU2P6QYN3BQVTIBK5BKPLLXKNDNO4RLQ7C3Q',
+	signature: 'F93F567A9D49168EC9F2C4E7540B42079C1AD6122A8CC534638B01D6B511E33F2917B650E27292032120E815C793957E69F3B293EFA60E24930EF24D4392BC02',
+	size: 184,
 	timestamp: '2026-11-24 13:31:17',
-	type: 'HASH_LOCK',
+	toAddress: null,
+	transactionHash: '6D2A21E0D436A84F3374A4E6D4ADC4879B5FAF0E480ABBC5EBBA3604EC1B9C6D',
+	transactionType: 'HASH_LOCK',
 	value: [
 		{
-			amount: 10,
-			id: '72C0212E67A08BCE',
-			name: 'symbol.xym'
+			amount: '10000000',
+			duration: '480',
+			hash: 'A3007DC5119C73CBB55B92002C8B0A7E621ED31A131B9EDFDE89AA93A4C21DCF',
+			mosaicId: '72C0212E67A08BCE'
 		}
-	]
+	],
+	version: 1
 };
 
 export const transferConfirmedListItemResponse = {
-	aggregateHash: null,
-	amount: 20.601464,
-	embeddedIndex: null,
+	deadline: '2026-11-22 04:59:24',
+	embeddedTransactions: null,
 	fee: 0.49987,
-	group: 'confirmed',
-	hash: '4BE56A3185E7748434C33D96F54EB0B1867FA5365797B32038D96CE2D065FB86',
+	fromAddress: 'TC7BU3AHNSU7YMFRBLHT4RKSMIZJSV7PICZEKTA',
 	height: 3912970,
-	isEmbedded: false,
-	message: {
-		text: 'Refund-2',
-		type: 'plain'
-	},
-	recipient: 'TDLFTRT76CQ4PWO4CQGEGC3ML2MZQ7TN2H6EVTI',
-	sender: 'TC7BU3AHNSU7YMFRBLHT4RKSMIZJSV7PICZEKTA',
-	signer: 'TC7BU3AHNSU7YMFRBLHT4RKSMIZJSV7PICZEKTA',
+	signature: '75014F7352D8898D032FE5AF6088C454BE320C632520830AA15FC7330AF0B8921723195F32FCF110632B12810CBDE61A6C7314A0F113DBB620CA8A171CD4C200',
+	size: 185,
 	timestamp: '2026-11-22 03:10:54',
-	type: 'TRANSFER',
+	toAddress: 'TDLFTRT76CQ4PWO4CQGEGC3ML2MZQ7TN2H6EVTI',
+	transactionHash: '4BE56A3185E7748434C33D96F54EB0B1867FA5365797B32038D96CE2D065FB86',
+	transactionType: 'TRANSFER',
 	value: [
+		{
+			message: {
+				payload: '526566756E642D32',
+				type: 0
+			}
+		},
 		{
 			amount: 20.601464,
 			id: '72C0212E67A08BCE',
 			name: 'symbol.xym'
 		}
-	]
+	],
+	version: 1
 };
 
 export const transactionListConfirmedResponse = [
-	embeddedTransferConfirmedListItemResponse,
-	embeddedMultisigAccountModificationConfirmedListItemResponse,
 	aggregateCompleteConfirmedListItemResponse,
 	mosaicDefinitionConfirmedListItemResponse,
 	hashLockConfirmedListItemResponse,
