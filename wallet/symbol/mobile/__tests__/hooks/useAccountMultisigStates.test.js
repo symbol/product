@@ -1,4 +1,4 @@
-import { useAccountMultisigStates } from '@/app/screens/account/hooks/useAccountMultisigStates';
+import { useAccountMultisigStates } from '@/app/hooks/useAccountMultisigStates';
 import { AccountFixtureBuilder } from '__fixtures__/local/AccountFixtureBuilder';
 import { AccountInfoFixtureBuilder } from '__fixtures__/local/AccountInfoFixtureBuilder';
 import { NetworkPropertiesFixtureBuilder } from '__fixtures__/local/NetworkPropertiesFixtureBuilder';
