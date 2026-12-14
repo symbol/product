@@ -1,8 +1,6 @@
 import { CosignatoryList, CosignatureCounter } from './components';
 import { useCosignatureInput, useMultisigTransaction, useMultisigTransactionState } from './hooks';
 import { createCosignatoryInputAlertData } from './utils/cosignatory-input-alert';
-import { FeeSelector } from '../../components/FeeSelector';
-import { SymbolRouter } from '../../router/SymbolRouter';
 import {
 	AccountListItem,
 	Alert,
@@ -21,7 +19,9 @@ import {
 import { useStandardTransactionWorkflow } from '@/app/components/templates/TransactionScreenTemplate/hooks';
 import { useAsyncManager, useTransactionFees, useWalletController } from '@/app/hooks';
 import { $t } from '@/app/localization';
+import { Router } from '@/app/router/Router';
 import { generateAccount, validateAddress } from '@/app/utils';
+import { FeeSelector } from '@/brand/components/FeeSelector';
 import React, { useEffect, useMemo, useState } from 'react';
 
 /** @typedef {import('@/app/types/Network').ChainName} ChainName */
@@ -116,7 +116,7 @@ export const CreateMultisigAccount = props => {
 	// Handlers
 	const handleTransactionSendComplete = () => {
 		resetFlow();
-		SymbolRouter.goToHome();
+		Router.goToHome();
 	};
 
 	// Transaction Workflow
