@@ -20,6 +20,7 @@ from .puller_test_utils import (
 	NoOpRateLimiter,
 	SymbolPullerTestBase,
 	create_amount_statement_item,
+	create_chain_info,
 	create_complete_aggregate_pair,
 	create_multi_batch_block_pages,
 	create_node_block,
@@ -39,8 +40,8 @@ BATCH_EVENT_KEYS = {
 	'db_commit_count', 'db_commit_attempt_count', 'block_fetch_ms', 'transaction_fetch_ms', 'receipt_fetch_ms',
 	'resolution_fetch_ms', 'account_fetch_ms', 'namespace_fetch_ms', 'mosaic_fetch_ms', 'metadata_fetch_ms',
 	'hash_lock_fetch_ms', 'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms', 'account_restriction_fetch_ms',
-	'dirty_account_count', 'dirty_namespace_count', 'dirty_mosaic_count', 'dirty_metadata_count', 'dirty_hash_lock_count',
-	'dirty_secret_lock_count', 'dirty_mosaic_restriction_count', 'dirty_account_restriction_count',
+	'observation_fetch_ms', 'dirty_account_count', 'dirty_namespace_count', 'dirty_mosaic_count', 'dirty_metadata_count',
+	'dirty_hash_lock_count', 'dirty_secret_lock_count', 'dirty_mosaic_restriction_count', 'dirty_account_restriction_count',
 	'block_transaction_receipt_write_ms', 'account_multisig_write_ms', 'current_state_write_ms', 'db_write_total_ms', 'db_commit_ms',
 	'http_get_attempts_by_category', 'http_post_attempts_by_category'
 }
@@ -51,16 +52,16 @@ WORKFLOW_EVENT_KEYS = {
 	'rate_limit_wait_ms', 'db_commit_count', 'db_commit_attempt_count', 'block_fetch_ms', 'transaction_fetch_ms',
 	'receipt_fetch_ms', 'resolution_fetch_ms', 'account_fetch_ms', 'namespace_fetch_ms', 'mosaic_fetch_ms',
 	'metadata_fetch_ms', 'hash_lock_fetch_ms', 'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms', 'account_restriction_fetch_ms',
-	'dirty_account_count', 'dirty_namespace_count', 'dirty_mosaic_count', 'dirty_metadata_count', 'dirty_hash_lock_count',
-	'dirty_secret_lock_count', 'dirty_mosaic_restriction_count', 'dirty_account_restriction_count',
+	'observation_fetch_ms', 'dirty_account_count', 'dirty_namespace_count', 'dirty_mosaic_count', 'dirty_metadata_count',
+	'dirty_hash_lock_count', 'dirty_secret_lock_count', 'dirty_mosaic_restriction_count', 'dirty_account_restriction_count',
 	'block_transaction_receipt_write_ms', 'account_multisig_write_ms', 'current_state_write_ms',
 	'db_write_total_ms', 'db_commit_ms', 'http_get_attempts_by_category', 'http_post_attempts_by_category'
 }
 TIMING_FIELDS = {
 	'elapsed_ms', 'block_fetch_ms', 'transaction_fetch_ms', 'receipt_fetch_ms', 'resolution_fetch_ms',
 	'account_fetch_ms', 'namespace_fetch_ms', 'mosaic_fetch_ms', 'metadata_fetch_ms', 'hash_lock_fetch_ms',
-	'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms', 'account_restriction_fetch_ms', 'block_transaction_receipt_write_ms',
-	'account_multisig_write_ms', 'current_state_write_ms', 'db_write_total_ms', 'db_commit_ms'
+	'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms', 'account_restriction_fetch_ms', 'observation_fetch_ms',
+	'block_transaction_receipt_write_ms', 'account_multisig_write_ms', 'current_state_write_ms', 'db_write_total_ms', 'db_commit_ms'
 }
 
 
@@ -316,10 +317,10 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 			'block_count': 1,
 			'transaction_count': 0,
 			'receipt_count': 0,
-			'http_attempt_count': 5,
-			'http_success_count': 4,
+			'http_attempt_count': 6,
+			'http_success_count': 5,
 			'http_retry_count': 0,
-			'http_get_attempt_count': 4,
+			'http_get_attempt_count': 5,
 			'http_post_attempt_count': 1,
 			'rate_limit_wait_ms': 0,
 			'db_commit_count': 8,
@@ -333,7 +334,7 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 			'dirty_mosaic_restriction_count': 0,
 			'dirty_account_restriction_count': 0,
 			'http_get_attempts_by_category': self._expected_http_categories(
-				block=1, confirmed_transaction=1, transaction_statement=1, account_multisig=1),
+				block=1, confirmed_transaction=1, transaction_statement=1, account_multisig=1, chain_or_network=1),
 			'http_post_attempts_by_category': self._expected_http_categories(account_batch=1),
 		}, self._without_timing_fields(batch_event))
 		self.assertEqual({
@@ -348,10 +349,10 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 			'block_count': 1,
 			'transaction_count': 0,
 			'receipt_count': 0,
-			'http_attempt_count': 8,
-			'http_success_count': 7,
+			'http_attempt_count': 9,
+			'http_success_count': 8,
 			'http_retry_count': 0,
-			'http_get_attempt_count': 7,
+			'http_get_attempt_count': 8,
 			'http_post_attempt_count': 1,
 			'rate_limit_wait_ms': 0,
 			'db_commit_count': 10,
@@ -366,7 +367,7 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 			'dirty_account_restriction_count': 0,
 			'http_get_attempts_by_category': self._expected_http_categories(
 				block=1, confirmed_transaction=1, transaction_statement=1, account_multisig=1,
-				mosaic_batch=1, chain_or_network=2),
+				mosaic_batch=1, chain_or_network=3),
 			'http_post_attempts_by_category': self._expected_http_categories(account_batch=1),
 		}, self._without_timing_fields(workflow_event))
 
@@ -435,11 +436,11 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 		batch_event = self._run_sync(connector)[0]
 
 		# Assert:
-		self.assertEqual(6, batch_event['http_attempt_count'])
-		self.assertEqual(5, batch_event['http_get_attempt_count'])
+		self.assertEqual(7, batch_event['http_attempt_count'])
+		self.assertEqual(6, batch_event['http_get_attempt_count'])
 		self.assertEqual(1, batch_event['http_post_attempt_count'])
 		self.assertEqual(1, batch_event['http_retry_count'])
-		self.assertEqual(4, batch_event['http_success_count'])
+		self.assertEqual(5, batch_event['http_success_count'])
 		self.assertEqual(2, batch_event['http_get_attempts_by_category']['confirmed_transaction'])
 		self.assertEqual(0, batch_event['rate_limit_wait_ms'])
 
@@ -465,8 +466,8 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 		self.assertEqual(
 			sum(event['db_commit_count'] for event in batch_events),
 			workflow_event['db_commit_count'] - 2)
-		self.assertEqual(22, workflow_event['http_attempt_count'])
-		self.assertEqual(2016, workflow_event['db_commit_count'])
+		self.assertEqual(24, workflow_event['http_attempt_count'])
+		self.assertEqual(2017, workflow_event['db_commit_count'])
 		self.assertIsNone(workflow_event['failed_phase'])
 
 	def test_sync_block_headers_attributes_adaptive_prefetch_metrics_to_first_range(self):
@@ -607,17 +608,38 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 
 		# Assert:
 		batch_event, workflow_event = events
-		self.assertEqual(5, batch_event['http_attempt_count'])
-		self.assertEqual(4, batch_event['http_success_count'])
+		self.assertEqual(6, batch_event['http_attempt_count'])
+		self.assertEqual(5, batch_event['http_success_count'])
 		self.assertEqual(0, batch_event['http_retry_count'])
-		self.assertEqual(4, batch_event['http_get_attempt_count'])
+		self.assertEqual(5, batch_event['http_get_attempt_count'])
 		self.assertEqual(1, batch_event['http_post_attempt_count'])
-		self.assertEqual(9, workflow_event['http_attempt_count'])
-		self.assertEqual(7, workflow_event['http_success_count'])
+		self.assertEqual(10, workflow_event['http_attempt_count'])
+		self.assertEqual(8, workflow_event['http_success_count'])
 		self.assertEqual(1, workflow_event['http_retry_count'])
-		self.assertEqual(8, workflow_event['http_get_attempt_count'])
+		self.assertEqual(9, workflow_event['http_get_attempt_count'])
 		self.assertEqual(1, workflow_event['http_post_attempt_count'])
-		self.assertEqual(3, workflow_event['http_get_attempts_by_category']['chain_or_network'])
+		self.assertEqual(1, batch_event['http_get_attempts_by_category']['chain_or_network'])
+		self.assertEqual(4, workflow_event['http_get_attempts_by_category']['chain_or_network'])
+
+	def test_sync_block_headers_reports_failed_observation_fetch_phase(self):
+		# Arrange:
+		expected_exception = ValueError('Observation chain info fetch failed')
+		connector = FakeConnector(
+			1, {0: [create_node_block(1)]}, chain_info_responses=[create_chain_info(), expected_exception])
+		logger = RecordingLogger()
+		before_state = self._fetch_complete_batch_state()
+
+		# Act:
+		with self.assertRaisesRegex(ValueError, '^Observation chain info fetch failed$') as exception_context:
+			self._run_sync(connector, logger)
+
+		# Assert:
+		self.assertIs(expected_exception, exception_context.exception)
+		self.assertEqual(before_state, self._fetch_complete_batch_state())
+		self.assertEqual([
+			('symbol_sync_batch_failed', 'observation_fetch'),
+			('symbol_sync_failed', 'observation_fetch')
+		], [(event['event'], event['failed_phase']) for event in logger.events])
 
 	def test_sync_block_headers_counts_batch_external_rate_limit_wait_only_in_workflow(self):
 		# Arrange:
@@ -628,9 +650,9 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 		batch_event, workflow_event = self._run_sync(connector, rate_limiter=rate_limiter)[:2]
 
 		# Assert:
-		self.assertEqual(8, rate_limiter.call_count)
-		self.assertEqual(1250, batch_event['rate_limit_wait_ms'])
-		self.assertEqual(1875, workflow_event['rate_limit_wait_ms'])
+		self.assertEqual(9, rate_limiter.call_count)
+		self.assertEqual(1500, batch_event['rate_limit_wait_ms'])
+		self.assertEqual(2125, workflow_event['rate_limit_wait_ms'])
 		self.assertEqual(625, workflow_event['rate_limit_wait_ms'] - batch_event['rate_limit_wait_ms'])
 		self.assertEqual(0, batch_event['http_retry_count'])
 
@@ -853,7 +875,8 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 			'hash_lock_fetch_ms': 1,
 			'secret_lock_fetch_ms': 1,
 			'mosaic_restriction_fetch_ms': 1,
-			'account_restriction_fetch_ms': 1
+			'account_restriction_fetch_ms': 1,
+			'observation_fetch_ms': 1
 		}
 		expected_workflow_fetch_times = {
 			'block_fetch_ms': 1,
@@ -867,16 +890,17 @@ class SymbolPullerPerformanceTest(SymbolPullerTestBase):
 			'hash_lock_fetch_ms': 1,
 			'secret_lock_fetch_ms': 1,
 			'mosaic_restriction_fetch_ms': 1,
-			'account_restriction_fetch_ms': 1
+			'account_restriction_fetch_ms': 1,
+			'observation_fetch_ms': 1
 		}
 		self.assertEqual(expected_batch_fetch_times, {field: batch_event[field] for field in (
 			'block_fetch_ms', 'transaction_fetch_ms', 'receipt_fetch_ms', 'resolution_fetch_ms', 'account_fetch_ms',
 			'namespace_fetch_ms', 'mosaic_fetch_ms', 'metadata_fetch_ms', 'hash_lock_fetch_ms',
-			'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms', 'account_restriction_fetch_ms')})
+			'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms', 'account_restriction_fetch_ms', 'observation_fetch_ms')})
 		self.assertEqual(expected_workflow_fetch_times, {field: workflow_event[field] for field in (
 			'block_fetch_ms', 'transaction_fetch_ms', 'receipt_fetch_ms', 'resolution_fetch_ms', 'account_fetch_ms',
 			'namespace_fetch_ms', 'mosaic_fetch_ms', 'metadata_fetch_ms', 'hash_lock_fetch_ms',
-			'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms', 'account_restriction_fetch_ms')})
+			'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms', 'account_restriction_fetch_ms', 'observation_fetch_ms')})
 		self.assertEqual(8, batch_event['db_commit_ms'])
 		self.assertEqual(8, batch_event['db_commit_count'])
 		self.assertEqual(10, workflow_event['db_commit_ms'])

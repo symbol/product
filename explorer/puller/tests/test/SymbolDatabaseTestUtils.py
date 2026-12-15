@@ -29,6 +29,16 @@ def fetch_full_block_state(database):
 	]
 
 
+def fetch_sync_observations(database):
+	"""Returns each persisted batch's observed chain and finalized heights in batch order."""
+
+	with database.connection.cursor() as cursor:
+		cursor.execute(
+			'SELECT persisted_height, observed_chain_height, observed_finalized_height '
+			'FROM symbol_sync_observations ORDER BY persisted_height')
+		return cursor.fetchall()
+
+
 def normalize_sync_state(sync_state):
 	"""Returns a sync-state copy with PostgreSQL bytea hashes normalized to bytes."""
 	return {

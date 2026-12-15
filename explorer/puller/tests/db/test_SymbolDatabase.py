@@ -34,7 +34,7 @@ from tests.test.SymbolAccountRestrictionTestUtils import (
 	create_expected_restriction_row,
 	fetch_account_restriction_rows
 )
-from tests.test.SymbolDatabaseTestUtils import fetch_full_block_state, fetch_normalized_sync_state
+from tests.test.SymbolDatabaseTestUtils import fetch_full_block_state, fetch_normalized_sync_state, fetch_sync_observations
 from tests.test.SymbolMetadataTestUtils import (
 	SCOPED_METADATA_KEY,
 	SOURCE_ADDRESS,
@@ -2332,6 +2332,7 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 			'symbol_nodes',
 			'symbol_receipts',
 			'symbol_secret_locks',
+			'symbol_sync_observations',
 			'symbol_sync_state',
 			'symbol_transaction_addresses',
 			'symbol_transaction_mosaics',
@@ -3479,6 +3480,156 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 		self.assertEqual('symbol_sync_state_status', status_type)
 		self.assertIsNone(status_default)
 
+	def test_create_tables_creates_exact_sync_observation_columns_types_and_nullability(self):
+		# Arrange:
+		database = self._create_uninitialized_database()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		with database.connection.cursor() as cursor:
+			cursor.execute(
+				'''
+				SELECT column_name, data_type, is_nullable
+				FROM information_schema.columns
+				WHERE table_schema = 'public' AND table_name = 'symbol_sync_observations'
+				ORDER BY ordinal_position
+				''')
+			self.assertEqual([
+				('persisted_height', 'bigint', 'NO'),
+				('observed_chain_height', 'bigint', 'NO'),
+				('observed_finalized_height', 'bigint', 'NO')
+			], cursor.fetchall())
+
+	def test_create_tables_defines_sync_observation_primary_key_on_persisted_height(self):
+		# Arrange:
+		database = self._create_uninitialized_database()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		with database.connection.cursor() as cursor:
+			cursor.execute(
+				'''
+				SELECT pg_get_constraintdef(oid) FROM pg_constraint
+				WHERE conrelid = 'public.symbol_sync_observations'::regclass AND contype = 'p'
+				''')
+			self.assertEqual([('PRIMARY KEY (persisted_height)',)], cursor.fetchall())
+
+	def test_record_sync_observation_inserts_observed_heights(self):
+		# Arrange:
+		database = self._create_database()
+
+		# Act:
+		database.record_sync_observation(100, 110, 90)
+
+		# Assert:
+		with SymbolDatabase(self.db_config) as reader:
+			self.assertEqual([(100, 110, 90)], fetch_sync_observations(reader))
+
+	def _assert_record_sync_observation_merges_conflict(self, existing_observation, new_observation, expected_observation):
+		# Arrange:
+		database = self._create_database()
+		database.record_sync_observation(*existing_observation)
+
+		# Act:
+		database.record_sync_observation(*new_observation)
+
+		# Assert:
+		self.assertEqual([expected_observation], fetch_sync_observations(database))
+
+	def test_record_sync_observation_keeps_earlier_finality_when_chain_height_increases(self):
+		self._assert_record_sync_observation_merges_conflict((100, 110, 90), (100, 112, 92), (100, 112, 90))
+
+	def test_record_sync_observation_keeps_higher_chain_height_when_finality_decreases(self):
+		self._assert_record_sync_observation_merges_conflict((100, 112, 92), (100, 110, 90), (100, 112, 90))
+
+	def _assert_rollback_refresh_floor(self, observations, expected_floor):
+		# Arrange:
+		database = self._create_database()
+		for observation in observations:
+			database.record_sync_observation(*observation)
+
+		# Act:
+		floor = database.get_rollback_refresh_floor(105)
+
+		# Assert:
+		self.assertEqual(expected_floor, floor)
+
+	def test_get_rollback_refresh_floor_returns_fork_height_when_observations_are_empty(self):
+		self._assert_rollback_refresh_floor([], 105)
+
+	def test_get_rollback_refresh_floor_returns_minimum_qualifying_persisted_height(self):
+		self._assert_rollback_refresh_floor([(103, 111, 104), (100, 105, 104), (102, 110, 104)], 100)
+
+	def test_get_rollback_refresh_floor_ignores_observation_with_chain_height_below_fork(self):
+		self._assert_rollback_refresh_floor([(100, 104, 103), (101, 106, 103)], 101)
+
+	def test_get_rollback_refresh_floor_ignores_observation_with_finalized_height_at_fork(self):
+		self._assert_rollback_refresh_floor([(100, 110, 105), (101, 110, 104)], 101)
+
+	def test_get_rollback_refresh_floor_ignores_observation_with_finalized_height_above_fork(self):
+		self._assert_rollback_refresh_floor([(100, 110, 106), (101, 110, 104)], 101)
+
+	def test_get_rollback_refresh_floor_returns_fork_height_when_persisted_height_equals_fork(self):
+		self._assert_rollback_refresh_floor([(105, 110, 104)], 105)
+
+	def test_get_rollback_refresh_floor_returns_fork_height_when_persisted_height_is_above_fork(self):
+		self._assert_rollback_refresh_floor([(106, 110, 104)], 105)
+
+	def test_delete_blocks_from_height_deletes_sync_observations_at_or_above_fork(self):
+		# Arrange:
+		database = self._create_database()
+		database.record_sync_observation(104, 110, 100)
+		database.record_sync_observation(105, 110, 100)
+		database.record_sync_observation(106, 110, 100)
+
+		# Act:
+		database.delete_blocks_from_height(105)
+
+		# Assert:
+		self.assertEqual([(104, 110, 100)], fetch_sync_observations(database))
+
+	def test_repair_rollback_from_height_deletes_sync_observations_at_or_above_fork_without_replacement(self):
+		# Arrange:
+		database = self._create_database()
+		database.record_sync_observation(104, 110, 100)
+		database.record_sync_observation(105, 110, 100)
+		database.record_sync_observation(106, 110, 100)
+		sync_state = _create_sync_state(status='repairing', chain_height=110, finalized_height=100, last_synced_height=104)
+
+		# Act:
+		database.repair_rollback_from_height(105, sync_state, RollbackRefreshEntries(), observation=None)
+
+		# Assert:
+		self.assertEqual([(104, 110, 100)], fetch_sync_observations(database))
+
+	def test_repair_rollback_from_height_inserts_sync_observation_when_provided(self):
+		# Arrange:
+		database = self._create_database()
+		sync_state = _create_sync_state(status='repairing', chain_height=110, finalized_height=100, last_synced_height=104)
+
+		# Act:
+		database.repair_rollback_from_height(105, sync_state, RollbackRefreshEntries(), observation=(104, 110, 100))
+
+		# Assert:
+		with SymbolDatabase(self.db_config) as reader:
+			self.assertEqual([(104, 110, 100)], fetch_sync_observations(reader))
+
+	def test_repair_rollback_from_height_merges_sync_observation_at_surviving_height(self):
+		# Arrange:
+		database = self._create_database()
+		database.record_sync_observation(104, 109, 99)
+		sync_state = _create_sync_state(status='repairing', chain_height=110, finalized_height=100, last_synced_height=104)
+
+		# Act:
+		database.repair_rollback_from_height(105, sync_state, RollbackRefreshEntries(), observation=(104, 110, 100))
+
+		# Assert:
+		self.assertEqual([(104, 110, 99)], fetch_sync_observations(database))
+
 	def test_create_tables_creates_enum_types(self):
 		# Arrange:
 		database = self._create_uninitialized_database()
@@ -4574,54 +4725,80 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 		self.assertEqual(bytes(b'new-checkpoint'), bytes(result['last_synced_block_hash']))
 		self.assertIsNone(result['dirty_state_from_height'])
 
-	def test_checkpoint_sync_state_rolls_back_watermark_and_marker_when_commit_fails(self):
+	def test_checkpoint_sync_state_prunes_observations_at_or_below_finalized_height(self):
+		# Arrange:
+		database = self._create_database()
+		database.record_sync_observation(99, 104, 95)
+		database.record_sync_observation(100, 105, 95)
+		database.record_sync_observation(101, 106, 95)
+		sync_state = _create_sync_state(chain_height=107, finalized_height=105, last_synced_height=106)
+
+		# Act:
+		database.checkpoint_sync_state(sync_state)
+
+		# Assert:
+		self.assertEqual([(101, 106, 95)], fetch_sync_observations(database))
+
+	def test_checkpoint_sync_state_preserves_observations_when_finalized_height_is_none(self):
+		# Arrange:
+		database = self._create_database()
+		database.record_sync_observation(99, 104, 0)
+		database.record_sync_observation(100, 106, 0)
+		sync_state = _create_sync_state(
+			chain_height=106,
+			finalized_height=None,
+			finalized_hash=None,
+			finalized_epoch=None,
+			finalized_point=None,
+			last_synced_height=105)
+
+		# Act:
+		database.checkpoint_sync_state(sync_state)
+
+		# Assert:
+		self.assertEqual([(99, 104, 0), (100, 106, 0)], fetch_sync_observations(database))
+
+	def test_checkpoint_sync_state_rolls_back_watermark_marker_and_observations_when_commit_fails(self):
 		# Arrange:
 		database = self._create_database()
 		database.upsert_sync_state(_create_sync_state(
+			chain_height=4,
+			finalized_height=1,
 			last_synced_height=1,
 			last_synced_block_hash=b'old-checkpoint',
 			dirty_state_from_height=2))
-		previous_sync_state = database.get_sync_state()
+		database.record_sync_observation(1, 2, 1)
+		database.record_sync_observation(2, 3, 1)
+		database.record_sync_observation(3, 4, 1)
+		previous_sync_state = fetch_normalized_sync_state(database)
+		checkpoint_state = _create_sync_state(
+			chain_height=4,
+			finalized_height=3,
+			finalized_hash=b'finalized-checkpoint',
+			last_synced_height=3,
+			last_synced_block_hash=b'new-checkpoint',
+			dirty_state_from_height=None)
 		original_connection = database.connection
 		database.connection = FailingCommitConnection(original_connection)
 
 		# Act:
 		try:
-			with self.assertRaisesRegex(RuntimeError, 'commit failed'):
-				database.checkpoint_sync_state(_create_sync_state(
-					last_synced_height=3,
-					last_synced_block_hash=b'new-checkpoint',
-					dirty_state_from_height=None))
+			with self.assertRaisesRegex(RuntimeError, '^commit failed$'):
+				database.checkpoint_sync_state(checkpoint_state)
 		finally:
 			database.connection = original_connection
 
 		# Assert:
-		# Without production rollback, this read sees the uncommitted replacement state and the snapshot assertion fails.
-		result = database.get_sync_state()
-		self.assertEqual(previous_sync_state, result)
+		# Read through the restored connection so uncommitted writes would be visible if rollback did not run.
+		self.assertEqual(previous_sync_state, fetch_normalized_sync_state(database))
+		self.assertEqual([(1, 2, 1), (2, 3, 1), (3, 4, 1)], fetch_sync_observations(database))
 
 		# Act:
-		database.checkpoint_sync_state(_create_sync_state(
-			chain_height=4,
-			finalized_height=3,
-			finalized_hash=b'finalized-checkpoint',
-			last_synced_height=3,
-			last_synced_block_hash=b'new-checkpoint',
-			dirty_state_from_height=None))
+		database.checkpoint_sync_state(checkpoint_state)
 
 		# Assert:
-		result = database.get_sync_state()
-		result['finalized_hash'] = bytes(result['finalized_hash']) if result['finalized_hash'] is not None else None
-		result['last_synced_block_hash'] = (
-			bytes(result['last_synced_block_hash'])
-			if result['last_synced_block_hash'] is not None else None)
-		self.assertEqual(_create_sync_state(
-			chain_height=4,
-			finalized_height=3,
-			finalized_hash=b'finalized-checkpoint',
-			last_synced_height=3,
-			last_synced_block_hash=b'new-checkpoint',
-			dirty_state_from_height=None), result)
+		self.assertEqual(checkpoint_state, fetch_normalized_sync_state(database))
+		self.assertEqual([(3, 4, 1)], fetch_sync_observations(database))
 
 	def test_upsert_sync_state_rolls_back_invalid_status_and_keeps_connection_usable(self):
 		# Arrange:
@@ -7837,11 +8014,13 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 		# Assert:
 		self.assertEqual([kept_row], fetch_account_restriction_rows(database))
 
-	def test_repair_rollback_undoes_account_and_mosaic_restriction_and_lock_writes_when_commit_fails(self):
+	def test_repair_rollback_restores_observations_and_current_state_when_commit_fails(self):
 		# Arrange:
 		database = self._create_database()
 		database.upsert_blocks([_create_block(1), _create_block(2)])
 		database.upsert_sync_state(_create_sync_state(chain_height=2, finalized_height=1, last_synced_height=2))
+		database.record_sync_observation(1, 5, 1)
+		database.record_sync_observation(2, 6, 1)
 		shared_rules = [{'restrictionFlags': AccountRestrictionFlags.MOSAIC_ID.value, 'values': [RESTRICTION_MOSAIC_ID]}]
 		self._seed_account_restriction(database, LOCK_OWNER_2, restrictions=shared_rules)
 		self._seed_account_restriction(database, LOCK_OWNER, observed_height=2, restrictions=[{
@@ -7863,7 +8042,7 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 				''')
 
 		state_tables = (
-			'symbol_blocks', 'symbol_sync_state', 'symbol_account_restrictions', 'symbol_mosaic_restrictions',
+			'symbol_blocks', 'symbol_sync_state', 'symbol_sync_observations', 'symbol_account_restrictions', 'symbol_mosaic_restrictions',
 			'symbol_hash_locks', 'symbol_secret_locks'
 		)
 		before_state = self._fetch_table_state(database, state_tables)
@@ -7880,7 +8059,7 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 		with self.assertRaises(errors.lookup(errorcodes.UNIQUE_VIOLATION)) as error:
 			database.repair_rollback_from_height(
 				2, _create_sync_state(status='repairing', chain_height=2, finalized_height=1, last_synced_height=1),
-				refresh_entries)
+				refresh_entries, observation=(1, 7, 1))
 
 		# Assert:
 		self.assertEqual('test_account_restrictions_deferred_unique', error.exception.diag.constraint_name)

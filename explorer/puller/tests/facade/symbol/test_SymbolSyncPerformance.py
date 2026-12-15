@@ -142,6 +142,7 @@ class SymbolSyncPerformanceTest(TestCase):
 			'db_commit_count', 'db_commit_attempt_count', 'block_fetch_ms', 'transaction_fetch_ms', 'receipt_fetch_ms',
 			'resolution_fetch_ms', 'account_fetch_ms', 'namespace_fetch_ms', 'mosaic_fetch_ms', 'metadata_fetch_ms',
 			'hash_lock_fetch_ms', 'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms', 'account_restriction_fetch_ms',
+			'observation_fetch_ms',
 			'dirty_account_count', 'dirty_namespace_count', 'dirty_mosaic_count', 'dirty_metadata_count', 'dirty_hash_lock_count',
 			'dirty_secret_lock_count', 'dirty_mosaic_restriction_count', 'dirty_account_restriction_count',
 			'block_transaction_receipt_write_ms',

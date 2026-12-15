@@ -57,6 +57,7 @@ def drop_symbol_block_tables_if_present(database):
 	cursor.execute('DROP TABLE IF EXISTS symbol_accounts')
 	cursor.execute('DROP TABLE IF EXISTS symbol_account_refresh_state')
 	cursor.execute('DROP TABLE IF EXISTS symbol_blocks')
+	cursor.execute('DROP TABLE IF EXISTS symbol_sync_observations')
 	cursor.execute('DROP TABLE IF EXISTS symbol_sync_state')
 	cursor.execute('DROP SEQUENCE IF EXISTS symbol_transaction_list_sequence_seq')
 	cursor.execute('DROP TYPE IF EXISTS symbol_account_refresh_state_status')
