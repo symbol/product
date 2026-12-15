@@ -2442,6 +2442,7 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 
 		try:
 			self.symbol_db.begin_account_refresh(refresh_run_id, started_at)
+			provisional_total_importance = self.symbol_db.get_last_successful_refresh_total_importance()
 			chain_info = await self.get_symbol_node('/chain/info')
 			snapshot_height = int(chain_info['height'])
 			native_mosaic_info = await self._get_native_mosaic_info()
@@ -2479,7 +2480,7 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 					})
 					account_search_order += 1
 
-				self.symbol_db.upsert_account_refresh_page(account_entries, page_number)
+				self.symbol_db.upsert_account_refresh_page(account_entries, page_number, provisional_total_importance)
 				if is_short_page:
 					break
 
