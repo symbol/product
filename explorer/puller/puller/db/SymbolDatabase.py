@@ -2494,7 +2494,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 		return cursor.fetchone()[0]
 
 	def upsert_receipts_for_height(self, height, receipts, block_reward):
-		"""Replaces receipts for a height and updates its block reward atomically."""
+		"""Atomically replaces receipts for a height and sets its block reward when it differs."""
 
 		with self._database_transaction() as cursor:
 			cursor.execute('DELETE FROM symbol_receipts WHERE height = %s', (height,))
@@ -2533,9 +2533,12 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 					)
 					''',
 					{**receipt, 'raw_payload': Json(receipt['raw_payload'])})
+
+			# The Puller writes the reward with the block row, so only update when the stored reward differs.
 			cursor.execute(
-				'UPDATE symbol_blocks SET block_reward = %s, updated_at = CURRENT_TIMESTAMP WHERE height = %s',
-				(block_reward, height))
+				'UPDATE symbol_blocks SET block_reward = %s, updated_at = CURRENT_TIMESTAMP '
+				'WHERE height = %s AND block_reward IS DISTINCT FROM %s',
+				(block_reward, height, block_reward))
 
 	@staticmethod
 	def _stale_mark_account_refresh_state_if_needed(cursor, fork_height):
@@ -2553,6 +2556,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 
 		with self._database_transaction() as cursor:
 			for block in blocks:
+				# A missing reward is stored as NULL because receipts have not been synced.
 				cursor.execute(
 					'''
 					INSERT INTO symbol_blocks (
@@ -2584,6 +2588,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 						harvesting_eligible_accounts_count,
 						total_voting_balance,
 						previous_importance_block_hash,
+						block_reward,
 						raw_payload,
 						updated_at
 					)
@@ -2616,6 +2621,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 						%(harvesting_eligible_accounts_count)s,
 						%(total_voting_balance)s,
 						%(previous_importance_block_hash)s,
+						%(block_reward)s,
 						%(raw_payload)s,
 						CURRENT_TIMESTAMP
 					)
@@ -2647,7 +2653,8 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 						harvesting_eligible_accounts_count = EXCLUDED.harvesting_eligible_accounts_count,
 						total_voting_balance = EXCLUDED.total_voting_balance,
 						previous_importance_block_hash = EXCLUDED.previous_importance_block_hash,
+						block_reward = EXCLUDED.block_reward,
 						raw_payload = EXCLUDED.raw_payload,
 						updated_at = CURRENT_TIMESTAMP
 					''',
-					block)
+					{**block, 'block_reward': block.get('block_reward')})
