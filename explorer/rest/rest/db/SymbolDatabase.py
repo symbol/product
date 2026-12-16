@@ -629,7 +629,8 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 				return [AccountHarvestRecord(*row) for row in cursor.fetchall()]
 
 	# Named snapshot and enrichment values keep transaction ownership explicit in one method.
-	def get_account_list(self, query, max_age_seconds, harvesting_active_window_days):  # pylint: disable=too-many-locals
+	def get_account_list(  # pylint: disable=too-many-locals
+		self, query, max_age_seconds, harvesting_active_window_days, verification_cache=None):
 		"""Gets a snapshot-backed Symbol account list and current display relations."""
 
 		if self.native_mosaic_info is None:
@@ -646,12 +647,12 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 				now = now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc)
 				run_id = self._assert_account_refresh_readable(refresh_state, max_age_seconds, now)
 				scope = self._account_list_scope(query)
-				# Validate the whole required scope even when the requested page is empty.
+				# Verify the whole required scope on a cache miss, even when the requested page is empty.
 				if scope is not None:
-					self._assert_account_list_ranks(cursor, run_id, scope)
+					self._verify_once(verification_cache, (run_id, scope), lambda: self._assert_account_list_ranks(cursor, run_id, scope))
 
 				if query.sort_field == AccountSortField.HEIGHT:
-					self._assert_account_list_height_population(cursor, run_id)
+					self._verify_once(verification_cache, (run_id, 'HEIGHT'), lambda: self._assert_account_list_height_population(cursor, run_id))
 
 				page_members = self._fetch_account_list_page(
 					cursor, run_id, query, AccountListPageContext(
@@ -770,6 +771,17 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 		return None
 
 	@staticmethod
+	def _verify_once(verification_cache, key, verify):
+		"""Runs a published-run check, remembering only checks that passed."""
+
+		# Published ranks and heights are immutable: Puller completes them before publishing the run in one transaction.
+		if verification_cache is None:
+			verify()
+			return
+
+		verification_cache.get_or_load(key, lambda: verify() or True)
+
+	@staticmethod
 	def _assert_account_list_height_population(cursor, run_id):
 		cursor.execute(
 			'''SELECT EXISTS (SELECT 1 FROM symbol_account_refresh_accounts
@@ -814,41 +826,70 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 	def _fetch_account_list_page(self, cursor, run_id, query, page_context):
 		cutoff = page_context.now - timedelta(days=page_context.harvesting_active_window_days)
 		cutoff = cutoff.replace(tzinfo=None) if cutoff.tzinfo is not None else cutoff
-		harvesting_expression = '''EXISTS (
-			SELECT 1 FROM symbol_blocks AS blocks
-			WHERE blocks.beneficiary_address = accounts.address
-			AND blocks.timestamp >= %s
-			AND blocks.height <= %s)'''
-		harvesting_filter = f' AND {harvesting_expression}' if query.is_harvesting else ''
 		harvesting_parameters = (cutoff, page_context.last_synced_height)
-		filter_parameters = harvesting_parameters if query.is_harvesting else ()
 
 		if query.sort_field == AccountSortField.BALANCE and query.mosaic_id and query.mosaic_id != self.native_mosaic_info.id:
-			query_text = f'''SELECT accounts.address, {harvesting_expression} AS is_harvesting_active
-				FROM symbol_account_refresh_mosaics AS mosaics
+			page_columns = 'mosaics.address, mosaics.amount'
+			source = '''FROM symbol_account_refresh_mosaics AS mosaics
 				JOIN symbol_account_refresh_accounts AS accounts
-					ON accounts.refresh_run_id = mosaics.refresh_run_id AND accounts.address = mosaics.address
-				WHERE mosaics.refresh_run_id = %s AND mosaics.mosaic_id = %s{harvesting_filter}
-				ORDER BY mosaics.amount DESC, mosaics.address ASC LIMIT %s OFFSET %s'''
-			parameters = (*harvesting_parameters, run_id, query.mosaic_id, *filter_parameters, query.limit, query.offset)
+					ON accounts.refresh_run_id = mosaics.refresh_run_id AND accounts.address = mosaics.address'''
+			predicate = 'mosaics.refresh_run_id = %s AND mosaics.mosaic_id = %s'
+			order_by = 'mosaics.amount DESC, mosaics.address ASC'
+			page_order_by = 'page.amount DESC, page.address ASC'
+			parameters = (run_id, query.mosaic_id)
 		elif query.sort_field == AccountSortField.HEIGHT:
-			query_text = f'''SELECT accounts.address, {harvesting_expression} AS is_harvesting_active
-				FROM symbol_account_refresh_accounts AS accounts
-				WHERE accounts.refresh_run_id = %s{harvesting_filter}
-				ORDER BY accounts.address_height DESC NULLS LAST, accounts.address ASC
-				LIMIT %s OFFSET %s'''
-			parameters = (*harvesting_parameters, run_id, *filter_parameters, query.limit, query.offset)
+			page_columns = 'accounts.address, accounts.address_height'
+			source = 'FROM symbol_account_refresh_accounts AS accounts'
+			predicate = 'accounts.refresh_run_id = %s'
+			order_by = 'accounts.address_height DESC NULLS LAST, accounts.address ASC'
+			page_order_by = 'page.address_height DESC NULLS LAST, page.address ASC'
+			parameters = (run_id,)
 		else:
 			scope = query.sort_field.value if query.sort_field != AccountSortField.BALANCE else f'BALANCE:{query.mosaic_id}'
-			query_text = f'''SELECT ranks.address, {harvesting_expression} AS is_harvesting_active
-				FROM symbol_account_list_ranks AS ranks
+			page_columns = 'ranks.address, ranks.rank'
+			source = '''FROM symbol_account_list_ranks AS ranks
 				JOIN symbol_account_refresh_accounts AS accounts
-					ON accounts.refresh_run_id = ranks.refresh_run_id AND accounts.address = ranks.address
-				WHERE ranks.refresh_run_id = %s AND ranks.rank_scope = %s{harvesting_filter}
-				ORDER BY ranks.rank LIMIT %s OFFSET %s'''
-			parameters = (*harvesting_parameters, run_id, scope, *filter_parameters, query.limit, query.offset)
+					ON accounts.refresh_run_id = ranks.refresh_run_id AND accounts.address = ranks.address'''
+			predicate = 'ranks.refresh_run_id = %s AND ranks.rank_scope = %s'
+			order_by = 'ranks.rank'
+			page_order_by = 'page.rank'
+			parameters = (run_id, scope)
 
-		cursor.execute(query_text, parameters)
+		if query.is_harvesting:
+			cursor.execute(
+				f'''SELECT accounts.address, TRUE AS is_harvesting_active
+				{source}
+				WHERE {predicate}
+					AND EXISTS (
+						SELECT 1 FROM symbol_blocks AS blocks
+						WHERE blocks.beneficiary_address = accounts.address
+							AND blocks.timestamp >= %s
+							AND blocks.height <= %s
+					)
+				ORDER BY {order_by}
+				LIMIT %s OFFSET %s''',
+				(*parameters, *harvesting_parameters, query.limit, query.offset))
+		else:
+			cursor.execute(
+				f'''SELECT page.address, harvest.is_active IS NOT NULL AS is_harvesting_active
+				FROM (
+					SELECT {page_columns}
+					{source}
+					WHERE {predicate}
+					ORDER BY {order_by}
+					LIMIT %s OFFSET %s
+				) AS page
+				LEFT JOIN LATERAL (
+					SELECT TRUE AS is_active
+					FROM symbol_blocks AS blocks
+					WHERE blocks.beneficiary_address = page.address
+						AND blocks.timestamp >= %s
+						AND blocks.height <= %s
+					LIMIT 1
+				) AS harvest ON TRUE
+				ORDER BY {page_order_by}''',
+				(*parameters, query.limit, query.offset, *harvesting_parameters))
+
 		return [(bytes(row[0]), bool(row[1])) for row in cursor.fetchall()]
 
 	@staticmethod
