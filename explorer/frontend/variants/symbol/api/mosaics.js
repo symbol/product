@@ -8,7 +8,6 @@ import {
 	makeRequest
 } from '@/app/utils/server';
 
-/** @typedef {import('../types/Mosaic').MosaicDetail} MosaicDetail */
 /** @typedef {import('../types/Mosaic').MosaicInfo} MosaicInfo */
 
 /**
@@ -33,12 +32,12 @@ export const fetchMosaicPage = async searchParams => {
 /**
  * Fetches the mosaic info.
  * @param {string} id - The mosaic ID or alias name.
- * @returns {Promise<MosaicDetail|null>} The mosaic detail, null when the ID or alias is invalid or not found.
+ * @returns {Promise<MosaicInfo|null>} The mosaic info, null when the ID or alias is invalid or not found.
  */
 export const fetchMosaicInfo = createTryFetchInfoFunction(async id => {
 	const mosaic = await makeRequest(createApiUrl(`mosaic/${id}`));
 
-	return mosaicDetailFromDTO(mosaic);
+	return mosaicInfoFromDTO(mosaic);
 });
 
 /**
@@ -46,33 +45,24 @@ export const fetchMosaicInfo = createTryFetchInfoFunction(async id => {
  * @param {object} data - Raw data from the response.
  * @returns {MosaicInfo} The mapped mosaic info.
  */
-export const mosaicInfoFromDTO = data => ({
-	id: data.id,
-	name: data.aliasNames[0] ?? data.id,
-	creator: data.creator,
-	divisibility: data.divisibility,
-	supply: data.totalSupply,
-	registrationHeight: data.mosaicRegisteredHeight,
-	registrationTimestamp: data.mosaicRegisteredTimestamp,
-	// Symbol expiry belongs to the mosaic itself.
-	namespaceExpirationHeight: data.mosaicExpirationHeight,
-	isUnlimitedDuration: data.unlimitedDuration,
-	isSupplyMutable: data.supplyMutable,
-	isTransferable: data.transferable,
-	isRestrictable: data.restrictable,
-	isRevokable: data.revokable
-});
-
-/**
- * Maps the mosaic detail from the DTO.
- * @param {object} data - Raw data from the response.
- * @returns {MosaicDetail} The mapped mosaic detail.
- */
-const mosaicDetailFromDTO = data => {
+export const mosaicInfoFromDTO = data => {
 	const namespaceName = data.aliasNames[0] ?? null;
 
 	return {
-		...mosaicInfoFromDTO(data),
+		id: data.id,
+		name: namespaceName ?? data.id,
+		creator: data.creator,
+		divisibility: data.divisibility,
+		supply: data.totalSupply,
+		registrationHeight: data.mosaicRegisteredHeight,
+		registrationTimestamp: data.mosaicRegisteredTimestamp,
+		// Symbol expiry belongs to the mosaic itself.
+		namespaceExpirationHeight: data.mosaicExpirationHeight,
+		isUnlimitedDuration: data.unlimitedDuration,
+		isSupplyMutable: data.supplyMutable,
+		isTransferable: data.transferable,
+		isRestrictable: data.restrictable,
+		isRevokable: data.revokable,
 		namespaceName,
 		rootNamespaceName: namespaceName && getRootNamespaceName(namespaceName),
 		// Symbol expiry is the mosaic's own, so the progress bar starts at the mosaic registration.
