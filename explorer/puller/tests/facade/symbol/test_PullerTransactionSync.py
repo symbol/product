@@ -1423,7 +1423,7 @@ class ObservationRecordingDatabase(DelegatingSymbolDatabase):
 
 
 class SymbolPullerObservationBatchTest(SymbolPullerTestBase):
-	def test_sync_block_headers_records_post_fetch_chain_and_raw_run_start_finality(self):
+	def test_sync_block_headers_records_batch_range_post_fetch_chain_and_run_start_finality(self):
 		# Arrange: The raw finalized height, capped checkpoint, and later finalized height all differ.
 		connector = FakeConnector(
 			4,
@@ -1436,7 +1436,7 @@ class SymbolPullerObservationBatchTest(SymbolPullerTestBase):
 		# Assert:
 		self.assertEqual([1, 2], blocks)
 		self.assertEqual(2, state['finalized_height'])
-		self.assertEqual([(2, 5, 3)], fetch_sync_observations(self.puller.symbol_db))
+		self.assertEqual([(2, 1, 5, 3)], fetch_sync_observations(self.puller.symbol_db))
 
 	def test_sync_block_headers_observes_chain_after_last_state_request_and_before_first_write(self):
 		# Arrange:
@@ -1530,7 +1530,7 @@ class SymbolPullerObservationBatchTest(SymbolPullerTestBase):
 		database = self.puller.symbol_db
 		seed = FakeConnector(4, {0: [create_node_block(1), create_node_block(2)]}, finalized_height=1)
 		self._sync_with_connector(seed, max_height=2)
-		database.record_sync_observation(1, 3, 0)
+		database.record_sync_observation(1, 1, 3, 0)
 		before_observations = fetch_sync_observations(database)
 		connector = FakeConnector(
 			5,
@@ -1542,10 +1542,10 @@ class SymbolPullerObservationBatchTest(SymbolPullerTestBase):
 		blocks, state = self._sync_with_connector(connector, max_height=3)
 
 		# Assert:
-		self.assertEqual([(1, 3, 0), (2, 4, 1)], before_observations)
+		self.assertEqual([(1, 1, 3, 0), (2, 1, 4, 1)], before_observations)
 		self.assertEqual([1, 2, 3], blocks)
 		self.assertEqual(3, state['finalized_height'])
-		self.assertEqual([(2, 4, 1), (3, 6, 4)], fetch_sync_observations(database))
+		self.assertEqual([(2, 1, 4, 1), (3, 3, 6, 4)], fetch_sync_observations(database))
 
 	def test_sync_block_headers_clamps_uint64_observation_heights_to_bigint(self):
 		# Arrange:
@@ -1564,7 +1564,7 @@ class SymbolPullerObservationBatchTest(SymbolPullerTestBase):
 		# Assert:
 		self.assertEqual([1], blocks)
 		self.assertEqual(1, state['finalized_height'])
-		self.assertEqual([(1, bigint_max, bigint_max)], fetch_sync_observations(self.puller.symbol_db))
+		self.assertEqual([(1, 1, bigint_max, bigint_max)], fetch_sync_observations(self.puller.symbol_db))
 
 
 class SymbolPullerTransactionAliasResolutionTest(SymbolPullerTestBase):

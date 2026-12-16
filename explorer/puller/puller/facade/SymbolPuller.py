@@ -1003,13 +1003,14 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 		return height
 
 	@staticmethod
-	def _create_sync_observation_if_ahead(persisted_height, observed_chain_height, observed_finalized_height):
+	def _create_sync_observation_if_ahead(persisted_height, refresh_from_height, observed_chain_height, observed_finalized_height):
 		if not persisted_height or observed_chain_height <= persisted_height:
 			return None
 
 		# Raw uint64 node heights can exceed bigint. Every possible fork height still fits in int.
 		return (
 			persisted_height,
+			refresh_from_height,
 			min(observed_chain_height, MAX_POSTGRES_BIGINT_VALUE),
 			min(observed_finalized_height, MAX_POSTGRES_BIGINT_VALUE))
 
@@ -1098,9 +1099,11 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 			except Exception as exception:  # pylint: disable=broad-exception-caught
 				raise self._rollback_error(sync_state, 'Unable to verify rollback namespace and mosaic state') from exception
 		try:
-			refresh_entries = await self._fetch_rollback_refresh_entries(height, observed_height)
+			refresh_from_height = self.symbol_db.get_rollback_refresh_floor(height)
+			refresh_entries = await self._fetch_rollback_refresh_entries(height, refresh_from_height, observed_height)
 			repair_chain_height = await self._get_observed_chain_height()
-			observation = self._create_sync_observation_if_ahead(observed_height, repair_chain_height, sync_state['finalized_height'] or 0)
+			observation = self._create_sync_observation_if_ahead(
+				observed_height, min(refresh_from_height, observed_height), repair_chain_height, sync_state['finalized_height'] or 0)
 			self.symbol_db.repair_rollback_from_height(height, {
 				**sync_state,
 				'status': 'repairing',
@@ -1112,9 +1115,8 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 			raise
 		return height
 
-	async def _fetch_rollback_refresh_entries(self, height, observed_height):  # pylint: disable=too-many-locals
+	async def _fetch_rollback_refresh_entries(self, height, refresh_from_height, observed_height):  # pylint: disable=too-many-locals
 		# Earlier batches may have read state from the fork. Only widen candidate selection, never surviving history or deletes.
-		refresh_from_height = self.symbol_db.get_rollback_refresh_floor(height)
 		account_addresses = self.symbol_db.get_rollback_account_addresses(refresh_from_height)
 		beneficiary_timestamps = self.symbol_db.get_rollback_beneficiary_timestamps(height, account_addresses)
 		dirty_addresses = {
@@ -1468,7 +1470,8 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 
 		with batch.measure('db_write_total_ms', 'db_write'):
 			self.symbol_db.mark_sync_write_intent(batch_rows[0]['height'])
-			observation = self._create_sync_observation_if_ahead(observed_height, observed_chain_height, node_finalized_height)
+			observation = self._create_sync_observation_if_ahead(
+				observed_height, batch_rows[0]['height'], observed_chain_height, node_finalized_height)
 			if observation is not None:
 				self.symbol_db.record_sync_observation(*observation)
 

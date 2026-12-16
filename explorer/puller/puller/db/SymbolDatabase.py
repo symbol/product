@@ -120,6 +120,7 @@ SYMBOL_SYNC_STATE_DEFINITIONS = [
 ]
 SYMBOL_SYNC_OBSERVATION_DEFINITIONS = [
 	'persisted_height bigint PRIMARY KEY',
+	'refresh_from_height bigint NOT NULL',
 	'observed_chain_height bigint NOT NULL',
 	'observed_finalized_height bigint NOT NULL'
 ]
@@ -800,32 +801,34 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 			if sync_state['finalized_height'] is not None:
 				cursor.execute('DELETE FROM symbol_sync_observations WHERE observed_chain_height <= %s', (sync_state['finalized_height'],))
 
-	def record_sync_observation(self, persisted_height, observed_chain_height, observed_finalized_height):
-		"""Records the widest range of unfinalized node state observed at a persisted height."""
+	def record_sync_observation(self, persisted_height, refresh_from_height, observed_chain_height, observed_finalized_height):
+		"""Records the local evidence floor and the range of unfinalized node state observed at a persisted height."""
 
 		with self._database_transaction() as cursor:
-			self._execute_record_sync_observation(cursor, persisted_height, observed_chain_height, observed_finalized_height)
+			self._execute_record_sync_observation(
+				cursor, persisted_height, refresh_from_height, observed_chain_height, observed_finalized_height)
 
 	@staticmethod
-	def _execute_record_sync_observation(cursor, persisted_height, observed_chain_height, observed_finalized_height):
+	def _execute_record_sync_observation(cursor, persisted_height, refresh_from_height, observed_chain_height, observed_finalized_height):
 		cursor.execute(
 			'''
-			INSERT INTO symbol_sync_observations (persisted_height, observed_chain_height, observed_finalized_height)
-			VALUES (%s, %s, %s)
+			INSERT INTO symbol_sync_observations (persisted_height, refresh_from_height, observed_chain_height, observed_finalized_height)
+			VALUES (%s, %s, %s, %s)
 			ON CONFLICT (persisted_height) DO UPDATE SET
+				refresh_from_height = LEAST(symbol_sync_observations.refresh_from_height, EXCLUDED.refresh_from_height),
 				observed_chain_height = GREATEST(symbol_sync_observations.observed_chain_height, EXCLUDED.observed_chain_height),
 				observed_finalized_height = LEAST(symbol_sync_observations.observed_finalized_height, EXCLUDED.observed_finalized_height)
 			''',
-			(persisted_height, observed_chain_height, observed_finalized_height))
+			(persisted_height, refresh_from_height, observed_chain_height, observed_finalized_height))
 
 	def get_rollback_refresh_floor(self, fork_height):
-		"""Gets the earliest batch that could have observed unfinalized state at the fork."""
+		"""Gets the earliest local evidence height of any key fetched while the node was at or above the fork."""
 
 		with self._database_transaction() as cursor:
 			cursor.execute(
 				'''
-				SELECT MIN(persisted_height) FROM symbol_sync_observations
-				WHERE persisted_height < %s AND observed_chain_height >= %s AND observed_finalized_height < %s
+				SELECT MIN(refresh_from_height) FROM symbol_sync_observations
+				WHERE refresh_from_height < %s AND observed_chain_height >= %s AND observed_finalized_height < %s
 				''',
 				(fork_height, fork_height, fork_height))
 			floor = cursor.fetchone()[0]

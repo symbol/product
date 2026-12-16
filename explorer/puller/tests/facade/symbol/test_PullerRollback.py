@@ -44,6 +44,7 @@ from .puller_test_utils import (
 	NATIVE_MOSAIC_DIVISIBILITY,
 	NATIVE_MOSAIC_ID,
 	ChainInfoOverrideConnector,
+	DelegatingSymbolDatabase,
 	FakeConnector,
 	SymbolPullerTestBase,
 	create_account_item,
@@ -1553,20 +1554,28 @@ class RollbackStateResponseConnector(FakeConnector):
 		return await super().get(url_path, *args)
 
 
+class FailingRollbackRefreshFloorDatabase(DelegatingSymbolDatabase):
+	@staticmethod
+	def get_rollback_refresh_floor(_fork_height):
+		"""Simulates a failure reading the rollback refresh floor."""
+
+		raise RuntimeError('rollback refresh floor read failed')
+
+
 class SymbolPullerRollbackObservationTest(SymbolPullerTestBase):
-	def _seed_observation_fork(self, observation=(100, 110, 99), transaction=None):
+	def _seed_observation_fork(self, observation=(100, 100, 110, 99), transaction=None, fork_height=105):
 		database = self.puller.symbol_db
 		network = self.puller.symbol_facade.network
 		orphaned_hash = 'DD' * 32
-		blocks = [create_node_block(height) for height in range(99, 106)]
+		blocks = [create_node_block(height) for height in range(99, fork_height + 1)]
 		blocks[-1]['meta']['hash'] = orphaned_hash
 		if transaction is not None:
 			blocks[1]['meta'].update({'transactionsCount': 1, 'totalTransactionsCount': 1})
 
 		database.upsert_blocks([create_block_row(block, 100, network) for block in blocks])
 		database.upsert_sync_state(create_sync_state(
-			chain_height=105, finalized_height=99, finalized_hash=bytes.fromhex(f'{99:064X}'),
-			last_synced_height=105, last_synced_block_hash=bytes.fromhex(orphaned_hash)))
+			chain_height=fork_height, finalized_height=99, finalized_hash=bytes.fromhex(f'{99:064X}'),
+			last_synced_height=fork_height, last_synced_block_hash=bytes.fromhex(orphaned_hash)))
 		if transaction is not None:
 			database.upsert_transactions_for_height(100, [create_transaction_row(transaction, network, 100)])
 
@@ -1576,16 +1585,16 @@ class SymbolPullerRollbackObservationTest(SymbolPullerTestBase):
 		return database
 
 	@staticmethod
-	def _create_observation_fork_connector(finalized_height=99, **kwargs):
-		canonical_blocks = {height: create_node_block(height) for height in range(99, 106)}
+	def _create_observation_fork_connector(finalized_height=99, fork_height=105, **kwargs):
+		canonical_blocks = {height: create_node_block(height) for height in range(99, fork_height + 1)}
 		return RollbackStateResponseConnector(
-			105, {104: [canonical_blocks[105]]}, canonical_blocks, finalized_height=finalized_height, **kwargs)
+			fork_height, {fork_height - 1: [canonical_blocks[fork_height]]}, canonical_blocks, finalized_height=finalized_height, **kwargs)
 
-	def _assert_observation_fork_repaired(self, block_heights, sync_state):
-		self.assertEqual(list(range(99, 106)), block_heights)
+	def _assert_observation_fork_repaired(self, block_heights, sync_state, fork_height=105):
+		self.assertEqual(list(range(99, fork_height + 1)), block_heights)
 		self.assertEqual('healthy', sync_state['status'])
-		self.assertEqual(105, sync_state['last_synced_height'])
-		self.assertEqual(bytes.fromhex(f'{105:064X}'), self._fetch_block_hash(self.puller.symbol_db, 105))
+		self.assertEqual(fork_height, sync_state['last_synced_height'])
+		self.assertEqual(bytes.fromhex(f'{fork_height:064X}'), self._fetch_block_hash(self.puller.symbol_db, fork_height))
 
 	def _assert_state_lookup_paths(self, connector, prefix, expected_paths):
 		paths = [path for path in connector.paths if path.startswith(prefix)]
@@ -1611,7 +1620,7 @@ class SymbolPullerRollbackObservationTest(SymbolPullerTestBase):
 		self._assert_state_lookup_paths(connector, 'restrictions/account/', [account_restriction_path(address)])
 		self._assert_observation_fork_repaired(block_heights, sync_state)
 
-	def test_sync_block_headers_restores_absent_account_restrictions_from_a_surviving_transaction(self):
+	def _assert_restores_absent_account_restrictions_from_a_surviving_transaction(self, observation, fork_height):
 		# Arrange:
 		address = bytes.fromhex(SIGNER_ADDRESS)
 		transaction = create_node_transaction(
@@ -1620,14 +1629,15 @@ class SymbolPullerRollbackObservationTest(SymbolPullerTestBase):
 			restrictionFlags=AccountRestrictionFlags.MOSAIC_ID.value,
 			restrictionAdditions=[NATIVE_MOSAIC_ID],
 			restrictionDeletions=[])
-		database = self._seed_observation_fork(transaction=transaction)
+		database = self._seed_observation_fork(observation=observation, transaction=transaction, fork_height=fork_height)
 		current_rows = fetch_account_restriction_rows(database)
 		transaction_addresses = database.get_confirmed_account_restriction_addresses_since(100)
 		canonical_item = create_account_restriction_item(address, [{
 			'restrictionFlags': AccountRestrictionFlags.MOSAIC_ID.value,
 			'values': [NATIVE_MOSAIC_ID]
 		}])
-		connector = self._create_observation_fork_connector(account_restrictions_by_address={str(Address(address)): canonical_item})
+		connector = self._create_observation_fork_connector(
+			fork_height=fork_height, account_restrictions_by_address={str(Address(address)): canonical_item})
 
 		# Act:
 		block_heights, sync_state = self._sync_with_connector(connector)
@@ -1636,9 +1646,23 @@ class SymbolPullerRollbackObservationTest(SymbolPullerTestBase):
 		self.assertEqual([], current_rows)
 		self.assertEqual([address], transaction_addresses)
 		self.assertEqual([address], database.get_confirmed_account_restriction_addresses_since(100))
-		self.assertEqual([create_expected_restriction_row(address, canonical_item, 104)], fetch_account_restriction_rows(database))
+		self.assertEqual([
+			create_expected_restriction_row(address, canonical_item, fork_height - 1)
+		], fetch_account_restriction_rows(database))
 		self._assert_state_lookup_paths(connector, 'restrictions/account/', [account_restriction_path(address)])
-		self._assert_observation_fork_repaired(block_heights, sync_state)
+		self._assert_observation_fork_repaired(block_heights, sync_state, fork_height)
+
+	def test_sync_block_headers_restores_absent_account_restrictions_from_a_surviving_transaction(self):
+		self._assert_restores_absent_account_restrictions_from_a_surviving_transaction((100, 100, 110, 99), 105)
+
+	def test_sync_block_headers_restores_absent_account_restrictions_from_earlier_in_an_observed_batch(self):
+		self._assert_restores_absent_account_restrictions_from_a_surviving_transaction((102, 100, 110, 99), 105)
+
+	def test_sync_block_headers_restores_absent_account_restrictions_from_a_batch_straddling_the_fork(self):
+		self._assert_restores_absent_account_restrictions_from_a_surviving_transaction((105, 100, 110, 99), 105)
+
+	def test_sync_block_headers_restores_absent_account_restrictions_using_the_previous_repair_floor(self):
+		self._assert_restores_absent_account_restrictions_from_a_surviving_transaction((104, 100, 116, 99), 115)
 
 	@staticmethod
 	def _create_mosaic_restriction_item(value):
@@ -1930,15 +1954,17 @@ class SymbolPullerRollbackObservationTest(SymbolPullerTestBase):
 		self._assert_observation_fork_repaired(block_heights, sync_state)
 
 	def test_sync_block_headers_keeps_fork_candidates_when_the_observation_was_already_finalized(self):
-		self._assert_only_fork_candidates_are_refreshed((100, 110, 105))
+		self._assert_only_fork_candidates_are_refreshed((100, 100, 110, 105))
 
 	def test_sync_block_headers_keeps_fork_candidates_and_requests_when_observations_are_empty(self):
 		self._assert_only_fork_candidates_are_refreshed(None)
 
-	def _assert_repair_observation_records_post_fetch_height(self, node_height, expected_observed_height):
+	def _assert_repair_observation_records_post_fetch_height(
+		self, node_height, expected_observed_height, expected_repair_floor, observation=(100, 100, 110, 99)
+	):
 		# Arrange:
-		database = self._seed_observation_fork()
-		database.record_sync_observation(105, 110, 99)
+		database = self._seed_observation_fork(observation=observation)
+		database.record_sync_observation(105, 105, 110, 99)
 		connector = self._create_observation_fork_connector(finalized_height=101, chain_info_responses=[
 			create_chain_info(105, 101),
 			create_chain_info(node_height, 101),
@@ -1950,22 +1976,25 @@ class SymbolPullerRollbackObservationTest(SymbolPullerTestBase):
 
 		# Assert:
 		self.assertEqual([
-			(100, 110, 99), (104, expected_observed_height, 99), (105, expected_observed_height, 101)
+			observation, (104, expected_repair_floor, expected_observed_height, 99), (105, 105, expected_observed_height, 101)
 		], fetch_sync_observations(database))
 		self.assertEqual(3, connector.paths.count('chain/info'))
 		self.assertEqual(101, sync_state['finalized_height'])
 		self._assert_observation_fork_repaired(block_heights, sync_state)
 
-	def test_sync_block_headers_records_the_repair_observation_with_its_preexisting_finalized_anchor(self):
-		self._assert_repair_observation_records_post_fetch_height(111, 111)
+	def test_sync_block_headers_records_the_repair_observation_with_its_source_floor_and_finalized_anchor(self):
+		self._assert_repair_observation_records_post_fetch_height(111, 111, 100)
+
+	def test_sync_block_headers_records_the_repair_height_as_floor_without_a_qualifying_source(self):
+		self._assert_repair_observation_records_post_fetch_height(111, 111, 104, observation=(100, 100, 104, 99))
 
 	def test_sync_block_headers_clamps_the_repair_observation_to_the_database_height_range(self):
-		self._assert_repair_observation_records_post_fetch_height((1 << 64) - 1, (1 << 63) - 1)
+		self._assert_repair_observation_records_post_fetch_height((1 << 64) - 1, (1 << 63) - 1, 100)
 
 	def test_sync_block_headers_preserves_rollback_data_when_post_repair_chain_info_fails(self):
 		# Arrange:
 		database = self._seed_observation_fork()
-		database.record_sync_observation(105, 110, 99)
+		database.record_sync_observation(105, 105, 110, 99)
 		address = bytes.fromhex(SIGNER_ADDRESS)
 		orphaned_item = create_account_restriction_item(address, [{
 			'restrictionFlags': (AccountRestrictionFlags.ADDRESS | AccountRestrictionFlags.BLOCK).value,
@@ -1988,3 +2017,25 @@ class SymbolPullerRollbackObservationTest(SymbolPullerTestBase):
 		requests = [request for request in connector.paths if request in ('chain/info', path)]
 		self.assertEqual(['chain/info', path, 'chain/info'], requests)
 		self.assertEqual([], [request for request in connector.paths if request.startswith('blocks?pageSize=')])
+
+	def test_sync_block_headers_preserves_rollback_data_when_refresh_floor_read_fails(self):
+		# Arrange:
+		database = self._seed_observation_fork(observation=(105, 100, 110, 99))
+		address = bytes.fromhex(SIGNER_ADDRESS)
+		item = create_account_restriction_item(address)
+		database.replace_account_restriction(address, create_expected_restriction_row(address, item, 105))
+		connector = self._create_observation_fork_connector()
+		set_symbol_connector(self.puller, connector)
+		self.puller.symbol_db = FailingRollbackRefreshFloorDatabase(database)
+		before = self._capture_preserved_state()
+
+		# Act:
+		with self.assertRaisesRegex(RuntimeError, '^rollback refresh floor read failed$'):
+			asyncio.run(self.puller.sync_block_headers())
+
+		# Assert:
+		self._assert_preserved_state(before, {**before.sync_state, 'status': 'unhealthy'})
+		self.assertEqual([
+			'chain/info', 'network/properties', f'mosaics/{NATIVE_MOSAIC_ID}',
+			'blocks/99', 'blocks/100', 'blocks/101', 'blocks/102', 'blocks/103', 'blocks/104', 'blocks/105'
+		], connector.paths)

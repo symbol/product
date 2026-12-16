@@ -2184,8 +2184,8 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 		failed_state = self._fetch_complete_batch_state()
 		self._assert_empty_checkpoint_tables(failed_state)
 		self.assertEqual([
-			(first_batch_end, chain_height, chain_height),
-			(scenario['second_batch_end'], chain_height, chain_height)
+			(first_batch_end, 1, chain_height, chain_height),
+			(scenario['second_batch_end'], first_batch_end + 1, chain_height, chain_height)
 		], fetch_sync_observations(database))
 		self.assertEqual(2, failing_database.checkpoint_count)
 		self.assertEqual({

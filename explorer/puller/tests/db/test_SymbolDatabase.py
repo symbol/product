@@ -3498,6 +3498,7 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 				''')
 			self.assertEqual([
 				('persisted_height', 'bigint', 'NO'),
+				('refresh_from_height', 'bigint', 'NO'),
 				('observed_chain_height', 'bigint', 'NO'),
 				('observed_finalized_height', 'bigint', 'NO')
 			], cursor.fetchall())
@@ -3523,11 +3524,11 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 		database = self._create_database()
 
 		# Act:
-		database.record_sync_observation(100, 110, 90)
+		database.record_sync_observation(100, 98, 110, 90)
 
 		# Assert:
 		with SymbolDatabase(self.db_config) as reader:
-			self.assertEqual([(100, 110, 90)], fetch_sync_observations(reader))
+			self.assertEqual([(100, 98, 110, 90)], fetch_sync_observations(reader))
 
 	def _assert_record_sync_observation_merges_conflict(self, existing_observation, new_observation, expected_observation):
 		# Arrange:
@@ -3541,10 +3542,16 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 		self.assertEqual([expected_observation], fetch_sync_observations(database))
 
 	def test_record_sync_observation_keeps_earlier_finality_when_chain_height_increases(self):
-		self._assert_record_sync_observation_merges_conflict((100, 110, 90), (100, 112, 92), (100, 112, 90))
+		self._assert_record_sync_observation_merges_conflict((100, 100, 110, 90), (100, 100, 112, 92), (100, 100, 112, 90))
 
 	def test_record_sync_observation_keeps_higher_chain_height_when_finality_decreases(self):
-		self._assert_record_sync_observation_merges_conflict((100, 112, 92), (100, 110, 90), (100, 112, 90))
+		self._assert_record_sync_observation_merges_conflict((100, 100, 112, 92), (100, 100, 110, 90), (100, 100, 112, 90))
+
+	def test_record_sync_observation_lowers_refresh_floor_when_new_floor_is_earlier(self):
+		self._assert_record_sync_observation_merges_conflict((100, 100, 110, 90), (100, 98, 110, 90), (100, 98, 110, 90))
+
+	def test_record_sync_observation_keeps_refresh_floor_when_new_floor_is_later(self):
+		self._assert_record_sync_observation_merges_conflict((100, 98, 110, 90), (100, 100, 110, 90), (100, 98, 110, 90))
 
 	def _assert_rollback_refresh_floor(self, observations, expected_floor):
 		# Arrange:
@@ -3561,50 +3568,53 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 	def test_get_rollback_refresh_floor_returns_fork_height_when_observations_are_empty(self):
 		self._assert_rollback_refresh_floor([], 105)
 
-	def test_get_rollback_refresh_floor_returns_minimum_qualifying_persisted_height(self):
-		self._assert_rollback_refresh_floor([(103, 111, 104), (100, 105, 104), (102, 110, 104)], 100)
+	def test_get_rollback_refresh_floor_returns_minimum_qualifying_refresh_from_height(self):
+		self._assert_rollback_refresh_floor([(103, 99, 111, 104), (100, 100, 105, 104), (102, 101, 110, 104)], 99)
 
 	def test_get_rollback_refresh_floor_ignores_observation_with_chain_height_below_fork(self):
-		self._assert_rollback_refresh_floor([(100, 104, 103), (101, 106, 103)], 101)
+		self._assert_rollback_refresh_floor([(100, 100, 104, 103), (101, 101, 106, 103)], 101)
 
 	def test_get_rollback_refresh_floor_ignores_observation_with_finalized_height_at_fork(self):
-		self._assert_rollback_refresh_floor([(100, 110, 105), (101, 110, 104)], 101)
+		self._assert_rollback_refresh_floor([(100, 100, 110, 105), (101, 101, 110, 104)], 101)
 
 	def test_get_rollback_refresh_floor_ignores_observation_with_finalized_height_above_fork(self):
-		self._assert_rollback_refresh_floor([(100, 110, 106), (101, 110, 104)], 101)
+		self._assert_rollback_refresh_floor([(100, 100, 110, 106), (101, 101, 110, 104)], 101)
 
-	def test_get_rollback_refresh_floor_returns_fork_height_when_persisted_height_equals_fork(self):
-		self._assert_rollback_refresh_floor([(105, 110, 104)], 105)
+	def test_get_rollback_refresh_floor_includes_observation_when_batch_straddles_fork(self):
+		self._assert_rollback_refresh_floor([(105, 100, 110, 104)], 100)
 
-	def test_get_rollback_refresh_floor_returns_fork_height_when_persisted_height_is_above_fork(self):
-		self._assert_rollback_refresh_floor([(106, 110, 104)], 105)
+	def test_get_rollback_refresh_floor_returns_fork_height_when_refresh_from_height_equals_fork(self):
+		self._assert_rollback_refresh_floor([(106, 105, 110, 104)], 105)
+
+	def test_get_rollback_refresh_floor_returns_fork_height_when_refresh_from_height_is_above_fork(self):
+		self._assert_rollback_refresh_floor([(107, 106, 110, 104)], 105)
 
 	def test_delete_blocks_from_height_deletes_sync_observations_at_or_above_fork(self):
 		# Arrange:
 		database = self._create_database()
-		database.record_sync_observation(104, 110, 100)
-		database.record_sync_observation(105, 110, 100)
-		database.record_sync_observation(106, 110, 100)
+		database.record_sync_observation(104, 104, 110, 100)
+		database.record_sync_observation(105, 103, 110, 100)
+		database.record_sync_observation(106, 106, 110, 100)
 
 		# Act:
 		database.delete_blocks_from_height(105)
 
 		# Assert:
-		self.assertEqual([(104, 110, 100)], fetch_sync_observations(database))
+		self.assertEqual([(104, 104, 110, 100)], fetch_sync_observations(database))
 
 	def test_repair_rollback_from_height_deletes_sync_observations_at_or_above_fork_without_replacement(self):
 		# Arrange:
 		database = self._create_database()
-		database.record_sync_observation(104, 110, 100)
-		database.record_sync_observation(105, 110, 100)
-		database.record_sync_observation(106, 110, 100)
+		database.record_sync_observation(104, 104, 110, 100)
+		database.record_sync_observation(105, 103, 110, 100)
+		database.record_sync_observation(106, 106, 110, 100)
 		sync_state = _create_sync_state(status='repairing', chain_height=110, finalized_height=100, last_synced_height=104)
 
 		# Act:
 		database.repair_rollback_from_height(105, sync_state, RollbackRefreshEntries(), observation=None)
 
 		# Assert:
-		self.assertEqual([(104, 110, 100)], fetch_sync_observations(database))
+		self.assertEqual([(104, 104, 110, 100)], fetch_sync_observations(database))
 
 	def test_repair_rollback_from_height_inserts_sync_observation_when_provided(self):
 		# Arrange:
@@ -3612,23 +3622,23 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 		sync_state = _create_sync_state(status='repairing', chain_height=110, finalized_height=100, last_synced_height=104)
 
 		# Act:
-		database.repair_rollback_from_height(105, sync_state, RollbackRefreshEntries(), observation=(104, 110, 100))
+		database.repair_rollback_from_height(105, sync_state, RollbackRefreshEntries(), observation=(104, 102, 110, 100))
 
 		# Assert:
 		with SymbolDatabase(self.db_config) as reader:
-			self.assertEqual([(104, 110, 100)], fetch_sync_observations(reader))
+			self.assertEqual([(104, 102, 110, 100)], fetch_sync_observations(reader))
 
 	def test_repair_rollback_from_height_merges_sync_observation_at_surviving_height(self):
 		# Arrange:
 		database = self._create_database()
-		database.record_sync_observation(104, 109, 99)
+		database.record_sync_observation(104, 104, 109, 99)
 		sync_state = _create_sync_state(status='repairing', chain_height=110, finalized_height=100, last_synced_height=104)
 
 		# Act:
-		database.repair_rollback_from_height(105, sync_state, RollbackRefreshEntries(), observation=(104, 110, 100))
+		database.repair_rollback_from_height(105, sync_state, RollbackRefreshEntries(), observation=(104, 102, 110, 100))
 
 		# Assert:
-		self.assertEqual([(104, 110, 99)], fetch_sync_observations(database))
+		self.assertEqual([(104, 102, 110, 99)], fetch_sync_observations(database))
 
 	def test_create_tables_creates_enum_types(self):
 		# Arrange:
@@ -4728,22 +4738,22 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 	def test_checkpoint_sync_state_prunes_observations_at_or_below_finalized_height(self):
 		# Arrange:
 		database = self._create_database()
-		database.record_sync_observation(99, 104, 95)
-		database.record_sync_observation(100, 105, 95)
-		database.record_sync_observation(101, 106, 95)
+		database.record_sync_observation(99, 99, 104, 95)
+		database.record_sync_observation(100, 100, 105, 95)
+		database.record_sync_observation(101, 101, 106, 95)
 		sync_state = _create_sync_state(chain_height=107, finalized_height=105, last_synced_height=106)
 
 		# Act:
 		database.checkpoint_sync_state(sync_state)
 
 		# Assert:
-		self.assertEqual([(101, 106, 95)], fetch_sync_observations(database))
+		self.assertEqual([(101, 101, 106, 95)], fetch_sync_observations(database))
 
 	def test_checkpoint_sync_state_preserves_observations_when_finalized_height_is_none(self):
 		# Arrange:
 		database = self._create_database()
-		database.record_sync_observation(99, 104, 0)
-		database.record_sync_observation(100, 106, 0)
+		database.record_sync_observation(99, 99, 104, 0)
+		database.record_sync_observation(100, 100, 106, 0)
 		sync_state = _create_sync_state(
 			chain_height=106,
 			finalized_height=None,
@@ -4756,7 +4766,7 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 		database.checkpoint_sync_state(sync_state)
 
 		# Assert:
-		self.assertEqual([(99, 104, 0), (100, 106, 0)], fetch_sync_observations(database))
+		self.assertEqual([(99, 99, 104, 0), (100, 100, 106, 0)], fetch_sync_observations(database))
 
 	def test_checkpoint_sync_state_rolls_back_watermark_marker_and_observations_when_commit_fails(self):
 		# Arrange:
@@ -4767,9 +4777,9 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 			last_synced_height=1,
 			last_synced_block_hash=b'old-checkpoint',
 			dirty_state_from_height=2))
-		database.record_sync_observation(1, 2, 1)
-		database.record_sync_observation(2, 3, 1)
-		database.record_sync_observation(3, 4, 1)
+		database.record_sync_observation(1, 1, 2, 1)
+		database.record_sync_observation(2, 2, 3, 1)
+		database.record_sync_observation(3, 3, 4, 1)
 		previous_sync_state = fetch_normalized_sync_state(database)
 		checkpoint_state = _create_sync_state(
 			chain_height=4,
@@ -4791,14 +4801,14 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 		# Assert:
 		# Read through the restored connection so uncommitted writes would be visible if rollback did not run.
 		self.assertEqual(previous_sync_state, fetch_normalized_sync_state(database))
-		self.assertEqual([(1, 2, 1), (2, 3, 1), (3, 4, 1)], fetch_sync_observations(database))
+		self.assertEqual([(1, 1, 2, 1), (2, 2, 3, 1), (3, 3, 4, 1)], fetch_sync_observations(database))
 
 		# Act:
 		database.checkpoint_sync_state(checkpoint_state)
 
 		# Assert:
 		self.assertEqual(checkpoint_state, fetch_normalized_sync_state(database))
-		self.assertEqual([(3, 4, 1)], fetch_sync_observations(database))
+		self.assertEqual([(3, 3, 4, 1)], fetch_sync_observations(database))
 
 	def test_upsert_sync_state_rolls_back_invalid_status_and_keeps_connection_usable(self):
 		# Arrange:
@@ -8019,8 +8029,8 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 		database = self._create_database()
 		database.upsert_blocks([_create_block(1), _create_block(2)])
 		database.upsert_sync_state(_create_sync_state(chain_height=2, finalized_height=1, last_synced_height=2))
-		database.record_sync_observation(1, 5, 1)
-		database.record_sync_observation(2, 6, 1)
+		database.record_sync_observation(1, 1, 5, 1)
+		database.record_sync_observation(2, 2, 6, 1)
 		shared_rules = [{'restrictionFlags': AccountRestrictionFlags.MOSAIC_ID.value, 'values': [RESTRICTION_MOSAIC_ID]}]
 		self._seed_account_restriction(database, LOCK_OWNER_2, restrictions=shared_rules)
 		self._seed_account_restriction(database, LOCK_OWNER, observed_height=2, restrictions=[{
@@ -8059,7 +8069,7 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 		with self.assertRaises(errors.lookup(errorcodes.UNIQUE_VIOLATION)) as error:
 			database.repair_rollback_from_height(
 				2, _create_sync_state(status='repairing', chain_height=2, finalized_height=1, last_synced_height=1),
-				refresh_entries, observation=(1, 7, 1))
+				refresh_entries, observation=(1, 1, 7, 1))
 
 		# Assert:
 		self.assertEqual('test_account_restrictions_deferred_unique', error.exception.diag.constraint_name)

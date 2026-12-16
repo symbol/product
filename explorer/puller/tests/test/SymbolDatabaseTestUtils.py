@@ -30,11 +30,11 @@ def fetch_full_block_state(database):
 
 
 def fetch_sync_observations(database):
-	"""Returns each persisted batch's observed chain and finalized heights in batch order."""
+	"""Returns observation records in persisted-height order."""
 
 	with database.connection.cursor() as cursor:
 		cursor.execute(
-			'SELECT persisted_height, observed_chain_height, observed_finalized_height '
+			'SELECT persisted_height, refresh_from_height, observed_chain_height, observed_finalized_height '
 			'FROM symbol_sync_observations ORDER BY persisted_height')
 		return cursor.fetchall()
 
