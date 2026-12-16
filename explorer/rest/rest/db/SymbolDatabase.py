@@ -198,6 +198,8 @@ AccountListEnrichment = namedtuple(
 AccountStatisticsRecord = namedtuple(
 	'AccountStatisticsRecord',
 	['total', 'harvesting', 'eligible_for_harvesting', 'harvesting_eligible', 'total_importance', 'top_accounts'])
+AccountSnapshotStatisticsRecord = namedtuple(
+	'AccountSnapshotStatisticsRecord', ['total', 'eligible_for_harvesting', 'total_importance', 'top_accounts'])
 
 
 def _address(value):
@@ -704,7 +706,7 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 					query.mosaic_id or self.native_mosaic_info.id, page_addresses, account_rows, mosaic_rows,
 					AccountListEnrichment((namespaces, mosaic_aliases), harvesting_by_address, multisig_rows))
 
-	def get_account_statistics(self, max_age_seconds, harvesting_active_window_days, harvesting_balance_range):
+	def get_account_statistics(self, max_age_seconds, harvesting_active_window_days, harvesting_balance_range, cache=None):
 		"""Gets account statistics from one successful refresh run and read snapshot."""
 
 		with self.connection() as connection:
@@ -720,50 +722,82 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 				cutoff = now - timedelta(days=harvesting_active_window_days)
 				cutoff = cutoff.replace(tzinfo=None)
 
-				cursor.execute(
-					'''WITH snapshot AS (
-						SELECT address, address_text, importance_percentage
-						FROM symbol_account_refresh_accounts
-						WHERE refresh_run_id = %s
-					), active_beneficiaries AS MATERIALIZED (
-						SELECT DISTINCT beneficiary_address
-						FROM symbol_blocks
-						WHERE timestamp >= %s
-							AND height <= %s
-					), classified AS (
-						SELECT snapshot.address, snapshot.importance_percentage,
-							active.beneficiary_address IS NOT NULL AS is_active,
-							COALESCE(harvesting_mosaics.amount, 0) >= %s
-								AND COALESCE(harvesting_mosaics.amount, 0) <= %s AS is_eligible
-						FROM snapshot
-						LEFT JOIN active_beneficiaries AS active
-							ON active.beneficiary_address = snapshot.address
-						LEFT JOIN symbol_account_refresh_mosaics AS harvesting_mosaics
-							ON harvesting_mosaics.refresh_run_id = %s
-							AND harvesting_mosaics.address = snapshot.address
-							AND harvesting_mosaics.mosaic_id = %s
-					), statistics AS (
-					SELECT COUNT(*) AS total,
-						COUNT(*) FILTER (WHERE is_active) AS harvesting,
-						COUNT(*) FILTER (WHERE is_eligible) AS eligible_for_harvesting,
-						COUNT(*) FILTER (WHERE is_active AND is_eligible) AS harvesting_eligible,
-						COALESCE(SUM(importance_percentage), 0) AS total_importance
-					FROM classified
-					)
-					SELECT statistics.*, top_accounts.importance_percentage, top_accounts.address_text
-					FROM statistics
-					LEFT JOIN LATERAL (
-						SELECT importance_percentage, address_text, address
-						FROM snapshot
-						ORDER BY importance_percentage DESC, address ASC
-						LIMIT 10
-					) AS top_accounts ON TRUE
-					ORDER BY top_accounts.importance_percentage DESC, top_accounts.address ASC''',
-					(run_id, cutoff, sync_state['last_synced_height'], harvesting_balance_range.minimum_balance,
-						harvesting_balance_range.maximum_balance, run_id, self.native_mosaic_info.id))
-				rows = cursor.fetchall()
-				top_accounts = tuple((row[5], row[6]) for row in rows if row[6] is not None)
-				return AccountStatisticsRecord(*rows[0][:5], top_accounts)
+				if cache is None:
+					snapshot = self._fetch_account_snapshot_statistics(cursor, run_id, harvesting_balance_range)
+				else:
+					# The run ID comes from this read snapshot. Published rows are immutable, so reuse the aggregate
+					# while the run is current and readable.
+					snapshot = cache.get_or_load(
+						(run_id, harvesting_balance_range),
+						lambda: self._fetch_account_snapshot_statistics(cursor, run_id, harvesting_balance_range))
+
+				harvesting, harvesting_eligible = self._fetch_account_harvesting_counts(
+					cursor, run_id, cutoff, sync_state['last_synced_height'], harvesting_balance_range)
+				return AccountStatisticsRecord(
+					snapshot.total, harvesting, snapshot.eligible_for_harvesting, harvesting_eligible, snapshot.total_importance,
+					snapshot.top_accounts)
+
+	def _fetch_account_snapshot_statistics(self, cursor, run_id, harvesting_balance_range):
+		cursor.execute(
+			'''
+			WITH snapshot AS (
+				SELECT address, address_text, importance_percentage
+				FROM symbol_account_refresh_accounts
+				WHERE refresh_run_id = %s
+			), classified AS (
+				SELECT snapshot.importance_percentage,
+					COALESCE(harvesting_mosaics.amount, 0) >= %s
+						AND COALESCE(harvesting_mosaics.amount, 0) <= %s AS is_eligible
+				FROM snapshot
+				LEFT JOIN symbol_account_refresh_mosaics AS harvesting_mosaics
+					ON harvesting_mosaics.refresh_run_id = %s
+					AND harvesting_mosaics.address = snapshot.address
+					AND harvesting_mosaics.mosaic_id = %s
+			), statistics AS (
+				SELECT COUNT(*) AS total,
+					COUNT(*) FILTER (WHERE is_eligible) AS eligible_for_harvesting,
+					COALESCE(SUM(importance_percentage), 0) AS total_importance
+				FROM classified
+			)
+			SELECT statistics.*, top_accounts.importance_percentage, top_accounts.address_text
+			FROM statistics
+			LEFT JOIN LATERAL (
+				SELECT importance_percentage, address_text, address
+				FROM snapshot
+				ORDER BY importance_percentage DESC, address ASC
+				LIMIT 10
+			) AS top_accounts ON TRUE
+			ORDER BY top_accounts.importance_percentage DESC, top_accounts.address ASC
+			''',
+			(run_id, harvesting_balance_range.minimum_balance, harvesting_balance_range.maximum_balance, run_id, self.native_mosaic_info.id))
+		rows = cursor.fetchall()
+		top_accounts = tuple((row[3], row[4]) for row in rows if row[4] is not None)
+		return AccountSnapshotStatisticsRecord(*rows[0][:3], top_accounts)
+
+	def _fetch_account_harvesting_counts(self, cursor, run_id, cutoff, last_synced_height, harvesting_balance_range):
+		cursor.execute(
+			'''
+			WITH active_beneficiaries AS MATERIALIZED (
+				SELECT DISTINCT beneficiary_address
+				FROM symbol_blocks
+				WHERE timestamp >= %s
+					AND height <= %s
+			)
+			SELECT COUNT(*),
+				COUNT(*) FILTER (WHERE COALESCE(harvesting_mosaics.amount, 0) >= %s
+					AND COALESCE(harvesting_mosaics.amount, 0) <= %s)
+			FROM active_beneficiaries AS active
+			JOIN symbol_account_refresh_accounts AS accounts
+				ON accounts.refresh_run_id = %s
+				AND accounts.address = active.beneficiary_address
+			LEFT JOIN symbol_account_refresh_mosaics AS harvesting_mosaics
+				ON harvesting_mosaics.refresh_run_id = %s
+				AND harvesting_mosaics.address = accounts.address
+				AND harvesting_mosaics.mosaic_id = %s
+			''',
+			(cutoff, last_synced_height, harvesting_balance_range.minimum_balance, harvesting_balance_range.maximum_balance, run_id, run_id,
+				self.native_mosaic_info.id))
+		return tuple(cursor.fetchone())
 
 	@staticmethod
 	def _fetch_account_refresh_state(cursor):

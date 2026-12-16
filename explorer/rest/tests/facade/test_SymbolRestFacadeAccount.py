@@ -55,6 +55,7 @@ class RecordingAccountDatabase:  # pylint: disable=too-many-instance-attributes
 		self.account_list_verification_caches = []
 		self.account_statistics_query = None
 		self.account_statistics_record = AccountStatisticsRecord(1, 1, 1, 1, Decimal('1'), ())
+		self.account_statistics_caches = []
 		self.account_harvest_queries = []
 		self.account_harvest_records = ()
 
@@ -68,8 +69,9 @@ class RecordingAccountDatabase:  # pylint: disable=too-many-instance-attributes
 		self.account_list_verification_caches.append(verification_cache)
 		return [self.account_list_record]
 
-	def get_account_statistics(self, max_age_seconds, harvesting_active_window_days, harvesting_balance_range):
+	def get_account_statistics(self, max_age_seconds, harvesting_active_window_days, harvesting_balance_range, cache=None):
 		self.account_statistics_query = (max_age_seconds, harvesting_active_window_days, harvesting_balance_range)
+		self.account_statistics_caches.append(cache)
 		return self.account_statistics_record
 
 	def get_account_harvests(self, query):
@@ -122,6 +124,30 @@ class SymbolRestFacadeAccountTest(TestCase):
 
 		# Assert:
 		self.assertEqual((7200, 7, HarvestingBalanceRange(1, 2)), database.account_statistics_query)
+
+	def test_get_account_statistics_passes_one_cache_across_requests(self):
+		# Arrange:
+		database = RecordingAccountDatabase()
+		facade = SymbolRestFacade(
+			database,
+			SymbolNodeConfiguration.from_url('http://node.test:3000'),
+			NativeMosaicInfo('72C0212E67A08BCE', 6),
+			Network.TESTNET,
+			1234,
+			7,
+			harvesting_balance_range=HarvestingBalanceRange(1, 2))
+		facade.get_account_statistics()
+
+		# Act:
+		facade.get_account_statistics()
+
+		# Assert:
+		self.assertEqual(2, len(database.account_statistics_caches))
+		cache = database.account_statistics_caches[0]
+		self.assertIs(cache, database.account_statistics_caches[1])
+		self.assertIsInstance(cache, TtlCache)
+		self.assertEqual(1234, cache.ttl_seconds)
+		self.assertEqual(2, cache.max_entries)
 
 	def test_statistics_requests_reuse_configured_balance_range_without_node_access(self):
 		# Arrange:
@@ -278,6 +304,21 @@ class SymbolRestFacadeAccountListConfigurationTest(TestCase):
 
 
 class SymbolRestFacadeAccountStatisticsConfigurationTest(TestCase):
+	def test_facade_without_refresh_age_has_no_account_statistics_cache(self):
+		# Arrange:
+		database = RecordingAccountDatabase()
+
+		# Act:
+		facade = SymbolRestFacade(
+			database,
+			SymbolNodeConfiguration.from_url('http://node.test:3000'),
+			NativeMosaicInfo('72C0212E67A08BCE', 6), Network.TESTNET,
+			harvesting_active_window_days=7,
+			harvesting_balance_range=HarvestingBalanceRange(1, 2))
+
+		# Assert:
+		self.assertIsNone(facade.account_statistics_cache)
+
 	def test_get_account_statistics_requires_configured_refresh_age(self):
 		# Arrange:
 		database = RecordingAccountDatabase()
