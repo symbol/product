@@ -13,7 +13,7 @@ from symbolchain.sc import (
 )
 from symbolchain.symbol.Network import Address
 
-from rest.model.symbol.format import format_amount, to_hex_or_none
+from rest.model.symbol.format import format_account_restriction_type, format_amount, to_hex_or_none
 from rest.model.symbol.TransactionView import SymbolTransactionView
 from rest.model.symbol.validation import UINT64_MAX, SymbolDataInvalid
 
@@ -638,11 +638,6 @@ class SymbolTransactionDetailView:
 		except (ValueError, TypeError):
 			raise SymbolDataInvalid('transaction.restrictionFlags', 'invalid flags') from None
 
-		kind = {
-			TransactionType.ACCOUNT_ADDRESS_RESTRICTION.value: 'Address',
-			TransactionType.ACCOUNT_MOSAIC_RESTRICTION.value: 'Mosaic',
-			TransactionType.ACCOUNT_OPERATION_RESTRICTION.value: 'Operation'
-		}[transaction_type]
 		known = sum(flag.value for flag in (
 			AccountRestrictionFlags.ADDRESS,
 			AccountRestrictionFlags.MOSAIC_ID,
@@ -660,9 +655,7 @@ class SymbolTransactionDetailView:
 		if flags & ~known or flags & kind_mask != kind_flag:
 			raise SymbolDataInvalid('transaction.restrictionFlags', 'invalid flags')
 
-		permission = 'Block' if flags & AccountRestrictionFlags.BLOCK.value else 'Allow'
-		direction = 'Outgoing' if flags & AccountRestrictionFlags.OUTGOING.value else 'Incoming'
-		return f'{permission} {direction} {kind}'
+		return format_account_restriction_type(flags)
 
 	@staticmethod
 	def _restriction_compare_type(value):
