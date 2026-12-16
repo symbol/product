@@ -10,6 +10,7 @@ from symbolchain.symbol.Network import Address
 
 from rest.db.SymbolDatabase import AccountListQuery, AccountListRecord, AccountSortField, MosaicRecord, SymbolDatabase
 from rest.db.SymbolDatabaseCommon import SymbolDataUnavailable
+from rest.facade.TtlCache import TtlCache
 
 from ..test.SymbolAccountListTestUtils import (
 	CUSTOM_MOSAIC_ID,
@@ -44,7 +45,17 @@ def seed_accounts(puller_database, run_id='selected-run', completed_at=REFRESH_C
 	return entries
 
 
-class SymbolAccountListDatabaseTest(TestCase):
+def _set_first_id_rank_address(writer, run_id, address):
+	with writer.connection.cursor() as cursor:
+		cursor.execute(
+			'UPDATE symbol_account_list_ranks SET address = %s WHERE refresh_run_id = %s AND rank_scope = %s AND rank = 0',
+			(address, run_id, 'ID'))
+
+	writer.connection.commit()
+
+
+# Group the PostgreSQL cases for the account list entrypoint.
+class SymbolAccountListDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 	@staticmethod
 	def _create_database(db_config):
 		return SymbolDatabase(db_config, NATIVE_MOSAIC_INFO, clock=lambda: NOW)
@@ -386,6 +397,185 @@ class SymbolAccountListDatabaseTest(TestCase):
 						seed_refresh_run(puller_database, run_id, create_account_list_entries(run_id))
 			finally:
 				database.close()
+
+	def test_get_account_list_reuses_successful_rank_verification_for_same_run(self):
+		# Arrange: cache the ID check before pointing the first rank outside the published snapshot.
+		with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+			seed_accounts(writer)
+			query = list_query(AccountSortField.ID)
+			verification_cache = TtlCache(7200, 8)
+			with self._create_database(config) as database:
+				database.get_account_list(query, 7200, 7, verification_cache=verification_cache)
+				_set_first_id_rank_address(writer, 'selected-run', account_address(99))
+
+				# Act:
+				cached = database.get_account_list(query, 7200, 7, verification_cache=verification_cache)
+
+		# Assert:
+		self.assertEqual(_expected_records(_old_record_rows()[1:]), cached)
+
+	def test_get_account_list_does_not_cache_failed_rank_verification(self):
+		# Arrange:
+		with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+			seed_accounts(writer)
+			_set_first_id_rank_address(writer, 'selected-run', account_address(99))
+			query = list_query(AccountSortField.ID)
+			verification_cache = TtlCache(7200, 8)
+			with self._create_database(config) as database:
+				# Act:
+				with self.assertRaises(SymbolDataUnavailable) as context:
+					database.get_account_list(query, 7200, 7, verification_cache=verification_cache)
+
+				# Assert:
+				self.assertEqual('Symbol account list ranks are unavailable', str(context.exception))
+
+				# Arrange: restore the original rank-0 address in the same run.
+				_set_first_id_rank_address(writer, 'selected-run', account_address(2))
+
+				# Act:
+				recovered = database.get_account_list(query, 7200, 7, verification_cache=verification_cache)
+
+				# Assert:
+				self.assertEqual(_expected_records(_old_record_rows()), recovered)
+
+	def test_get_account_list_verifies_each_scope_separately(self):
+		# Arrange:
+		with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+			seed_accounts(writer)
+			verification_cache = TtlCache(7200, 8)
+			with self._create_database(config) as database:
+				# Act:
+				importance = database.get_account_list(list_query(AccountSortField.IMPORTANCE), 7200, 7, verification_cache=verification_cache)
+
+				# Assert:
+				self.assertEqual([account_address(index) for index in (1, 3, 4, 2)], [row.address for row in importance])
+
+				# Arrange:
+				_set_first_id_rank_address(writer, 'selected-run', account_address(99))
+
+				# Act:
+				with self.assertRaises(SymbolDataUnavailable) as context:
+					database.get_account_list(list_query(AccountSortField.ID), 7200, 7, verification_cache=verification_cache)
+
+				# Assert:
+				self.assertEqual('Symbol account list ranks are unavailable', str(context.exception))
+
+	def test_get_account_list_verifies_newly_published_run(self):
+		# Arrange:
+		with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+			seed_accounts(writer)
+			query = list_query(AccountSortField.ID)
+			verification_cache = TtlCache(7200, 8)
+			with self._create_database(config) as database:
+				# Act:
+				initial = database.get_account_list(query, 7200, 7, verification_cache=verification_cache)
+
+				# Assert:
+				self.assertEqual(_expected_records(_old_record_rows()), initial)
+
+				# Arrange: publish a new run before corrupting its ID rank.
+				seed_refresh_run(writer, 'next-run', create_account_list_entries('next-run'))
+				_set_first_id_rank_address(writer, 'next-run', account_address(99))
+
+				# Act:
+				with self.assertRaises(SymbolDataUnavailable) as context:
+					database.get_account_list(query, 7200, 7, verification_cache=verification_cache)
+
+				# Assert:
+				self.assertEqual('Symbol account list ranks are unavailable', str(context.exception))
+
+	def test_get_account_list_checks_refresh_readability_before_cached_verification(self):
+		# Arrange:
+		with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+			seed_accounts(writer)
+			query = list_query(AccountSortField.ID)
+			verification_cache = TtlCache(7200, 8)
+			with self._create_database(config) as database:
+				# Act:
+				initial = database.get_account_list(query, 7200, 7, verification_cache=verification_cache)
+
+				# Assert:
+				self.assertEqual(_expected_records(_old_record_rows()), initial)
+
+				# Arrange:
+				seed_account_refresh_state(writer, {'status': 'stale'})
+
+				# Act:
+				with self.assertRaises(SymbolDataUnavailable) as context:
+					database.get_account_list(query, 7200, 7, verification_cache=verification_cache)
+
+				# Assert:
+				self.assertEqual('Symbol account refresh data is unavailable', str(context.exception))
+
+	def test_get_account_list_reuses_successful_height_population_check(self):
+		# Arrange: cache the HEIGHT check before moving the tallest account to the end of the page.
+		with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+			seed_accounts(writer)
+			query = list_query(AccountSortField.HEIGHT)
+			verification_cache = TtlCache(7200, 8)
+			with self._create_database(config) as database:
+				database.get_account_list(query, 7200, 7, verification_cache=verification_cache)
+				with writer.connection.cursor() as cursor:
+					cursor.execute(
+						'UPDATE symbol_account_refresh_accounts SET address_height = -1 WHERE refresh_run_id = %s AND address = %s',
+						('selected-run', account_address(4)))
+
+				writer.connection.commit()
+
+				# Act:
+				cached = database.get_account_list(query, 7200, 7, verification_cache=verification_cache)
+
+		# Assert:
+		self.assertEqual([account_address(index) for index in (3, 2, 1, 4)], [row.address for row in cached])
+
+	def test_get_account_list_maps_harvesting_flags_to_page_rows_after_offset(self):
+		for sort_field, mosaic_id, order in (
+			(AccountSortField.ID, None, (2, 3, 1, 4)),
+			(AccountSortField.HEIGHT, None, (4, 3, 2, 1)),
+			(AccountSortField.BALANCE, CUSTOM_MOSAIC_ID, (4, 3, 1, 2))
+		):
+			with self.subTest(sort_field=sort_field, mosaic_id=mosaic_id):
+				# Arrange: one active beneficiary is skipped, and one is in the middle of the page.
+				addresses = [account_address(index) for index in order]
+				verification_cache = TtlCache(7200, 8)
+				with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+					seed_accounts(writer)
+					writer.upsert_blocks([
+						create_symbol_block(1, timestamp=NOW - timedelta(seconds=1), beneficiary_address=addresses[0]),
+						create_symbol_block(2, timestamp=NOW, beneficiary_address=addresses[2])
+					])
+					with self._create_database(config) as database:
+						# Act:
+						page = database.get_account_list(
+							list_query(sort_field, mosaic_id, limit=3, offset=1), 7200, 7, verification_cache=verification_cache)
+
+				# Assert:
+				self.assertEqual(
+					[(addresses[1], False), (addresses[2], True), (addresses[3], False)],
+					[(row.address, row.is_harvesting_active) for row in page])
+
+	def test_get_account_list_harvesting_filter_pages_each_branch(self):
+		for sort_field, mosaic_id, first, second in (
+			(AccountSortField.ID, None, 2, 4),
+			(AccountSortField.HEIGHT, None, 2, 1),
+			(AccountSortField.BALANCE, CUSTOM_MOSAIC_ID, 1, 2)
+		):
+			with self.subTest(sort_field=sort_field, mosaic_id=mosaic_id):
+				# Arrange: inactive accounts precede the second harvester, and the HEIGHT and BALANCE pair reverses order.
+				verification_cache = TtlCache(7200, 8)
+				with symbol_test_database(create_symbol_sync_state(100, 100)) as (config, writer):
+					seed_accounts(writer)
+					writer.upsert_blocks([
+						create_symbol_block(1, timestamp=NOW - timedelta(seconds=1), beneficiary_address=account_address(second)),
+						create_symbol_block(2, timestamp=NOW, beneficiary_address=account_address(first))
+					])
+					with self._create_database(config) as database:
+						# Act:
+						query = list_query(sort_field, mosaic_id, limit=1, offset=1, is_harvesting=True)
+						page = database.get_account_list(query, 7200, 7, verification_cache=verification_cache)
+
+				# Assert:
+				self.assertEqual([(account_address(second), True)], [(row.address, row.is_harvesting_active) for row in page])
 
 	def test_get_account_list_reuses_pool_after_sql_failure(self):
 		# Arrange:
