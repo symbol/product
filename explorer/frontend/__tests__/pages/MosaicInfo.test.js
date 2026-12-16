@@ -9,18 +9,9 @@ import * as MosaicService from '@/app/api/mosaics';
 import * as TransactionService from '@/app/api/transactions';
 import MosaicInfo, { getServerSideProps } from '@/app/pages/mosaics/[id]';
 import { truncateString } from '@/app/utils';
-import { mosaicInfoPageConfig } from '@/variant/config/mosaic-info-page-config';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 // Mocks
-
-jest.mock('@/variant/config/mosaic-info-page-config', () => ({
-	mosaicInfoPageConfig: {
-		isDescriptionVisible: true,
-		isRestrictableLabelVisible: false,
-		isRevokableLabelVisible: false
-	}
-}));
 
 jest.mock('@/app/api/mosaics', () => {
 	return {
@@ -164,6 +155,7 @@ describe('MosaicInfo', () => {
 			const mosaicCases = [
 				{
 					description: 'renders the name, labels and description',
+					variants: ['nem'],
 					config: { mosaicInfo: customMosaic },
 					expected: {
 						texts: [
@@ -180,11 +172,12 @@ describe('MosaicInfo', () => {
 							true: 2,
 							false: 0
 						},
-						hiddenTexts: [SCREEN_TEXT.noDescription]
+						hiddenTexts: [SCREEN_TEXT.noDescription, SCREEN_TEXT.labelRestrictable, SCREEN_TEXT.labelRevokable]
 					}
 				},
 				{
 					description: 'renders the description placeholder when the description is missing',
+					variants: ['nem'],
 					config: {
 						mosaicInfo: {
 							...customMosaic,
@@ -198,6 +191,7 @@ describe('MosaicInfo', () => {
 				},
 				{
 					description: 'renders danger icons when the mosaic is non-transferable and has a fixed supply',
+					variants: ['nem'],
 					config: {
 						mosaicInfo: {
 							...customMosaic,
@@ -213,94 +207,63 @@ describe('MosaicInfo', () => {
 					}
 				},
 				{
-					description: 'hides the restrictable and revokable labels when the variant config hides them',
-					config: { mosaicInfo: customMosaic },
+					description: 'renders the name and all four labels without a description',
+					variants: ['symbol'],
+					config: {
+						mosaicInfo: {
+							...customMosaic,
+							isRestrictable: true,
+							isRevokable: false
+						}
+					},
 					expected: {
-						hiddenTexts: [SCREEN_TEXT.labelRestrictable, SCREEN_TEXT.labelRevokable]
+						texts: [
+							SCREEN_TEXT.sectionMosaic,
+							SCREEN_TEXT.fieldName,
+							customMosaic.name,
+							createdTimestampText,
+							SCREEN_TEXT.labelTransferable,
+							SCREEN_TEXT.labelSupplyMutable,
+							SCREEN_TEXT.labelRestrictable,
+							SCREEN_TEXT.labelRevokable
+						],
+						altOccurrences: { true: 3, false: 1 },
+						hiddenTexts: [customMosaic.description, SCREEN_TEXT.noDescription]
+					}
+				},
+				{
+					description: 'renders danger icons when every flag is false',
+					variants: ['symbol'],
+					config: {
+						mosaicInfo: {
+							...customMosaic,
+							isTransferable: false,
+							isSupplyMutable: false,
+							isRestrictable: false,
+							isRevokable: false
+						}
+					},
+					expected: {
+						altOccurrences: { true: 0, false: 4 }
+					}
+				},
+				{
+					description: 'renders a positive icon when the mosaic is revokable and not restrictable',
+					variants: ['symbol'],
+					config: {
+						mosaicInfo: {
+							...customMosaic,
+							isRestrictable: false,
+							isRevokable: true
+						}
+					},
+					expected: {
+						altOccurrences: { true: 3, false: 1 }
 					}
 				}
 			];
 
 			runRenderScenarioTests({ renderPage, cases: mosaicCases });
-
-			describe('when the variant config shows the restrictable and revokable labels', () => {
-				beforeEach(() => {
-					mosaicInfoPageConfig.isRestrictableLabelVisible = true;
-					mosaicInfoPageConfig.isRevokableLabelVisible = true;
-				});
-
-				afterEach(() => {
-					mosaicInfoPageConfig.isRestrictableLabelVisible = false;
-					mosaicInfoPageConfig.isRevokableLabelVisible = false;
-				});
-
-				const labelCases = [
-					{
-						description: 'renders the restrictable and revokable labels',
-						config: {
-							mosaicInfo: {
-								...customMosaic,
-								isRestrictable: true,
-								isRevokable: false
-							}
-						},
-						expected: {
-							texts: [SCREEN_TEXT.labelRestrictable, SCREEN_TEXT.labelRevokable],
-							altOccurrences: { true: 3, false: 1 }
-						}
-					},
-					{
-						description: 'renders danger icons when the mosaic is not restrictable or revokable',
-						config: {
-							mosaicInfo: {
-								...customMosaic,
-								isRestrictable: false,
-								isRevokable: false
-							}
-						},
-						expected: {
-							altOccurrences: { true: 2, false: 2 }
-						}
-					},
-					{
-						description: 'renders a positive icon when the mosaic is revokable and not restrictable',
-						config: {
-							mosaicInfo: {
-								...customMosaic,
-								isRestrictable: false,
-								isRevokable: true
-							}
-						},
-						expected: {
-							altOccurrences: { true: 3, false: 1 }
-						}
-					}
-				];
-
-				runRenderScenarioTests({ renderPage, cases: labelCases });
-			});
-
-			describe('when the variant config hides the description', () => {
-				beforeEach(() => {
-					mosaicInfoPageConfig.isDescriptionVisible = false;
-				});
-
-				afterEach(() => {
-					mosaicInfoPageConfig.isDescriptionVisible = true;
-				});
-
-				const descriptionCases = [
-					{
-						description: 'renders neither the description nor its placeholder',
-						config: { mosaicInfo: customMosaic },
-						expected: {
-							hiddenTexts: [customMosaic.description, SCREEN_TEXT.noDescription]
-						}
-					}
-				];
-
-				runRenderScenarioTests({ renderPage, cases: descriptionCases });
-			});
 		});
 
 		describe('section: details', () => {
