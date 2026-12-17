@@ -1,4 +1,5 @@
 .transactionBodyFields {
 	flex: 1;
-	word-break: break-all;
+	min-width: 0;
+	overflow-wrap: anywhere;
 }

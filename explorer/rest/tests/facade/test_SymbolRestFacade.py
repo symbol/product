@@ -868,3 +868,42 @@ class SymbolRestFacadeTest(TestCase):  # pylint: disable=too-many-public-methods
 		self.assertEqual([{'id': NATIVE_MOSAIC_INFO.id, 'name': NATIVE_MOSAIC_INFO.id, 'amount': 123}], result[0]['value'])
 		facade.symbol_connector.get_unconfirmed_transactions.assert_awaited_once_with()
 		symbol_db.get_unconfirmed_transactions.assert_called_once_with(transactions, Network.TESTNET)
+
+	def test_get_partial_transactions_returns_empty_list(self):
+		# Arrange:
+		symbol_db = create_autospec(SymbolDatabase, instance=True, spec_set=True)
+		symbol_db.get_unconfirmed_transactions.return_value = []
+		facade = _create_facade_with_database(symbol_db)
+		facade.symbol_connector.get_partial_transactions = create_autospec(
+			facade.symbol_connector.get_partial_transactions, return_value=[])
+
+		# Act:
+		result = asyncio.run(facade.get_partial_transactions())
+
+		# Assert:
+		self.assertEqual([], result)
+		facade.symbol_connector.get_partial_transactions.assert_awaited_once_with()
+		symbol_db.get_unconfirmed_transactions.assert_called_once_with([], Network.TESTNET)
+
+	def test_get_partial_transactions_formats_aggregate_bonded_view(self):
+		# Arrange:
+		transactions = [get_unconfirmed_transaction(TransactionType.AGGREGATE_BONDED)]
+		record = create_unconfirmed_record(transactions[0], Network.TESTNET)._replace(transaction_hash='FE' * 32)
+		symbol_db = create_autospec(SymbolDatabase, instance=True, spec_set=True)
+		symbol_db.get_unconfirmed_transactions.return_value = [record]
+		facade = _create_facade_with_database(symbol_db)
+		facade.symbol_connector.get_partial_transactions = create_autospec(
+			facade.symbol_connector.get_partial_transactions, return_value=transactions)
+		facade.symbol_connector.get_unconfirmed_transactions = create_autospec(
+			facade.symbol_connector.get_unconfirmed_transactions, return_value=[])
+
+		# Act:
+		result = asyncio.run(facade.get_partial_transactions())
+
+		# Assert:
+		transaction, = result
+		self.assertEqual('FE' * 32, transaction['transactionHash'])
+		self.assertEqual('AGGREGATE_BONDED', transaction['transactionType'])
+		facade.symbol_connector.get_partial_transactions.assert_awaited_once_with()
+		facade.symbol_connector.get_unconfirmed_transactions.assert_not_called()
+		symbol_db.get_unconfirmed_transactions.assert_called_once_with(transactions, Network.TESTNET)

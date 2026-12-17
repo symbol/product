@@ -3,12 +3,19 @@ import asyncio
 
 from common.tests.AccountRefreshTestUtils import seed_account_refresh_state
 from psycopg2 import Error as PsycopgError
-from symbolchain.sc import TransactionType
+from symbolchain.CryptoTypes import PublicKey
+from symbolchain.sc import AccountRestrictionFlags, TransactionType
 from symbolchain.symbol.Network import Address
 
 from puller.facade.SymbolPuller import SymbolRollbackError
 from puller.model.symbol.Account import create_account_row
 from puller.model.symbol.Transaction import TRANSACTION_TYPE_LABELS
+from tests.test.SymbolAccountRestrictionTestUtils import (
+	account_restriction_path,
+	create_account_restriction_item,
+	create_expected_restriction_row,
+	fetch_account_restriction_rows
+)
 from tests.test.SymbolDatabaseTestUtils import fetch_full_block_state, fetch_normalized_sync_state
 from tests.test.SymbolMetadataTestUtils import create_expected_metadata_row, create_metadata_item, fetch_metadata_rows, metadata_path
 from tests.test.SymbolMosaicTestUtils import (
@@ -1185,6 +1192,125 @@ class SymbolPullerRollbackTest(SymbolPullerTestBase):  # pylint: disable=too-man
 			(SIGNER_ADDRESS.lower(), 'signer'),
 			(RECIPIENT_ADDRESS.lower(), 'recipient')
 		], address_rows)
+
+	def _seed_account_restriction_fork(self, **sync_state_overrides):
+		database = self.puller.symbol_db
+		self._seed_blocks(database, [1, 2, 3], {2: 'D' * 64})
+		database.upsert_sync_state(create_sync_state(**sync_state_overrides))
+		return database
+
+	def _connect_account_restriction_fork(self, responses_by_address):
+		replacement_block = create_node_block(2)
+		connector = self._create_rollback_connector(
+			3,
+			{1: [replacement_block, create_node_block(3)]},
+			{2: replacement_block},
+			account_restrictions_by_address={str(Address(address)): response for address, response in responses_by_address.items()})
+		set_symbol_connector(self.puller, connector)
+		return connector
+
+	def test_sync_block_headers_restores_account_restrictions_at_the_fork_boundary(self):
+		# Arrange:
+		database = self._seed_account_restriction_fork()
+		address = bytes.fromhex(SIGNER_ADDRESS)
+		orphaned_item = create_account_restriction_item(address, [{
+			'restrictionFlags': (AccountRestrictionFlags.ADDRESS | AccountRestrictionFlags.BLOCK).value,
+			'values': [RECIPIENT_ADDRESS]
+		}])
+		canonical_item = create_account_restriction_item(address)
+		database.replace_account_restriction(address, create_expected_restriction_row(address, orphaned_item, 2))
+		connector = self._connect_account_restriction_fork({address: canonical_item})
+
+		# Act:
+		asyncio.run(self.puller.sync_block_headers())
+
+		# Assert:
+		self.assertEqual([create_expected_restriction_row(address, canonical_item, 1)], fetch_account_restriction_rows(database))
+		self.assertEqual(bytes.fromhex(f'{2:064X}'), self._fetch_block_hash(database, 2))
+		self.assertEqual(3, database.get_sync_state()['last_synced_height'])
+		self.assertEqual([account_restriction_path(address)], [
+			path for path in connector.paths if path.startswith('restrictions/account/')])
+
+	def test_sync_block_headers_unions_and_deduplicates_both_rollback_account_restriction_sources(self):
+		# Arrange:
+		database = self._seed_account_restriction_fork()
+		row_only_address = self.puller.symbol_facade.network.public_key_to_address(PublicKey('01' * 32)).bytes
+		both_sources_address = bytes.fromhex(SIGNER_ADDRESS)
+		transaction_only_address = bytes.fromhex(RECIPIENT_ADDRESS)
+		for address in (row_only_address, both_sources_address):
+			item = create_account_restriction_item(address)
+			database.replace_account_restriction(address, create_expected_restriction_row(address, item, 2))
+
+		# The transaction-only signer represents an orphaned transaction that removed its last rule.
+		tx_type = TransactionType.ACCOUNT_OPERATION_RESTRICTION.value
+		database.upsert_transactions_for_height(2, [
+			create_transaction_entry(
+				2, f'account-restriction-{index}', type=tx_type,
+				type_name=TRANSACTION_TYPE_LABELS[tx_type], signer_address=address)
+			for index, address in enumerate((both_sources_address, transaction_only_address))
+		])
+		responses = {
+			address: create_account_restriction_item(address, [{
+				'restrictionFlags': AccountRestrictionFlags.MOSAIC_ID.value,
+				'values': [NATIVE_MOSAIC_ID]
+			}])
+			for address in (row_only_address, both_sources_address, transaction_only_address)
+		}
+		connector = self._connect_account_restriction_fork(responses)
+		row_addresses = database.get_account_restriction_addresses_updated_from_height(2)
+		transaction_addresses = database.get_confirmed_account_restriction_addresses_since(2)
+
+		# Act:
+		asyncio.run(self.puller.sync_block_headers())
+
+		# Assert:
+		self.assertEqual(sorted([row_only_address, both_sources_address]), row_addresses)
+		self.assertEqual(sorted([both_sources_address, transaction_only_address]), transaction_addresses)
+		self.assertEqual(sorted(account_restriction_path(address) for address in responses), sorted(
+			path for path in connector.paths if path.startswith('restrictions/account/')))
+		self.assertEqual([
+			create_expected_restriction_row(address, responses[address], 1) for address in sorted(responses)
+		], fetch_account_restriction_rows(database))
+
+	def test_sync_block_headers_deletes_orphaned_account_restrictions_when_node_reports_absence(self):
+		# Arrange:
+		database = self._seed_account_restriction_fork()
+		address = bytes.fromhex(SIGNER_ADDRESS)
+		unchanged_address = bytes.fromhex(RECIPIENT_ADDRESS)
+		item = create_account_restriction_item(address)
+		unchanged = create_expected_restriction_row(unchanged_address, create_account_restriction_item(unchanged_address), 1)
+		database.replace_account_restriction(address, create_expected_restriction_row(address, item, 2))
+		database.replace_account_restriction(unchanged_address, unchanged)
+		connector = self._connect_account_restriction_fork({address: {'code': 'ResourceNotFound', 'message': 'No restriction state'}})
+
+		# Act:
+		asyncio.run(self.puller.sync_block_headers())
+
+		# Assert:
+		self.assertEqual([unchanged], fetch_account_restriction_rows(database))
+		self.assertEqual([account_restriction_path(address)], [
+			path for path in connector.paths if path.startswith('restrictions/account/')])
+
+	def test_sync_block_headers_retains_rollback_data_and_marks_unhealthy_when_account_restriction_fetch_fails(self):
+		# Arrange:
+		database = self._seed_account_restriction_fork(
+			last_synced_height=2, last_synced_block_hash=bytes.fromhex('D' * 64), dirty_state_from_height=3)
+		address = bytes.fromhex(SIGNER_ADDRESS)
+		item = create_account_restriction_item(address)
+		database.replace_account_restriction(address, create_expected_restriction_row(address, item, 2))
+		before = self._capture_preserved_state()
+		# The response has the correct wrapper and address, but no restriction rule to store.
+		connector = self._connect_account_restriction_fork({address: create_account_restriction_item(address, [])})
+
+		# Act:
+		with self.assertRaisesRegex(ValueError, 'Invalid Symbol account restriction restrictions'):
+			asyncio.run(self.puller.sync_block_headers())
+
+		# Assert:
+		self._assert_preserved_state(before, {**before.sync_state, 'status': 'unhealthy'})
+		self.assertEqual([account_restriction_path(address)], [
+			path for path in connector.paths if path.startswith('restrictions/account/')])
+		self.assertEqual([], [path for path in connector.paths if path.startswith('blocks?pageSize=')])
 
 	def test_sync_block_headers_keeps_transaction_rows_idempotent_when_restarted(self):
 		# Arrange:

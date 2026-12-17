@@ -1,6 +1,7 @@
 import { fetchPriceByDate } from '@/app/api/stats';
 import { fetchTransactionInfo } from '@/app/api/transactions';
 import Avatar from '@/app/components/Avatar';
+import Card from '@/app/components/Card';
 import Field from '@/app/components/Field';
 import FieldTimestamp from '@/app/components/FieldTimestamp';
 import Section from '@/app/components/Section';
@@ -181,18 +182,18 @@ const TransactionInfo = ({ transactionInfo }) => {
 					</div>
 				</Section>
 			</div>
-			<Section title={t('section_transactionBody')}>
+			<Section title={t('section_transactionBody')} isCardHidden>
 				<div className={styles.transactionBody}>
 					{transactionInfo.body.map((transaction, index) => {
 						const { graphic, bodyFields } = transactionInfoPageConfig.transactions[transaction.type]
 							?? UNKNOWN_TRANSACTION_BODY_CONFIG;
 
 						return (
-							<div className="layout-flex-row-mobile-col" key={index}>
+							<Card className="layout-flex-row-mobile-col" key={index}>
 								<TransactionGraphic transaction={transaction} target={graphic.target} />
 								<Separator />
 								<TransactionBodyFields transaction={transaction} fields={bodyFields} />
-							</div>
+							</Card>
 						);
 					})}
 				</div>
