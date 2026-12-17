@@ -5773,6 +5773,41 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 		self.assertEqual(100, result[2])
 		self.assertEqual({'height': 1}, result[3])
 
+	@staticmethod
+	def _fetch_block_reward_and_version(database, height):
+		with database.connection.cursor() as cursor:
+			cursor.execute('SELECT block_reward, xmin::text FROM symbol_blocks WHERE height = %s', (height,))
+			return cursor.fetchone()
+
+	def _assert_upsert_blocks_stores_block_reward(self, block, expected_reward):
+		# Arrange:
+		database = self._create_database()
+
+		# Act:
+		database.upsert_blocks([block])
+
+		# Assert:
+		block_reward, _ = self._fetch_block_reward_and_version(database, block['height'])
+		self.assertEqual(expected_reward, block_reward)
+
+	def test_upsert_blocks_stores_supplied_block_reward(self):
+		self._assert_upsert_blocks_stores_block_reward(_create_block(1, block_reward=75), 75)
+
+	def test_upsert_blocks_stores_null_block_reward_when_not_supplied(self):
+		self._assert_upsert_blocks_stores_block_reward(_create_block(1), None)
+
+	def test_upsert_blocks_replaces_block_reward_on_conflict(self):
+		# Arrange:
+		database = self._create_database()
+		database.upsert_blocks([_create_block(1, block_reward=75)])
+
+		# Act:
+		database.upsert_blocks([_create_block(1, block_reward=50)])
+
+		# Assert:
+		block_reward, _ = self._fetch_block_reward_and_version(database, 1)
+		self.assertEqual(50, block_reward)
+
 	def test_rejects_duplicate_block_hash_for_different_heights(self):
 		# Arrange:
 		database = self._create_database()
@@ -5908,6 +5943,32 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 
 		self.assertEqual(0, receipt_count)
 		self.assertEqual(0, block_reward)
+
+	def test_upsert_receipts_for_height_keeps_block_row_when_reward_matches(self):
+		# Arrange:
+		database = self._create_database()
+		database.upsert_blocks([_create_block(1, block_reward=50)])
+		_, original_version = self._fetch_block_reward_and_version(database, 1)
+
+		# Act:
+		database.upsert_receipts_for_height(1, [_create_receipt(1, amount=50)], 50)
+
+		# Assert:
+		self.assertEqual((50, original_version), self._fetch_block_reward_and_version(database, 1))
+
+	def test_upsert_receipts_for_height_updates_block_row_when_reward_differs(self):
+		# Arrange:
+		database = self._create_database()
+		database.upsert_blocks([_create_block(1, block_reward=50)])
+		_, original_version = self._fetch_block_reward_and_version(database, 1)
+
+		# Act:
+		database.upsert_receipts_for_height(1, [_create_receipt(1, amount=75)], 75)
+
+		# Assert:
+		block_reward, row_version = self._fetch_block_reward_and_version(database, 1)
+		self.assertEqual(75, block_reward)
+		self.assertNotEqual(original_version, row_version)
 
 	def test_can_delete_blocks_from_height(self):
 		# Arrange:
