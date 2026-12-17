@@ -18,7 +18,7 @@ from common.tests.PostgresTestUtils import drop_symbol_block_tables_if_present
 from psycopg2 import Error as PsycopgError
 from psycopg2 import errorcodes, errors
 from psycopg2.extras import Json, RealDictCursor
-from symbolchain.sc import ReceiptType, TransactionType
+from symbolchain.sc import AccountRestrictionFlags, ReceiptType, TransactionType
 from symbolchain.symbol.Network import Network
 
 from puller.db.SymbolDatabase import RollbackRefreshEntries, SymbolDatabase
@@ -29,6 +29,11 @@ from puller.model.symbol.Transaction import TRANSACTION_TYPE_LABELS
 from puller.workflows import migrate_account_refresh
 from tests.facade.symbol.puller_test_utils import NATIVE_MOSAIC_ID, create_account_item, create_db_config
 from tests.test.PerformanceTestUtils import FailingClock, ScriptedClock
+from tests.test.SymbolAccountRestrictionTestUtils import (
+	create_account_restriction_item,
+	create_expected_restriction_row,
+	fetch_account_restriction_rows
+)
 from tests.test.SymbolDatabaseTestUtils import fetch_full_block_state, fetch_normalized_sync_state
 from tests.test.SymbolMetadataTestUtils import (
 	SCOPED_METADATA_KEY,
@@ -366,6 +371,22 @@ def _create_multisig_row(address_hex, updated_at_height):
 
 def _insert_account_refresh_snapshot_rows(database, refresh_entry):
 	database.upsert_account_refresh_page([refresh_entry], last_scanned_page=1)
+
+
+def _create_account_refresh_entries(run_id, snapshot_at, importances):
+	entries = []
+	for search_order, (address, importance) in enumerate(importances.items()):
+		account_row, mosaic_rows = _create_account_row(address, importance=str(importance))
+		entries.append({
+			'refresh_run_id': run_id,
+			'account_search_order': search_order,
+			'account_row': account_row,
+			'mosaic_rows': mosaic_rows,
+			'snapshot_height': 10,
+			'snapshot_at': snapshot_at
+		})
+
+	return entries
 
 
 def _create_namespace_row(namespace_id=NAMESPACE_ROOT_ID, full_name='root', observed_height=10, **overrides):
@@ -2314,6 +2335,7 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 			'symbol_account_refresh_accounts',
 			'symbol_account_refresh_mosaics',
 			'symbol_account_refresh_state',
+			'symbol_account_restrictions',
 			'symbol_accounts',
 			'symbol_alias_names',
 			'symbol_blocks',
@@ -2508,6 +2530,7 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 			'idx_symbol_account_refresh_state_last_completed_height',
 			'idx_symbol_account_refresh_state_last_successful_run_id',
 			'idx_symbol_account_refresh_state_status',
+			'idx_symbol_account_restrictions_updated_height',
 			'idx_symbol_accounts_address_height',
 			'idx_symbol_accounts_eligible',
 			'idx_symbol_accounts_harvesting',
@@ -5068,6 +5091,144 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 		self.assertEqual((Decimal('0'),), cursor.fetchone())
 
 	@staticmethod
+	def _begin_account_refresh_with_page(database, run_id, snapshot_at, importances, provisional_total_importance=None):
+		database.begin_account_refresh(run_id, snapshot_at)
+		database.upsert_account_refresh_page(
+			_create_account_refresh_entries(run_id, snapshot_at, importances), 1, provisional_total_importance)
+
+	@staticmethod
+	def _fetch_snapshot_importance_rows(database, run_id):
+		cursor = database.connection.cursor()
+		cursor.execute('''
+			SELECT address, importance_percentage, xmin::text
+			FROM symbol_account_refresh_accounts
+			WHERE refresh_run_id = %s
+			ORDER BY address
+		''', (run_id,))
+		return cursor.fetchall()
+
+	@staticmethod
+	def _fetch_current_importance_rows(database):
+		cursor = database.connection.cursor()
+		cursor.execute('SELECT address, importance_percentage, xmin::text FROM symbol_accounts ORDER BY address')
+		return cursor.fetchall()
+
+	def _assert_importance_percentages(self, expected, rows):
+		self.assertEqual(expected, {bytes(address).hex().upper(): percentage for address, percentage, _ in rows})
+
+	def test_get_last_successful_refresh_total_importance_sums_last_successful_run(self):
+		# Arrange:
+		database = self._create_database()
+		first_started_at = datetime.datetime(2026, 1, 1)
+		self._begin_account_refresh_with_page(database, 'run-1', first_started_at, {ADDRESS1: 100, ADDRESS2: 300})
+		database.finalize_account_refresh('run-1', NATIVE_MOSAIC_ID, 10, first_started_at)
+		second_started_at = datetime.datetime(2026, 1, 2)
+		self._begin_account_refresh_with_page(database, 'run-2', second_started_at, {ADDRESS1: 200, ADDRESS2: 600})
+		database.finalize_account_refresh('run-2', NATIVE_MOSAIC_ID, 10, second_started_at)
+
+		# Act:
+		total_importance = database.get_last_successful_refresh_total_importance()
+
+		# Assert:
+		self.assertEqual(Decimal(800), total_importance)
+		self.assertIsInstance(total_importance, Decimal)
+
+	def test_get_last_successful_refresh_total_importance_returns_none_without_successful_run(self):
+		# Arrange:
+		database = self._create_database()
+		self._begin_account_refresh_with_page(database, 'running', datetime.datetime(2026, 1, 1), {ADDRESS1: 100})
+
+		# Act:
+		total_importance = database.get_last_successful_refresh_total_importance()
+
+		# Assert:
+		self.assertIsNone(total_importance)
+
+	def test_upsert_account_refresh_page_stores_provisional_importance_percentage(self):
+		# Arrange: the page replaces one existing snapshot row and inserts another.
+		database = self._create_database()
+		snapshot_at = datetime.datetime(2026, 1, 1)
+		self._begin_account_refresh_with_page(database, 'run-1', snapshot_at, {ADDRESS1: 50})
+		entries = _create_account_refresh_entries('run-1', snapshot_at, {ADDRESS1: 100, ADDRESS2: 300})
+
+		# Act:
+		database.upsert_account_refresh_page(entries, 1, provisional_total_importance=Decimal(400))
+
+		# Assert:
+		self._assert_importance_percentages(
+			{ADDRESS1: Decimal('0.25'), ADDRESS2: Decimal('0.75')}, self._fetch_snapshot_importance_rows(database, 'run-1'))
+
+	def test_finalize_account_refresh_keeps_snapshot_rows_when_provisional_total_matches(self):
+		# Arrange:
+		database = self._create_database()
+		snapshot_at = datetime.datetime(2026, 1, 1)
+		self._begin_account_refresh_with_page(database, 'run-1', snapshot_at, {ADDRESS1: 100, ADDRESS2: 300}, Decimal(400))
+		before = self._fetch_snapshot_importance_rows(database, 'run-1')
+
+		# Act:
+		database.finalize_account_refresh('run-1', NATIVE_MOSAIC_ID, 10, snapshot_at)
+
+		# Assert:
+		after = self._fetch_snapshot_importance_rows(database, 'run-1')
+		self.assertEqual(before, after)
+		self._assert_importance_percentages({ADDRESS1: Decimal('0.25'), ADDRESS2: Decimal('0.75')}, after)
+
+	def test_finalize_account_refresh_updates_snapshot_rows_when_provisional_total_differs(self):
+		# Arrange:
+		database = self._create_database()
+		snapshot_at = datetime.datetime(2026, 1, 1)
+		self._begin_account_refresh_with_page(database, 'run-1', snapshot_at, {ADDRESS1: 100, ADDRESS2: 300}, Decimal(0))
+		before = self._fetch_snapshot_importance_rows(database, 'run-1')
+
+		# Act:
+		database.finalize_account_refresh('run-1', NATIVE_MOSAIC_ID, 10, snapshot_at)
+
+		# Assert:
+		after = self._fetch_snapshot_importance_rows(database, 'run-1')
+		self._assert_importance_percentages({ADDRESS1: Decimal(0), ADDRESS2: Decimal(0)}, before)
+		self._assert_importance_percentages({ADDRESS1: Decimal('0.25'), ADDRESS2: Decimal('0.75')}, after)
+		for before_row, after_row in zip(before, after):
+			self.assertNotEqual(before_row[2], after_row[2])
+
+	def _arrange_current_account_importance_refresh(self, database, second_started_at, second_importances):
+		first_started_at = datetime.datetime(2026, 1, 1)
+		self._begin_account_refresh_with_page(database, 'run-1', first_started_at, {ADDRESS1: 100, ADDRESS2: 300})
+		database.finalize_account_refresh('run-1', NATIVE_MOSAIC_ID, 10, first_started_at)
+		self._begin_account_refresh_with_page(database, 'run-2', second_started_at, second_importances, Decimal(400))
+
+	def test_finalize_account_refresh_keeps_current_account_rows_when_percentage_matches(self):
+		# Arrange:
+		database = self._create_database()
+		snapshot_at = datetime.datetime(2026, 1, 2)
+		self._arrange_current_account_importance_refresh(database, snapshot_at, {ADDRESS1: 100, ADDRESS2: 300})
+		before = self._fetch_current_importance_rows(database)
+
+		# Act:
+		database.finalize_account_refresh('run-2', NATIVE_MOSAIC_ID, 10, snapshot_at)
+
+		# Assert:
+		after = self._fetch_current_importance_rows(database)
+		self.assertEqual(before, after)
+		self._assert_importance_percentages({ADDRESS1: Decimal('0.25'), ADDRESS2: Decimal('0.75')}, after)
+
+	def test_finalize_account_refresh_updates_current_account_rows_when_percentage_differs(self):
+		# Arrange:
+		database = self._create_database()
+		snapshot_at = datetime.datetime(2026, 1, 2)
+		self._arrange_current_account_importance_refresh(database, snapshot_at, {ADDRESS1: 300, ADDRESS2: 300})
+		before = self._fetch_current_importance_rows(database)
+
+		# Act:
+		database.finalize_account_refresh('run-2', NATIVE_MOSAIC_ID, 10, snapshot_at)
+
+		# Assert:
+		after = self._fetch_current_importance_rows(database)
+		self._assert_importance_percentages({ADDRESS1: Decimal('0.25'), ADDRESS2: Decimal('0.75')}, before)
+		self._assert_importance_percentages({ADDRESS1: Decimal('0.5'), ADDRESS2: Decimal('0.5')}, after)
+		for before_row, after_row in zip(before, after):
+			self.assertNotEqual(before_row[2], after_row[2])
+
+	@staticmethod
 	def _seed_account_refresh_snapshot_for_ranks(database):
 		account_row1, mosaic_rows1 = _create_account_row(
 			ADDRESS1, importance='200', mosaics=[{'id': NATIVE_MOSAIC_ID, 'amount': '300'}])
@@ -7619,9 +7780,326 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 			'hash_lock_entries',
 			'secret_lock_entries',
 			'mosaic_restriction_entries',
-			'account_entries'), entries._fields)
-		self.assertEqual(((), (), (), (), (), (), ()), entries)
-		self.assertEqual((), entries.mosaic_restriction_entries)
+			'account_entries',
+			'account_restriction_entries'), entries._fields)
+		self.assertEqual(((), (), (), (), (), (), (), ()), entries)
+
+	def test_rollback_refresh_entries_keeps_existing_positional_fields(self):
+		# Arrange:
+		previous_entries = (
+			('namespace',), ('mosaic',), ('metadata',), ('hash lock',), ('secret lock',), ('mosaic restriction',), ('account',)
+		)
+
+		# Act:
+		entries = RollbackRefreshEntries(*previous_entries)
+
+		# Assert:
+		self.assertEqual((*previous_entries, ()), entries)
+		self.assertEqual(('account',), entries.account_entries)
+		self.assertEqual((), entries.account_restriction_entries)
+
+	@staticmethod
+	def _read_account_restriction_columns(database):
+		with database.connection.cursor() as cursor:
+			cursor.execute(
+				'''
+				SELECT column_name, data_type, is_nullable
+				FROM information_schema.columns
+				WHERE table_schema = 'public' AND table_name = 'symbol_account_restrictions'
+				ORDER BY ordinal_position
+				''')
+			return cursor.fetchall()
+
+	def test_create_tables_defines_account_restriction_columns(self):
+		# Arrange:
+		database = self._create_uninitialized_database()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		columns = self._read_account_restriction_columns(database)
+		self.assertEqual(
+			['address', 'restrictions', 'raw_payload', 'updated_at_height'],
+			[name for name, _, _ in columns])
+
+	def test_create_tables_defines_account_restriction_column_types(self):
+		# Arrange:
+		database = self._create_uninitialized_database()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		columns = self._read_account_restriction_columns(database)
+		self.assertEqual(
+			[('address', 'bytea'), ('restrictions', 'jsonb'), ('raw_payload', 'jsonb'), ('updated_at_height', 'bigint')],
+			[(name, data_type) for name, data_type, _ in columns])
+
+	def test_create_tables_defines_account_restriction_columns_as_not_nullable(self):
+		# Arrange:
+		database = self._create_uninitialized_database()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		columns = self._read_account_restriction_columns(database)
+		self.assertEqual(
+			[('address', 'NO'), ('restrictions', 'NO'), ('raw_payload', 'NO'), ('updated_at_height', 'NO')],
+			[(name, is_nullable) for name, _, is_nullable in columns])
+
+	def test_create_tables_defines_account_restriction_primary_key_on_address(self):
+		# Arrange:
+		database = self._create_uninitialized_database()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		with database.connection.cursor() as cursor:
+			cursor.execute(
+				'''
+				SELECT pg_get_constraintdef(oid) FROM pg_constraint
+				WHERE conrelid = 'public.symbol_account_restrictions'::regclass AND contype = 'p'
+				''')
+			self.assertEqual([('PRIMARY KEY (address)',)], cursor.fetchall())
+
+	def test_create_tables_defines_account_restriction_updated_at_height_index(self):
+		# Arrange:
+		database = self._create_uninitialized_database()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		with database.connection.cursor() as cursor:
+			cursor.execute(
+				'''
+				SELECT indexdef FROM pg_indexes
+				WHERE schemaname = 'public' AND tablename = 'symbol_account_restrictions' AND indexname = %s
+				''',
+				('idx_symbol_account_restrictions_updated_height',))
+			self.assertEqual([(
+				'CREATE INDEX idx_symbol_account_restrictions_updated_height ON public.symbol_account_restrictions '
+				'USING btree (updated_at_height)',)], cursor.fetchall())
+
+	@staticmethod
+	def _read_account_restriction_relation_ids(database):
+		with database.connection.cursor() as cursor:
+			cursor.execute(
+				'''
+				SELECT
+					'public.symbol_account_restrictions'::regclass::oid,
+					'public.idx_symbol_account_restrictions_updated_height'::regclass::oid
+				''')
+			return cursor.fetchone()
+
+	@staticmethod
+	def _seed_account_restriction(database, address, observed_height=1, restrictions=None):
+		item = create_account_restriction_item(address, restrictions)
+		row = create_expected_restriction_row(address, item, observed_height)
+		database.replace_account_restriction(address, row)
+		return row
+
+	def test_create_tables_twice_preserves_account_restriction_table_and_index(self):
+		# Arrange: the fixture calls create_tables for the first time.
+		database = self._create_database()
+		expected_row = self._seed_account_restriction(database, LOCK_OWNER)
+		relation_ids = self._read_account_restriction_relation_ids(database)
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		self.assertEqual(relation_ids, self._read_account_restriction_relation_ids(database))
+		self.assertEqual([expected_row], fetch_account_restriction_rows(database))
+
+	def test_replace_account_restriction_inserts_row_and_keeps_other_address(self):
+		# Arrange:
+		database = self._create_database()
+		sibling_row = self._seed_account_restriction(database, LOCK_OWNER_2, observed_height=4)
+		item = create_account_restriction_item(LOCK_OWNER)
+		row = create_expected_restriction_row(LOCK_OWNER, item, 5)
+		expected_rows = copy.deepcopy([row, sibling_row])
+
+		# Act:
+		database.replace_account_restriction(LOCK_OWNER, row)
+
+		# Assert:
+		self.assertEqual(expected_rows, fetch_account_restriction_rows(database))
+
+	def test_replace_account_restriction_replaces_row_and_keeps_other_address(self):
+		# Arrange:
+		database = self._create_database()
+		self._seed_account_restriction(database, LOCK_OWNER)
+		sibling_row = self._seed_account_restriction(database, LOCK_OWNER_2, observed_height=4)
+		item = create_account_restriction_item(LOCK_OWNER, [{
+			'restrictionFlags': AccountRestrictionFlags.TRANSACTION_TYPE.value | AccountRestrictionFlags.OUTGOING.value,
+			'values': [TransactionType.TRANSFER.value]
+		}])
+		replacement_row = create_expected_restriction_row(LOCK_OWNER, item, 5)
+		expected_rows = copy.deepcopy([replacement_row, sibling_row])
+
+		# Act:
+		database.replace_account_restriction(LOCK_OWNER, replacement_row)
+
+		# Assert:
+		self.assertEqual(expected_rows, fetch_account_restriction_rows(database))
+
+	def test_replace_account_restriction_deletes_row_and_keeps_other_address_when_row_is_none(self):
+		# Arrange:
+		database = self._create_database()
+		self._seed_account_restriction(database, LOCK_OWNER, observed_height=5)
+		sibling_row = self._seed_account_restriction(database, LOCK_OWNER_2, observed_height=4)
+
+		# Act:
+		database.replace_account_restriction(LOCK_OWNER, None)
+
+		# Assert:
+		self.assertEqual([sibling_row], fetch_account_restriction_rows(database))
+
+	def test_replace_account_restriction_rolls_back_delete_when_insert_fails(self):
+		# Arrange:
+		database = self._create_database()
+		original_row = self._seed_account_restriction(database, LOCK_OWNER)
+		invalid_row = {**original_row, 'updated_at_height': None}
+
+		# Act:
+		with self.assertRaises(errors.lookup(errorcodes.NOT_NULL_VIOLATION)) as error:
+			database.replace_account_restriction(LOCK_OWNER, invalid_row)
+
+		# Assert:
+		self.assertEqual('updated_at_height', error.exception.diag.column_name)
+		self.assertEqual([original_row], fetch_account_restriction_rows(database))
+
+	def test_account_restriction_addresses_use_inclusive_height_and_address_tie_breaker(self):
+		# Arrange:
+		database = self._create_database()
+		self._seed_account_restriction(database, LOCK_RECIPIENT, observed_height=4)
+		self._seed_account_restriction(database, LOCK_OWNER_2, observed_height=3)
+		self._seed_account_restriction(database, LOCK_OWNER, observed_height=5)
+		self._seed_account_restriction(database, bytes.fromhex(ADDRESS4), observed_height=4)
+
+		# Act:
+		addresses = database.get_account_restriction_addresses_updated_from_height(4)
+
+		# Assert:
+		self.assertEqual([bytes.fromhex(ADDRESS4), LOCK_RECIPIENT, LOCK_OWNER], addresses)
+		self.assertTrue(all(isinstance(address, bytes) for address in addresses))
+
+	def test_confirmed_account_restriction_addresses_use_distinct_signers_including_embedded(self):
+		# Arrange:
+		database = self._create_database()
+		database.upsert_blocks([_create_block(4), _create_block(5), _create_block(6)])
+		address_type = TransactionType.ACCOUNT_ADDRESS_RESTRICTION.value
+		mosaic_type = TransactionType.ACCOUNT_MOSAIC_RESTRICTION.value
+		operation_type = TransactionType.ACCOUNT_OPERATION_RESTRICTION.value
+		aggregate_type = TransactionType.AGGREGATE_COMPLETE.value
+		outside_signer = bytes.fromhex(ADDRESS4)
+		database.upsert_transactions_for_height(4, [create_transaction_entry(
+			4, 'below-boundary', type=address_type, type_name=TRANSACTION_TYPE_LABELS[address_type], signer_address=outside_signer)])
+		aggregate_entry = create_transaction_entry(
+			5, 'aggregate', type=aggregate_type, type_name=TRANSACTION_TYPE_LABELS[aggregate_type],
+			signer_address=bytes.fromhex('98' + '66' * 23))
+		database.upsert_transactions_for_height(5, [
+			create_transaction_entry(
+				5, 'at-boundary', type=address_type, type_name=TRANSACTION_TYPE_LABELS[address_type],
+				signer_address=LOCK_RECIPIENT, target_address=outside_signer),
+			aggregate_entry,
+			create_transaction_entry(
+				5, 'embedded', is_embedded=True, aggregate_hash=aggregate_entry['hash'],
+				type=mosaic_type, type_name=TRANSACTION_TYPE_LABELS[mosaic_type], signer_address=LOCK_OWNER)
+		])
+		database.upsert_transactions_for_height(6, [
+			create_transaction_entry(
+				6, 'above-boundary', type=operation_type, type_name=TRANSACTION_TYPE_LABELS[operation_type], signer_address=LOCK_OWNER_2),
+			create_transaction_entry(
+				6, 'repeat-signer', type=operation_type, type_name=TRANSACTION_TYPE_LABELS[operation_type], signer_address=LOCK_RECIPIENT)
+		])
+
+		# Act:
+		addresses = database.get_confirmed_account_restriction_addresses_since(5)
+
+		# Assert:
+		self.assertEqual([LOCK_OWNER, LOCK_OWNER_2, LOCK_RECIPIENT], addresses)
+		self.assertTrue(all(isinstance(address, bytes) for address in addresses))
+
+	def test_repair_rollback_deletes_account_restrictions_at_or_above_fork_height(self):
+		# Arrange:
+		database = self._create_database()
+		kept_row = self._seed_account_restriction(database, LOCK_OWNER, observed_height=1)
+		self._seed_account_restriction(database, LOCK_OWNER_2, observed_height=2)
+		self._seed_account_restriction(database, LOCK_RECIPIENT, observed_height=3)
+
+		# Act:
+		database.repair_rollback_from_height(
+			2, _create_sync_state(status='repairing', last_synced_height=1), RollbackRefreshEntries())
+
+		# Assert:
+		self.assertEqual([kept_row], fetch_account_restriction_rows(database))
+
+	def test_repair_rollback_applies_account_restriction_deletion_before_fork_height(self):
+		# Arrange: the row survives height-based deletion, so only the refresh entry can remove it.
+		database = self._create_database()
+		self._seed_account_restriction(database, LOCK_OWNER, observed_height=1)
+		kept_row = self._seed_account_restriction(database, LOCK_OWNER_2, observed_height=1)
+		entries = RollbackRefreshEntries(account_restriction_entries=[{'address': LOCK_OWNER, 'row': None}])
+
+		# Act:
+		database.repair_rollback_from_height(2, _create_sync_state(status='repairing', last_synced_height=1), entries)
+
+		# Assert:
+		self.assertEqual([kept_row], fetch_account_restriction_rows(database))
+
+	def test_repair_rollback_undoes_account_and_mosaic_restriction_and_lock_writes_when_commit_fails(self):
+		# Arrange:
+		database = self._create_database()
+		database.upsert_blocks([_create_block(1), _create_block(2)])
+		database.upsert_sync_state(_create_sync_state(chain_height=2, finalized_height=1, last_synced_height=2))
+		shared_rules = [{'restrictionFlags': AccountRestrictionFlags.MOSAIC_ID.value, 'values': [RESTRICTION_MOSAIC_ID]}]
+		self._seed_account_restriction(database, LOCK_OWNER_2, restrictions=shared_rules)
+		self._seed_account_restriction(database, LOCK_OWNER, observed_height=2, restrictions=[{
+			'restrictionFlags': AccountRestrictionFlags.MOSAIC_ID.value, 'values': ['133344558899AABB']
+		}])
+		database.upsert_hash_lock(_create_hash_lock_row(observed_height=2))
+		secret_key = create_secret_lock_search_key(LOCK_OWNER, LOCK_RECIPIENT, LOCK_SECRET, 'hash160')
+		database.replace_secret_locks(secret_key, [_create_secret_lock_row(observed_height=2)])
+		mosaic_key = MosaicRestrictionKey(MosaicRestrictionEntryType.GLOBAL, RESTRICTION_MOSAIC_ID, None)
+		database.replace_mosaic_restrictions(mosaic_key, [
+			_create_mosaic_restriction_row(entry_type=MosaicRestrictionEntryType.GLOBAL, observed_height=2)])
+
+		# Force an actual PostgreSQL commit failure after all repair writes, including the sync-state update.
+		with database.connection, database.connection.cursor() as cursor:
+			cursor.execute(
+				'''
+				ALTER TABLE symbol_account_restrictions ADD CONSTRAINT test_account_restrictions_deferred_unique
+					UNIQUE (restrictions) DEFERRABLE INITIALLY DEFERRED
+				''')
+
+		state_tables = (
+			'symbol_blocks', 'symbol_sync_state', 'symbol_account_restrictions', 'symbol_mosaic_restrictions',
+			'symbol_hash_locks', 'symbol_secret_locks'
+		)
+		before_state = self._fetch_table_state(database, state_tables)
+		duplicate_item = create_account_restriction_item(LOCK_OWNER, shared_rules)
+		refresh_entries = RollbackRefreshEntries(
+			hash_lock_entries=[{'row': _create_hash_lock_row(observed_height=1, status='used')}],
+			secret_lock_entries=[{'key': secret_key, 'rows': [_create_secret_lock_row(observed_height=1, status='used')]}],
+			mosaic_restriction_entries=[{'key': mosaic_key, 'rows': [_create_mosaic_restriction_row(
+				entry_type=MosaicRestrictionEntryType.GLOBAL, composite_hash=RESTRICTION_HASH_2)]}],
+			account_restriction_entries=[{'address': LOCK_OWNER, 'row': create_expected_restriction_row(
+				LOCK_OWNER, duplicate_item, 1)}])
+
+		# Act:
+		with self.assertRaises(errors.lookup(errorcodes.UNIQUE_VIOLATION)) as error:
+			database.repair_rollback_from_height(
+				2, _create_sync_state(status='repairing', chain_height=2, finalized_height=1, last_synced_height=1),
+				refresh_entries)
+
+		# Assert:
+		self.assertEqual('test_account_restrictions_deferred_unique', error.exception.diag.constraint_name)
+		self.assertEqual(before_state, self._fetch_table_state(database, state_tables))
 
 	def test_create_tables_creates_symbol_node_columns_and_nullability(self):
 		# Arrange:

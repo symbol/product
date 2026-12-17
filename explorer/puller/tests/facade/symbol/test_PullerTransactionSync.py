@@ -280,6 +280,7 @@ class SymbolPullerTransactionSyncTest(SymbolPullerTestBase):
 			'symbol_metadata': [],
 			'symbol_hash_locks': [],
 			'symbol_secret_locks': [],
+			'symbol_account_restrictions': [],
 			'symbol_mosaic_restrictions': []
 		}, {
 			table_name: rows
@@ -863,6 +864,7 @@ class SymbolPullerTransactionSyncTest(SymbolPullerTestBase):
 			'symbol_metadata': [],
 			'symbol_hash_locks': [],
 			'symbol_secret_locks': [],
+			'symbol_account_restrictions': [],
 			'symbol_mosaic_restrictions': [],
 			'symbol_sync_state': []
 		}, self._fetch_complete_batch_state())
