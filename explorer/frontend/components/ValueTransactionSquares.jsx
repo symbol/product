@@ -4,7 +4,7 @@ import ValueTransaction from './ValueTransaction';
 import styles from '@/app/styles/components/ValueTransactionSquares.module.scss';
 import styleVariables from '@/variant/styles/variables.json';
 import dynamic from 'next/dynamic';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 import { useState } from 'react';
 import { renderToString } from 'react-dom/server';
 

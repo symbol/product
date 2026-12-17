@@ -8,7 +8,7 @@ import { STATUS_ICON_COLOR_VARIANT } from '@/app/constants';
 import styles from '@/app/styles/components/ItemBlockMobile.module.scss';
 import { createPageHref } from '@/app/utils';
 import Link from 'next/link';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 
 const ItemBlockMobile = ({ data, chainStatus }) => {
 	const { t } = useTranslation();

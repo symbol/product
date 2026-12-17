@@ -6,7 +6,7 @@ import Separator from '@/app/components/Separator';
 import ValueAge from '@/app/components/ValueAge';
 import { DATA_REFRESH_INTERVAL } from '@/app/constants';
 import { useAsyncCall } from '@/app/utils';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 
 // The non-numeric epoch placeholders render as an empty progress bar.
 const initialFinalizationInfo = {

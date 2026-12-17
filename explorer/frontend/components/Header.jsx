@@ -12,7 +12,7 @@ import { createAssetURL, createPageHref, formatDate, useStorage, useToggle } fro
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 import { useState } from 'react';
 import { toast } from 'react-toastify';
 
