@@ -872,6 +872,18 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 
 		return dict(zip(ACCOUNT_REFRESH_STATE_COLUMNS, result)) if result else None
 
+	def get_last_successful_refresh_total_importance(self):  # pylint: disable=invalid-name
+		"""Gets the total for the next refresh's provisional percentages, or None if no successful snapshot exists."""
+
+		with self._database_transaction() as cursor:
+			cursor.execute('''
+				SELECT SUM(snapshot.importance)
+				FROM symbol_account_refresh_accounts snapshot
+				JOIN symbol_account_refresh_state state ON state.last_successful_run_id = snapshot.refresh_run_id
+				WHERE state.id = 1
+			''')
+			return cursor.fetchone()[0]
+
 	@contextmanager
 	def _database_transaction(self):
 		try:
@@ -1980,10 +1992,17 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 		account_row,
 		mosaic_rows,
 		snapshot_height,
-		snapshot_at
+		snapshot_at,
+		provisional_total_importance
 	):
+		importance_percentage_expression = '%(importance_percentage)s'
+		if provisional_total_importance is not None:
+			importance_percentage_expression = (
+				'CASE WHEN %(provisional_total)s::numeric = 0 THEN 0 '
+				'ELSE %(importance)s::numeric / %(provisional_total)s::numeric END')
+
 		cursor.execute(
-			'''
+			f'''
 			INSERT INTO symbol_account_refresh_accounts (
 				refresh_run_id,
 				address,
@@ -2005,7 +2024,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 				%(public_key)s,
 				%(account_type)s,
 				%(importance)s,
-				%(importance_percentage)s,
+				{importance_percentage_expression},
 				%(snapshot_height)s,
 				%(snapshot_at)s,
 				%(address_height)s
@@ -2026,7 +2045,8 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 				'refresh_run_id': refresh_run_id,
 				'account_search_order': account_search_order,
 				'snapshot_height': snapshot_height,
-				'snapshot_at': snapshot_at
+				'snapshot_at': snapshot_at,
+				'provisional_total': provisional_total_importance
 			})
 		cursor.execute(
 			'''
@@ -2061,7 +2081,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 					'snapshot_at': snapshot_at
 				})
 
-	def upsert_account_refresh_page(self, account_entries, last_scanned_page):
+	def upsert_account_refresh_page(self, account_entries, last_scanned_page, provisional_total_importance=None):
 		"""Upserts one account refresh page's current-state rows, snapshot rows, and diagnostic cursor in one transaction."""
 
 		with self._database_transaction() as cursor:
@@ -2078,7 +2098,8 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 					entry['account_row'],
 					entry['mosaic_rows'],
 					entry['snapshot_height'],
-					entry['snapshot_at'])
+					entry['snapshot_at'],
+					provisional_total_importance)
 			self._execute_upsert_account_refresh_state(cursor, {'last_scanned_page': last_scanned_page})
 
 	def finalize_account_refresh(self, refresh_run_id, native_mosaic_id, completed_height, completed_at):
@@ -2102,6 +2123,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 			if missing_height_count:
 				raise RuntimeError('Symbol account refresh has missing address heights')
 
+			# Pages use the previous run's total for provisional percentages. Only write changed percentages here.
 			cursor.execute(
 				'''
 				UPDATE symbol_account_refresh_accounts
@@ -2110,8 +2132,12 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 					ELSE importance::numeric / %s::numeric
 				END
 				WHERE refresh_run_id = %s
+					AND importance_percentage IS DISTINCT FROM CASE
+						WHEN %s = 0 THEN 0
+						ELSE importance::numeric / %s::numeric
+					END
 				''',
-				(total_importance, total_importance, refresh_run_id))
+				(total_importance, total_importance, refresh_run_id, total_importance, total_importance))
 
 			cursor.execute('DELETE FROM symbol_account_list_ranks WHERE refresh_run_id = %s', (refresh_run_id,))
 			cursor.execute(
@@ -2185,6 +2211,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 				FROM symbol_account_refresh_accounts snapshot
 				WHERE symbol_accounts.address = snapshot.address
 					AND snapshot.refresh_run_id = %s
+					AND symbol_accounts.importance_percentage IS DISTINCT FROM snapshot.importance_percentage
 				''',
 				(refresh_run_id,))
 			cursor.execute('''
