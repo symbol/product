@@ -82,6 +82,9 @@ class SymbolSyncPerformanceTest(TestCase):
 	def test_request_category_classifies_mosaic_restriction_search(self):
 		self._assert_request_category('GET', 'restrictions/mosaic', 'mosaic_restriction')
 
+	def test_request_category_classifies_account_restriction_detail(self):
+		self._assert_request_category('GET', 'restrictions/account/TATNE7Q5BITMUTRRN6IB4I7FLSDRDQGZTK2U44Q', 'account_restriction')
+
 	def test_request_category_classifies_unknown_path_as_other(self):
 		self._assert_request_category('GET', 'unrelated/path', 'other')
 
@@ -138,9 +141,10 @@ class SymbolSyncPerformanceTest(TestCase):
 			'http_retry_count', 'http_get_attempt_count', 'http_post_attempt_count', 'rate_limit_wait_ms',
 			'db_commit_count', 'db_commit_attempt_count', 'block_fetch_ms', 'transaction_fetch_ms', 'receipt_fetch_ms',
 			'resolution_fetch_ms', 'account_fetch_ms', 'namespace_fetch_ms', 'mosaic_fetch_ms', 'metadata_fetch_ms',
-			'hash_lock_fetch_ms', 'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms', 'dirty_account_count',
-			'dirty_namespace_count', 'dirty_mosaic_count', 'dirty_metadata_count', 'dirty_hash_lock_count',
-			'dirty_secret_lock_count', 'dirty_mosaic_restriction_count', 'block_transaction_receipt_write_ms',
+			'hash_lock_fetch_ms', 'secret_lock_fetch_ms', 'mosaic_restriction_fetch_ms', 'account_restriction_fetch_ms',
+			'dirty_account_count', 'dirty_namespace_count', 'dirty_mosaic_count', 'dirty_metadata_count', 'dirty_hash_lock_count',
+			'dirty_secret_lock_count', 'dirty_mosaic_restriction_count', 'dirty_account_restriction_count',
+			'block_transaction_receipt_write_ms',
 			'account_multisig_write_ms', 'current_state_write_ms', 'db_write_total_ms', 'db_commit_ms',
 			'http_get_attempts_by_category', 'http_post_attempts_by_category'
 		}, set(event))

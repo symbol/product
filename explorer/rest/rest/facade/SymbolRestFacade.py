@@ -22,13 +22,16 @@ from rest.model.symbol.TransactionView import SymbolTransactionView
 from rest.model.symbol.validation import SymbolDataInvalid
 
 DATABASE_UNAVAILABLE_MESSAGE = 'Symbol database is unavailable'
+ACCOUNT_LIST_VERIFICATION_CACHE_MAX_ENTRIES = 8
+# The current published run and the run it just replaced.
+ACCOUNT_STATISTICS_CACHE_MAX_ENTRIES = 2
 
 
 # The Symbol route groups share one facade and its injected dependencies.
 class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes,too-many-public-methods
 	"""Symbol Rest Facade."""
 
-	# The facade owns independent REST dependencies, account settings and the statistics cache.
+	# The facade owns independent REST dependencies, account settings, both statistics caches and the account list verification cache.
 	def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
 		self, symbol_db, node_config, native_mosaic_info, network, account_refresh_max_age_seconds=None,
 		harvesting_active_window_days=None, harvesting_balance_range=None, node_backing=None):
@@ -52,7 +55,12 @@ class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes,too-many
 		self.account_refresh_max_age_seconds = account_refresh_max_age_seconds
 		self.harvesting_active_window_days = harvesting_active_window_days
 		self.harvesting_balance_range = harvesting_balance_range
+		self.account_list_verification_cache = (
+			TtlCache(account_refresh_max_age_seconds, ACCOUNT_LIST_VERIFICATION_CACHE_MAX_ENTRIES)
+			if account_refresh_max_age_seconds is not None else None)
 		self.statistics_cache = TtlCache(STATISTICS_CACHE_TTL_SECONDS, STATISTICS_CACHE_MAX_ENTRIES)
+		self.account_statistics_cache = (
+			TtlCache(account_refresh_max_age_seconds, ACCOUNT_STATISTICS_CACHE_MAX_ENTRIES) if account_refresh_max_age_seconds is not None else None)
 		self.node_backing = node_backing
 		self.symbol_connector = SymbolConnector(node_config.base_url)
 		self.symbol_connector.timeout_seconds = node_config.timeout_seconds
@@ -288,7 +296,8 @@ class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes,too-many
 			raise ValueError('Symbol harvesting active window is required')
 
 		accounts = self.symbol_db.get_account_list(
-			query, self.account_refresh_max_age_seconds, self.harvesting_active_window_days)
+			query, self.account_refresh_max_age_seconds, self.harvesting_active_window_days,
+			verification_cache=self.account_list_verification_cache)
 		return [SymbolAccountListView(account, self.network, self.native_mosaic_info).to_dict() for account in accounts]
 
 	def get_account_statistics(self):
@@ -304,7 +313,8 @@ class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes,too-many
 			raise ValueError('Symbol harvesting balance range is required')
 
 		statistics = self.symbol_db.get_account_statistics(
-			self.account_refresh_max_age_seconds, self.harvesting_active_window_days, self.harvesting_balance_range)
+			self.account_refresh_max_age_seconds, self.harvesting_active_window_days, self.harvesting_balance_range,
+			cache=self.account_statistics_cache)
 		return SymbolAccountStatisticsView(statistics).to_dict()
 
 	def get_account_harvests(self, query):
