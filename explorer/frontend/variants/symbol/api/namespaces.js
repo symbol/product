@@ -1,7 +1,14 @@
-import { stubNamespaces } from './fixtures';
-import { stubValue } from './stub';
-import { createApiUrl, createPage, createSearchCriteria, createSearchURL, makeRequest } from '@/app/utils/server';
+import { mosaicInfoFromDTO } from './mosaics';
+import {
+	createApiUrl,
+	createPage,
+	createSearchCriteria,
+	createSearchURL,
+	createTryFetchInfoFunction,
+	makeRequest
+} from '@/app/utils/server';
 
+/** @typedef {import('../types/Namespace').NamespaceDetail} NamespaceDetail */
 /** @typedef {import('../types/Namespace').NamespaceInfo} NamespaceInfo */
 
 /**
@@ -23,7 +30,16 @@ export const fetchNamespacePage = async searchParams => {
 	return createPage(namespaces, searchCriteria.pageNumber, namespaceInfoFromDTO);
 };
 
-export const fetchNamespaceInfo = stubValue(stubNamespaces[0]);
+/**
+ * Fetches Symbol namespace detail from Explorer REST.
+ * @param {string} id - The namespace ID or name.
+ * @returns {Promise<NamespaceDetail|null>} The namespace detail.
+ */
+export const fetchNamespaceInfo = createTryFetchInfoFunction(async id => {
+	const namespace = await makeRequest(createApiUrl(`namespace/${id}`));
+
+	return namespaceDetailFromDTO(namespace);
+});
 
 /**
  * Maps the namespace info from the DTO.
@@ -39,4 +55,20 @@ const namespaceInfoFromDTO = data => ({
 	registrationHeight: data.registeredHeight,
 	expirationHeight: data.expirationHeight,
 	isUnlimitedDuration: !data.expirationHeight
+});
+
+/**
+ * Maps the namespace detail from the DTO.
+ * @param {object} data - Raw data from the response.
+ * @returns {NamespaceDetail} The mapped namespace detail.
+ */
+const namespaceDetailFromDTO = data => ({
+	...namespaceInfoFromDTO(data),
+	// The shared page renders sub-namespace names as text.
+	subNamespaces: data.subNamespaces.map(subNamespace => subNamespace.namespaceName),
+	namespaceMosaics: data.namespaceMosaics.map(group => ({
+		namespaceId: group.namespaceId,
+		namespaceName: group.namespaceName,
+		data: group.data.map(mosaicInfoFromDTO)
+	}))
 });
