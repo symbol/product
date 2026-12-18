@@ -34,7 +34,7 @@ import {
 	useWalletRefreshLifecycle
 } from '@/app/hooks';
 import { $t } from '@/app/localization';
-import { validateRequired } from '@/app/utils';
+import { getReservedAmountsInfo, validateRequired } from '@/app/utils';
 import React from 'react';
 import Animated, { FadeInDown, FadeInUp, FadeOut, FadeOutUp, withDelay, withTiming } from 'react-native-reanimated';
 
@@ -127,18 +127,27 @@ export const CreateMosaic = () => {
 	});
 
 	// Transaction fees
-	const { data: transactionFees, isReady: isFeesReady } = useTransactionFees({
+	const { data: transactionFees, reservedAmounts, isReady: isFeesReady } = useTransactionFees({
 		createTransaction: createMosaicTransaction,
 		walletController,
 		isActive: isWalletReady && isFormValid,
-		dependencies: [divisibility, supply, duration, isNeverExpiring, flags]
+		dependencies: [divisibility, supply, duration, isNeverExpiring, flags],
+		transactionFeeTierLevel: transactionSpeed,
+		senderAccountInfo: walletController.currentAccountInfo
+	});
+	const reservedAmountsInfo = getReservedAmountsInfo({
+		reservedAmounts,
+		signerAccountInfo: walletController.currentAccountInfo,
+		senderAccountInfo: walletController.currentAccountInfo,
+		networkProperties
 	});
 
 	// Derived state
 	const blockGenerationTargetTime = networkProperties?.blockGenerationTargetTime;
 	const isButtonDisabled = !isNetworkConnectionReady
 		|| !isFormValid
-		|| !isFeesReady;
+		|| !isFeesReady
+		|| reservedAmountsInfo?.isBalanceSufficient === false;
 
 	// Handlers
 	const handleExpiryToggle = isExpiring => {
@@ -294,6 +303,7 @@ export const CreateMosaic = () => {
 								feeTiers={transactionFees}
 								value={transactionSpeed}
 								ticker={ticker}
+								reservedAmountsInfo={reservedAmountsInfo}
 								onChange={changeTransactionSpeed}
 							/>
 						</Animated.View>

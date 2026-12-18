@@ -1,6 +1,7 @@
 import { CreateMosaic } from '@/brand/screens/mosaic/CreateMosaic';
 import { DEFAULT_MOSAIC_DIVISIBILITY, MOSAIC_NEVER_EXPIRING_DURATION } from '@/brand/screens/mosaic/constants';
 import { AccountFixtureBuilder } from '__fixtures__/local/AccountFixtureBuilder';
+import { AccountInfoFixtureBuilder } from '__fixtures__/local/AccountInfoFixtureBuilder';
 import { NetworkPropertiesFixtureBuilder } from '__fixtures__/local/NetworkPropertiesFixtureBuilder';
 import { TransactionFeeFixtureBuilder } from '__fixtures__/local/TransactionFeeFixtureBuilder';
 import { ScreenTester } from '__tests__/ScreenTester';
@@ -11,6 +12,7 @@ import { createAddressBookMock, mockLocalization, mockPasscode, mockRouter, mock
 const CHAIN_NAME = 'symbol';
 const NETWORK_IDENTIFIER = 'testnet';
 const TICKER = 'XYM';
+const DEFAULT_CURRENT_ACCOUNT_BALANCE = '1000';
 
 const TOKEN_ID = '78C3CDF0896248DB';
 const VALID_SUPPLY = '100';
@@ -42,6 +44,9 @@ const SCREEN_TEXT = {
 	textExpirationPermanent: 'screen_mosaic_description_expirationPermanent',
 	textDurationBlocksChip: 'screen_mosaic_chip_durationBlocks',
 	textSmallestSendWhole: 'screen_mosaic_label_wholeTokensOnly',
+
+	// Fee alert
+	textAlertInsufficientBalance: 'component_feeSelector_alert_insufficientBalance_description',
 
 	// Buttons
 	buttonSend: 'button_send',
@@ -113,9 +118,11 @@ const symbolNetworkProperties = NetworkPropertiesFixtureBuilder
 
 // Transaction Fee Fixtures
 
-const transactionFees = TransactionFeeFixtureBuilder
-	.createWithAmounts('0.1', '0.2', '0.3', CHAIN_NAME, NETWORK_IDENTIFIER)
-	.build();
+const transactionFees = [
+	TransactionFeeFixtureBuilder
+		.createWithAmounts('0.1', '0.2', '0.3', CHAIN_NAME, NETWORK_IDENTIFIER)
+		.build()
+];
 
 // Mock Mosaic Creation Transaction Bundle (returned by the token module)
 
@@ -138,6 +145,7 @@ const mosaicSupplyChangeTransaction = {
 
 const mosaicAggregateTransaction = {
 	type: 'aggregateComplete',
+	signerAddress: currentAccount.address,
 	innerTransactions: [mosaicDefinitionTransaction, mosaicSupplyChangeTransaction],
 	fee: { token: { amount: '0.1' } }
 };
@@ -165,15 +173,20 @@ const createTransferModuleMock = () => ({
 
 // Setup
 
-const setupMocks = () => {
+const setupMocks = (overrides = {}) => {
 	mockLocalization();
 
+	const currentAccountInfo = AccountInfoFixtureBuilder
+		.createWithAccount(CHAIN_NAME, NETWORK_IDENTIFIER, 0)
+		.setBalance(overrides.currentAccountBalance ?? DEFAULT_CURRENT_ACCOUNT_BALANCE)
+		.build();
 	const walletControllerMock = mockWalletController({
 		chainName: CHAIN_NAME,
 		networkIdentifier: NETWORK_IDENTIFIER,
 		ticker: TICKER,
 		networkProperties: symbolNetworkProperties,
 		currentAccount,
+		currentAccountInfo,
 		accounts: {
 			[NETWORK_IDENTIFIER]: walletAccounts
 		},
@@ -434,6 +447,22 @@ describe('screens/mosaic/CreateMosaic', () => {
 		});
 	});
 
+	describe('fee alert', () => {
+		it('shows the insufficient balance alert when sender is current account and not enough balance', async () => {
+			// Arrange:
+			setupMocks({ currentAccountBalance: '0.19' });
+			const screenTester = await renderCreateMosaicScreen();
+
+			// Act:
+			screenTester.inputText(SCREEN_TEXT.inputTotalSupplyLabel, VALID_SUPPLY);
+			await screenTester.waitForTimer(); // fee calculation
+
+			// Assert:
+			screenTester.expectText([SCREEN_TEXT.textAlertInsufficientBalance]);
+			screenTester.expectButtonDisabled(SCREEN_TEXT.buttonSend);
+		});
+	});
+
 	describe('send transaction flow', () => {
 		const runSendTransactionTest = (description, config, expected) => {
 			it(description, async () => {
@@ -459,7 +488,7 @@ describe('screens/mosaic/CreateMosaic', () => {
 				// Assert:
 				expect(walletControllerMock.modules.mosaic.createTransaction)
 					.toHaveBeenCalledWith(expect.objectContaining(expected.transactionOptions));
-				expect(walletControllerMock.signTransactionBundle).toHaveBeenCalledWith(mosaicTransactionBundle);
+				expect(walletControllerMock.signTransactionBundle).toHaveBeenCalledWith(mosaicTransactionBundle, undefined);
 				expect(walletControllerMock.announceSignedTransactionBundle).toHaveBeenCalledWith(signedTransactionBundle);
 			});
 		};

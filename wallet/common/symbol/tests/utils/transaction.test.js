@@ -9,7 +9,7 @@ import {
 } from '../../src/constants';
 import {
 	calculateEffectiveFee,
-	calculateReservedFeeAmount,
+	calculateReservedAmounts,
 	calculateTransactionFees,
 	calculateTransactionSize,
 	cosignTransaction,
@@ -537,43 +537,6 @@ describe('utils/transaction', () => {
 			expect(result).toStrictEqual(expectedResult);
 		});
 
-		it('returns the signed aggregate transaction with cosignatures when cosignaturePrivateKeys is provided', () => {
-			// Arrange:
-			const transaction = walletTransactions[1]; // Aggregate complete transaction
-			const { privateKey } = walletStorageAccounts.testnet[0];
-			const cosignaturePrivateKeys = [
-				walletStorageAccounts.testnet[1].privateKey,
-				walletStorageAccounts.testnet[2].privateKey
-			];
-
-			// Act:
-			const result = signTransaction(networkProperties.networkIdentifier, transaction, privateKey, cosignaturePrivateKeys);
-
-			// Assert:
-			expect(result).toHaveProperty('hash');
-			expect(result).toHaveProperty('dto');
-			expect(result.dto).toHaveProperty('payload');
-			// The payload should contain the cosignatures (each cosignature is 104 bytes = 208 hex chars)
-			// Verify the payload is longer than it would be without cosignatures
-			const resultWithoutCosignatures = signTransaction(networkProperties.networkIdentifier, transaction, privateKey, []);
-			expect(result.dto.payload.length).toBeGreaterThan(resultWithoutCosignatures.dto.payload.length);
-			// Each cosignature adds 104 bytes (208 hex chars): 8 (version) + 32 (publicKey) + 64 (signature)
-			const expectedAdditionalLength = cosignaturePrivateKeys.length * 208;
-			expect(result.dto.payload.length - resultWithoutCosignatures.dto.payload.length).toBe(expectedAdditionalLength);
-		});
-
-		it('throws when cosignaturePrivateKeys are provided for non-aggregate transactions', () => {
-			// Arrange:
-			const transaction = walletTransactions[0]; // Non-aggregate transaction (namespace registration)
-			const { privateKey } = walletStorageAccounts.testnet[0];
-			const cosignaturePrivateKeys = [
-				walletStorageAccounts.testnet[1].privateKey
-			];
-
-			// Act & Assert:
-			expect(() => signTransaction(networkProperties.networkIdentifier, transaction, privateKey, cosignaturePrivateKeys))
-				.toThrow('Cosignatures can only be added to aggregate transactions');
-		});
 	});
 
 	describe('cosignTransaction', () => {
@@ -609,7 +572,7 @@ describe('utils/transaction', () => {
 		const HASH_LOCK_DEADLINE = { timestamp: 1_700_007_200_000, adjusted: 32_756_733_000 };
 		const AGGREGATE_BONDED_DEADLINE = { timestamp: 1_700_172_800_000, adjusted: 32_922_333_000 };
 
-		const createMultisigBundle = (bundleType, cosignaturePrivateKeys = []) => {
+		const createMultisigBundle = bundleType => {
 			const innerTransfer = {
 				type: TransactionType.TRANSFER,
 				signerPublicKey: signerAccount.publicKey,
@@ -619,6 +582,7 @@ describe('utils/transaction', () => {
 			const hashLockTx = {
 				type: TransactionType.HASH_LOCK,
 				signerPublicKey: signerAccount.publicKey,
+				signerAddress: signerAccount.address,
 				token: {
 					id: networkProperties.networkCurrency.id,
 					amount: HASH_LOCK_AMOUNT,
@@ -639,7 +603,7 @@ describe('utils/transaction', () => {
 				deadline: AGGREGATE_BONDED_DEADLINE
 			};
 
-			return new TransactionBundle([hashLockTx, aggregateBondedTx], { type: bundleType, cosignaturePrivateKeys });
+			return new TransactionBundle([hashLockTx, aggregateBondedTx], { type: bundleType });
 		};
 
 		it('signs each transaction for non-multisig bundle', () => {
@@ -677,8 +641,7 @@ describe('utils/transaction', () => {
 			it(description, () => {
 				// Arrange:
 				const { bundleType } = config;
-				const cosignaturePrivateKeys = [cosignerAccount.privateKey];
-				const bundle = createMultisigBundle(bundleType, cosignaturePrivateKeys);
+				const bundle = createMultisigBundle(bundleType);
 
 				// Act:
 				const result = signTransactionBundle(
@@ -689,7 +652,7 @@ describe('utils/transaction', () => {
 
 				// Assert:
 				expect(result).toBeInstanceOf(TransactionBundle);
-				expect(result.metadata).toStrictEqual({ type: bundleType, cosignaturePrivateKeys });
+				expect(result.metadata).toStrictEqual({ type: bundleType });
 				expect(result.transactions).toHaveLength(2);
 				const [signedHashLock, signedAggregateBonded] = result.transactions;
 				expect(signedHashLock).toHaveProperty('hash');
@@ -769,21 +732,62 @@ describe('utils/transaction', () => {
 			runCalculateEffectiveFeeTest(description, config, expected));
 	});
 
-	describe('calculateReservedFeeAmount', () => {
-		it('returns total fee of the transactions', () => {
-			// Arrange:
-			const fees = [
-				createTransactionFee(networkProperties, '0.0304'),
-				createTransactionFee(networkProperties, '0.2')
-			];
-			const expectedFeeAmount = '0.2304';
+	describe('calculateReservedAmounts', () => {
+		const otherAccount = walletStorageAccounts.testnet[1];
 
-			// Act:
-			const result = calculateReservedFeeAmount(fees);
+		const runCalculateReservedAmountsTest = (description, config, expected) => {
+			it(description, () => {
+				// Act:
+				const result = calculateReservedAmounts(config.transactions, config.fees);
 
-			// Assert:
-			expect(result).toBe(expectedFeeAmount);
-		});
+				// Assert:
+				expect(result).toStrictEqual(expected.reservedAmounts);
+			});
+		};
+
+		const calculateReservedAmountsTests = [
+			{
+				description: 'returns the sum of the fees for the signer of several transactions',
+				config: {
+					transactions: [
+						{ type: TransactionType.TRANSFER, signerAddress: currentAccount.address },
+						{ type: TransactionType.TRANSFER, signerAddress: currentAccount.address }
+					],
+					fees: [
+						createTransactionFee(networkProperties, '0.1'),
+						createTransactionFee(networkProperties, '0.2')
+					]
+				},
+				expected: { reservedAmounts: { [currentAccount.address]: '0.3' } }
+			},
+			{
+				description: 'returns a separate amount for each signer',
+				config: {
+					transactions: [
+						{ type: TransactionType.TRANSFER, signerAddress: currentAccount.address },
+						{ type: TransactionType.TRANSFER, signerAddress: otherAccount.address }
+					],
+					fees: [
+						createTransactionFee(networkProperties, '0.1'),
+						createTransactionFee(networkProperties, '0.2')
+					]
+				},
+				expected: { reservedAmounts: { [currentAccount.address]: '0.1', [otherAccount.address]: '0.2' } }
+			},
+			{
+				description: 'adds the locked amount for the signer of a hash lock transaction',
+				config: {
+					transactions: [
+						{ type: TransactionType.HASH_LOCK, signerAddress: currentAccount.address, token: { amount: '10' } }
+					],
+					fees: [createTransactionFee(networkProperties, '0.1')]
+				},
+				expected: { reservedAmounts: { [currentAccount.address]: '10.1' } }
+			}
+		];
+
+		calculateReservedAmountsTests.forEach(test =>
+			runCalculateReservedAmountsTest(test.description, test.config, test.expected));
 	});
 
 	describe('getUnresolvedIdsFromTransactions', () => {

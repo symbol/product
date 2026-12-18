@@ -3,11 +3,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 /** @typedef {import('@/app/types/Wallet').MainWalletController} MainWalletController */
 
 /**
- * React hook to resolve which of the network accounts are multisig. Seeds the result from the
- * cached account infos for instant display, then refreshes each entry with a light multisig
+ * React hook to resolve which of the network accounts are multisig and which are cosignatories. Seeds the
+ * result from the cached account infos for instant display, then refreshes each entry with a light multisig
  * info request.
  * @param {MainWalletController} walletController - The wallet controller instance.
- * @returns {{ accountMultisigStates: {[publicKey: string]: boolean} }} Map of account public keys to their multisig state.
+ * @returns {{
+ *   accountMultisigStates: {[publicKey: string]: boolean},
+ *   accountCosignatoryStates: {[publicKey: string]: boolean}
+ * }} Maps of account public keys to their multisig state and to their cosignatory state.
  */
 export const useAccountMultisigStates = walletController => {
 	const {
@@ -50,7 +53,8 @@ export const useAccountMultisigStates = walletController => {
 
 				return {
 					publicKey: account.publicKey,
-					isMultisig: multisigInfo.cosignatories.length > 0
+					isMultisig: multisigInfo.cosignatories.length > 0,
+					isCosignatory: multisigInfo.multisigAddresses.length > 0
 				};
 			} catch {
 				return null;
@@ -62,22 +66,25 @@ export const useAccountMultisigStates = walletController => {
 		const newFetchedStates = {};
 		results.forEach(result => {
 			if (result)
-				newFetchedStates[result.publicKey] = result.isMultisig;
+				newFetchedStates[result.publicKey] = result;
 		});
 
 		setFetchedStates(newFetchedStates);
 	}, [networkApi, networkProperties]);
 
 	// Merge maps. Fetched state wins over the cached account info seed
-	const accountMultisigStates = useMemo(() => {
-		const states = {};
+	const { accountMultisigStates, accountCosignatoryStates } = useMemo(() => {
+		const multisigStates = {};
+		const cosignatoryStates = {};
 
 		networkAccounts.forEach(account => {
 			const cachedInfo = accountInfos[networkIdentifier][account.publicKey];
-			states[account.publicKey] = fetchedStates[account.publicKey] ?? cachedInfo?.isMultisig ?? false;
+			const fetchedState = fetchedStates[account.publicKey];
+			multisigStates[account.publicKey] = fetchedState?.isMultisig ?? cachedInfo?.isMultisig ?? false;
+			cosignatoryStates[account.publicKey] = fetchedState?.isCosignatory ?? cachedInfo?.multisigAddresses?.length > 0;
 		});
 
-		return states;
+		return { accountMultisigStates: multisigStates, accountCosignatoryStates: cosignatoryStates };
 	}, [networkAccounts, accountInfos, networkIdentifier, fetchedStates]);
 
 	// Fetch multisig states only when the set of accounts changes (not on reorder)
@@ -86,6 +93,7 @@ export const useAccountMultisigStates = walletController => {
 	}, [accountsKey, networkApi, networkIdentifier]);
 
 	return {
-		accountMultisigStates
+		accountMultisigStates,
+		accountCosignatoryStates
 	};
 };

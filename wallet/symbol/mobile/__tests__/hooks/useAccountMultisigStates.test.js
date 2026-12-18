@@ -1,4 +1,4 @@
-import { useAccountMultisigStates } from '@/app/screens/account/hooks/useAccountMultisigStates';
+import { useAccountMultisigStates } from '@/app/hooks/useAccountMultisigStates';
 import { AccountFixtureBuilder } from '__fixtures__/local/AccountFixtureBuilder';
 import { AccountInfoFixtureBuilder } from '__fixtures__/local/AccountInfoFixtureBuilder';
 import { NetworkPropertiesFixtureBuilder } from '__fixtures__/local/NetworkPropertiesFixtureBuilder';
@@ -33,8 +33,9 @@ const networkProperties = NetworkPropertiesFixtureBuilder
 // Multisig Info Responses
 
 const MultisigInfoResponse = {
-	MULTISIG: { cosignatories: [otherAccount.address] },
-	REGULAR: { cosignatories: [] },
+	MULTISIG: { cosignatories: [otherAccount.address], multisigAddresses: [] },
+	COSIGNATORY: { cosignatories: [], multisigAddresses: [otherAccount.address] },
+	REGULAR: { cosignatories: [], multisigAddresses: [] },
 	ERROR: 'error'
 };
 
@@ -48,6 +49,10 @@ const createCachedAccountInfo = (account, isMultisig) => AccountInfoFixtureBuild
 
 const testedAccountInfoMultisig = createCachedAccountInfo(testedAccount, true);
 const testedAccountInfoRegular = createCachedAccountInfo(testedAccount, false);
+const testedAccountInfoCosignatory = {
+	...testedAccountInfoRegular,
+	multisigAddresses: [otherAccount.address]
+};
 
 const createAccountInfos = cachedAccountInfo => ({
 	[NETWORK_IDENTIFIER]: cachedAccountInfo
@@ -97,7 +102,8 @@ describe('hooks/useAccountMultisigStates', () => {
 	runHookContractTest(useAccountMultisigStates, {
 		props: [createWalletControllerMock({ networkApi: createPendingNetworkApiMock() })],
 		contract: {
-			accountMultisigStates: 'object'
+			accountMultisigStates: 'object',
+			accountCosignatoryStates: 'object'
 		}
 	});
 
@@ -115,6 +121,7 @@ describe('hooks/useAccountMultisigStates', () => {
 
 				// Assert:
 				expect(hookTester.currentResult.accountMultisigStates[testedAccount.publicKey]).toBe(expected.isMultisig);
+				expect(hookTester.currentResult.accountCosignatoryStates[testedAccount.publicKey]).toBe(expected.isCosignatory);
 			});
 		};
 
@@ -122,17 +129,22 @@ describe('hooks/useAccountMultisigStates', () => {
 			{
 				description: 'seeds true from cached multisig account info',
 				config: { cachedAccountInfo: testedAccountInfoMultisig },
-				expected: { isMultisig: true }
+				expected: { isMultisig: true, isCosignatory: false }
+			},
+			{
+				description: 'seeds cosignatory state from cached cosignatory account info',
+				config: { cachedAccountInfo: testedAccountInfoCosignatory },
+				expected: { isMultisig: false, isCosignatory: true }
 			},
 			{
 				description: 'seeds false from cached regular account info',
 				config: { cachedAccountInfo: testedAccountInfoRegular },
-				expected: { isMultisig: false }
+				expected: { isMultisig: false, isCosignatory: false }
 			},
 			{
 				description: 'defaults to false when no cached account info exists',
 				config: { cachedAccountInfo: null },
-				expected: { isMultisig: false }
+				expected: { isMultisig: false, isCosignatory: false }
 			}
 		];
 
@@ -163,6 +175,7 @@ describe('hooks/useAccountMultisigStates', () => {
 					expect(hookTester.currentResult.accountMultisigStates[otherAccount.publicKey]).toBe(true);
 				});
 				expect(hookTester.currentResult.accountMultisigStates[testedAccount.publicKey]).toBe(expected.isMultisig);
+				expect(hookTester.currentResult.accountCosignatoryStates[testedAccount.publicKey]).toBe(expected.isCosignatory);
 			});
 		};
 
@@ -173,7 +186,15 @@ describe('hooks/useAccountMultisigStates', () => {
 					cachedAccountInfo: testedAccountInfoRegular,
 					multisigInfoResponse: MultisigInfoResponse.MULTISIG
 				},
-				expected: { isMultisig: true }
+				expected: { isMultisig: true, isCosignatory: false }
+			},
+			{
+				description: 'overrides cached false with fetched cosignatory info',
+				config: {
+					cachedAccountInfo: testedAccountInfoRegular,
+					multisigInfoResponse: MultisigInfoResponse.COSIGNATORY
+				},
+				expected: { isMultisig: false, isCosignatory: true }
 			},
 			{
 				description: 'overrides cached true with fetched regular info',
@@ -181,7 +202,15 @@ describe('hooks/useAccountMultisigStates', () => {
 					cachedAccountInfo: testedAccountInfoMultisig,
 					multisigInfoResponse: MultisigInfoResponse.REGULAR
 				},
-				expected: { isMultisig: false }
+				expected: { isMultisig: false, isCosignatory: false }
+			},
+			{
+				description: 'overrides cached cosignatory state with fetched regular info',
+				config: {
+					cachedAccountInfo: testedAccountInfoCosignatory,
+					multisigInfoResponse: MultisigInfoResponse.REGULAR
+				},
+				expected: { isMultisig: false, isCosignatory: false }
 			},
 			{
 				description: 'sets true from fetched multisig info when no cached account info exists',
@@ -189,7 +218,7 @@ describe('hooks/useAccountMultisigStates', () => {
 					cachedAccountInfo: null,
 					multisigInfoResponse: MultisigInfoResponse.MULTISIG
 				},
-				expected: { isMultisig: true }
+				expected: { isMultisig: true, isCosignatory: false }
 			},
 			{
 				description: 'keeps cached true when fetch fails',
@@ -197,7 +226,7 @@ describe('hooks/useAccountMultisigStates', () => {
 					cachedAccountInfo: testedAccountInfoMultisig,
 					multisigInfoResponse: MultisigInfoResponse.ERROR
 				},
-				expected: { isMultisig: true }
+				expected: { isMultisig: true, isCosignatory: false }
 			},
 			{
 				description: 'keeps false when fetch fails and no cached account info exists',
@@ -205,7 +234,7 @@ describe('hooks/useAccountMultisigStates', () => {
 					cachedAccountInfo: null,
 					multisigInfoResponse: MultisigInfoResponse.ERROR
 				},
-				expected: { isMultisig: false }
+				expected: { isMultisig: false, isCosignatory: false }
 			}
 		];
 

@@ -1,10 +1,11 @@
-import { ModifyMultisigAccount } from '@/brand/screens/multisig/ModifyMultisigAccount';
+import { ModifyMultisigAccount } from '@/app/screens/multisig/ModifyMultisigAccount';
 import { AccountFixtureBuilder } from '__fixtures__/local/AccountFixtureBuilder';
 import { AccountInfoFixtureBuilder } from '__fixtures__/local/AccountInfoFixtureBuilder';
+import { NetworkPropertiesFixtureBuilder } from '__fixtures__/local/NetworkPropertiesFixtureBuilder';
 import { TransactionFeeFixtureBuilder } from '__fixtures__/local/TransactionFeeFixtureBuilder';
 import { ScreenTester } from '__tests__/ScreenTester';
-import { ACTION_TYPE, addCosignatory, applyCounterAction } from '__tests__/brands/symbol/screens/multisig/multisig-test-helper';
 import { createAddressBookMock, mockLocalization, mockPasscode, mockRouter, mockWalletController } from '__tests__/mock-helpers';
+import { ACTION_TYPE, addCosignatory, applyCounterAction } from '__tests__/screens/multisig/multisig-test-helper';
 
 // Mocks
 
@@ -19,6 +20,7 @@ const CHAIN_NAME = 'symbol';
 const NETWORK_IDENTIFIER = 'testnet';
 const TICKER = 'XYM';
 const MULTISIG_ACCOUNT_BALANCE = '1500';
+const DEFAULT_CURRENT_ACCOUNT_BALANCE = '1000';
 
 // Screen Text
 
@@ -29,14 +31,22 @@ const SCREEN_TEXT = {
 
 	// Cosignatory section
 	textCosignatoryTitle: 'screen_multisig_title_cosignatory',
-	textCosignatoryDescription: 'screen_multisig_description_cosignatory',
+	textCosignatoryDescription: 'screen_multisig_modify_description_cosignatory',
 	textCosignatoryWarning: 'screen_multisig_alert_currentAccountWarning_description',
+
+	// Cosignatory input errors
+	textErrorCosignatoryDuplicate: 'screen_multisig_validationError_cosignatoryDuplicate',
 
 	// Approvals section
 	textApprovalsTitle: 'screen_multisig_title_approvals',
 	textApprovalsDescription: 'screen_multisig_description_approvals',
 	textMinApprovals: 'fieldTitle_minApprovals',
 	textMinRemovals: 'fieldTitle_minRemovals',
+	textMinApprovalWarning: 'screen_multisig_alert_minApprovalWarning_description',
+
+	// Fee alerts
+	textAlertMultisigInsufficientBalance: 'component_feeSelector_alert_insufficientBalance_description '
+		+ 'component_feeSelector_alert_multisigHashLock_description',
 
 	// Buttons (text)
 	buttonSend: 'button_send',
@@ -86,6 +96,8 @@ const cosignerAccount4 = AccountFixtureBuilder
 	.setName('Cosigner 4')
 	.build();
 
+const walletAccounts = [currentAccount, cosignerAccount1, cosignerAccount2, cosignerAccount3, cosignerAccount4];
+
 // Multisig Account Address
 
 const MULTISIG_ACCOUNT_ADDRESS = 'TMULTISIG-ACCO-UNTA-DDRE-SSFI-XTURE-XXX';
@@ -104,21 +116,45 @@ const multisigAccountInfo = AccountInfoFixtureBuilder
 	.setMinRemoval(2)
 	.build();
 
-// Transaction Fee Fixtures
-
-const transactionFees = TransactionFeeFixtureBuilder
-	.createWithAmounts('0.1', '0.2', '0.3', CHAIN_NAME, NETWORK_IDENTIFIER)
+const singleCosignerMultisigAccountInfo = AccountInfoFixtureBuilder
+	.createEmpty(CHAIN_NAME, NETWORK_IDENTIFIER)
+	.override({
+		address: MULTISIG_ACCOUNT_ADDRESS,
+		publicKey: 'MULTISIG_ACCOUNT_PUBLIC_KEY_1234567890ABCDEF1234567890ABCDEF',
+		cosignatories: [currentAccount.address]
+	})
+	.setBalance(MULTISIG_ACCOUNT_BALANCE)
+	.setMinApproval(1)
+	.setMinRemoval(1)
 	.build();
 
+// Network Properties Fixtures
+
+const networkProperties = NetworkPropertiesFixtureBuilder
+	.createWithType(CHAIN_NAME, NETWORK_IDENTIFIER)
+	.build();
+
+// Transaction Fee Fixtures
+
+const transactionFees = [
+	TransactionFeeFixtureBuilder
+		.createWithAmounts('0.1', '0.2', '0.3', CHAIN_NAME, NETWORK_IDENTIFIER)
+		.build()
+];
+
 // Mock Transaction Bundle
+
+const mockDeltas = {
+	minApprovalDelta: 1,
+	minRemovalDelta: -1,
+	addressAdditions: [cosignerAccount3.address],
+	addressDeletions: []
+};
 
 const mockInnerTransaction = {
 	type: 'multisigAccountModification',
 	signerAddress: multisigAccountInfo.address,
-	minApprovalDelta: 0,
-	minRemovalDelta: 0,
-	addressAdditions: [],
-	addressDeletions: []
+	...mockDeltas
 };
 
 const mockAggregateTransaction = {
@@ -148,14 +184,11 @@ const createRouteProps = (accountAddress, preloadedData = null) => ({
 // Multisig Module Mock Factory
 
 const createMultisigModuleMock = (accountInfo = multisigAccountInfo) => ({
-	fetchAccountInfo: jest.fn().mockResolvedValue(accountInfo),
-	calculateDeltas: jest.fn().mockReturnValue({
-		minApprovalDelta: 0,
-		minRemovalDelta: 0,
-		addressAdditions: [],
-		addressDeletions: []
-	}),
-	createTransaction: jest.fn().mockReturnValue(mockTransactionBundle)
+	fetchAccountInfo: jest.fn(async address => (address === accountInfo.address
+		? accountInfo
+		: { address, isMultisig: false })),
+	calculateDeltas: jest.fn().mockReturnValue(mockDeltas),
+	createModificationTransaction: jest.fn().mockReturnValue(mockTransactionBundle)
 });
 
 // Transfer Module Mock Factory
@@ -168,20 +201,25 @@ const createTransferModuleMock = () => ({
 
 const setupMocks = (config = {}) => {
 	const {
-		walletAccounts = [currentAccount, cosignerAccount1, cosignerAccount2, cosignerAccount3, cosignerAccount4],
-		contacts = [],
-		multisigAccountInfoOverride = multisigAccountInfo
+		multisigAccountInfoOverride = multisigAccountInfo,
+		currentAccountBalance = DEFAULT_CURRENT_ACCOUNT_BALANCE
 	} = config;
 
 	mockLocalization();
 
+	const currentAccountInfo = AccountInfoFixtureBuilder
+		.createWithAccount(CHAIN_NAME, NETWORK_IDENTIFIER, 0)
+		.setBalance(currentAccountBalance)
+		.build();
 	const multisigModuleMock = createMultisigModuleMock(multisigAccountInfoOverride);
 
 	const walletControllerMock = mockWalletController({
 		chainName: CHAIN_NAME,
 		networkIdentifier: NETWORK_IDENTIFIER,
+		networkProperties,
 		ticker: TICKER,
 		currentAccount,
+		currentAccountInfo,
 		accounts: {
 			[NETWORK_IDENTIFIER]: walletAccounts
 		},
@@ -190,7 +228,7 @@ const setupMocks = (config = {}) => {
 		}),
 		announceSignedTransactionBundle: jest.fn().mockResolvedValue({}),
 		modules: {
-			addressBook: createAddressBookMock(contacts),
+			addressBook: createAddressBookMock(),
 			multisig: multisigModuleMock,
 			transfer: createTransferModuleMock()
 		}
@@ -377,12 +415,107 @@ describe('screens/multisig/ModifyMultisigAccount', () => {
 						notVisibleAddresses: [currentAccount.address],
 						warningVisible: true
 					}
+				},
+				{
+					description: 'locks the other existing cosigners after one of them is removed',
+					config: {
+						actions: [
+							{ type: ACTION_TYPE.REMOVE_COSIGNATORY, index: 1 }, // remove cosignerAccount1
+							{ type: ACTION_TYPE.REMOVE_COSIGNATORY, index: 1 } // try to remove cosignerAccount2
+						]
+					},
+					expected: {
+						visibleAddresses: [currentAccount.address, cosignerAccount2.address],
+						notVisibleAddresses: [cosignerAccount1.address],
+						warningVisible: false
+					}
+				},
+				{
+					description: 'keeps a new cosigner removable after an existing one is removed',
+					config: {
+						actions: [
+							{ type: ACTION_TYPE.REMOVE_COSIGNATORY, index: 1 }, // remove cosignerAccount1
+							{ type: ACTION_TYPE.ADD_COSIGNATORY, address: cosignerAccount3.address },
+							{ type: ACTION_TYPE.REMOVE_COSIGNATORY, index: 2 } // remove cosignerAccount3
+						]
+					},
+					expected: {
+						visibleAddresses: [currentAccount.address, cosignerAccount2.address],
+						notVisibleAddresses: [cosignerAccount1.address, cosignerAccount3.address],
+						warningVisible: false
+					}
 				}
 			];
 
 			cosignatoryModificationTests.forEach(test => {
 				runCosignatoryModificationTest(test.description, test.config, test.expected);
 			});
+		});
+	});
+
+	describe('cosignatory validation', () => {
+		it('renders the duplicate error when the account is already in the list', async () => {
+			// Arrange:
+			setupMocks();
+			const props = createRouteProps(multisigAccountInfo.address);
+			const screenTester = new ScreenTester(ModifyMultisigAccount, props);
+			await screenTester.waitForTimer(); // fetch account info
+
+			// Act:
+			await addCosignatory(screenTester, SCREEN_TEXT, cosignerAccount1.address);
+
+			// Assert:
+			screenTester.expectText([
+				SCREEN_TEXT.textErrorCosignatoryDuplicate,
+				SCREEN_TEXT.textDialogAddCosignatoryTitle
+			]);
+		});
+	});
+
+	describe('minimum approval alert', () => {
+		const runMinApprovalAlertTest = (description, config, expected) => {
+			it(description, async () => {
+				// Arrange:
+				setupMocks();
+				const props = createRouteProps(multisigAccountInfo.address);
+				const screenTester = new ScreenTester(ModifyMultisigAccount, props);
+				await screenTester.waitForTimer(); // fetch account info
+
+				// Act:
+				for (const action of config.actions)
+					applyCounterAction(screenTester, SCREEN_TEXT, action);
+
+				// Assert:
+				if (expected.isAlertVisible)
+					screenTester.expectText([SCREEN_TEXT.textMinApprovalWarning]);
+				else
+					screenTester.notExpectText([SCREEN_TEXT.textMinApprovalWarning]);
+			});
+		};
+
+		const minApprovalAlertTests = [
+			{
+				description: 'shows the minimum approval alert when two of three cosigners can approve',
+				config: {
+					actions: []
+				},
+				expected: {
+					isAlertVisible: true
+				}
+			},
+			{
+				description: 'hides the minimum approval alert when all three cosigners must approve',
+				config: {
+					actions: [{ type: ACTION_TYPE.INCREMENT_APPROVAL }]
+				},
+				expected: {
+					isAlertVisible: false
+				}
+			}
+		];
+
+		minApprovalAlertTests.forEach(test => {
+			runMinApprovalAlertTest(test.description, test.config, test.expected);
 		});
 	});
 
@@ -480,23 +613,37 @@ describe('screens/multisig/ModifyMultisigAccount', () => {
 		});
 	});
 
+	describe('fee alert', () => {
+		it('shows the insufficient balance alert when sender is multisig account and not enough balance', async () => {
+			// Arrange:
+			setupMocks({ currentAccountBalance: '0.19' });
+			const props = createRouteProps(multisigAccountInfo.address);
+
+			// Act:
+			const screenTester = new ScreenTester(ModifyMultisigAccount, props);
+			await screenTester.waitForTimer(); // fetch account info
+			await screenTester.waitForTimer(); // fee calculation
+
+			// Assert:
+			screenTester.expectText([SCREEN_TEXT.textAlertMultisigInsufficientBalance]);
+			screenTester.expectButtonDisabled(SCREEN_TEXT.buttonSend);
+		});
+	});
+
 	describe('send button availability', () => {
 		const runSendButtonTest = (description, config, expected) => {
 			it(description, async () => {
 				// Arrange:
-				setupMocks();
-				const props = createRouteProps(multisigAccountInfo.address);
+				setupMocks({ multisigAccountInfoOverride: config.accountInfo });
+				const props = createRouteProps(config.accountInfo.address);
 				const screenTester = new ScreenTester(ModifyMultisigAccount, props);
 				await screenTester.waitForTimer(); // fetch account info
 				await screenTester.waitForTimer(); // fee calculation
 
 				// Act:
-				for (const action of config.actions) {
-					if (action.type === ACTION_TYPE.REMOVE_COSIGNATORY)
-						screenTester.presButtonByLabel(SCREEN_TEXT.labelButtonDelete, action.index);
-					else if (action.type === ACTION_TYPE.ADD_COSIGNATORY)
-						await addCosignatory(screenTester, SCREEN_TEXT, action.address);
-				}
+				if (config.isOnlyCosignerRemoved)
+					screenTester.presButtonByLabel(SCREEN_TEXT.labelButtonDelete);
+
 				await screenTester.waitForTimer(); // fee recalculation
 
 				// Assert:
@@ -511,7 +658,8 @@ describe('screens/multisig/ModifyMultisigAccount', () => {
 			{
 				description: 'send button is enabled when cosigners are present',
 				config: {
-					actions: []
+					accountInfo: multisigAccountInfo,
+					isOnlyCosignerRemoved: false
 				},
 				expected: {
 					isDisabled: false
@@ -520,11 +668,8 @@ describe('screens/multisig/ModifyMultisigAccount', () => {
 			{
 				description: 'send button is disabled when no cosigners on the list',
 				config: {
-					actions: [
-						{ type: ACTION_TYPE.REMOVE_COSIGNATORY, index: 0 },
-						{ type: ACTION_TYPE.REMOVE_COSIGNATORY, index: 0 },
-						{ type: ACTION_TYPE.REMOVE_COSIGNATORY, index: 0 }
-					]
+					accountInfo: singleCosignerMultisigAccountInfo,
+					isOnlyCosignerRemoved: true
 				},
 				expected: {
 					isDisabled: true
@@ -559,12 +704,24 @@ describe('screens/multisig/ModifyMultisigAccount', () => {
 
 		it('sends transaction when send button is pressed and confirmed', async () => {
 			// Arrange:
-			const { walletControllerMock } = setupMocks();
+			const { walletControllerMock, multisigModuleMock } = setupMocks();
+			const expectedDeltaOptions = {
+				multisigAccountInfo,
+				updatedValues: {
+					cosignatories: [...multisigAccountInfo.cosignatories, cosignerAccount3.address],
+					minApproval: 3,
+					minRemoval: 1
+				}
+			};
+			const expectedTransactionOptions = { ...mockDeltas, multisigAccount: multisigAccountInfo };
 			mockPasscode();
 			mockRouter({ goToHome: jest.fn() });
 			const props = createRouteProps(multisigAccountInfo.address);
 			const screenTester = new ScreenTester(ModifyMultisigAccount, props);
 			await screenTester.waitForTimer(); // fetch account info
+			await addCosignatory(screenTester, SCREEN_TEXT, cosignerAccount3.address);
+			applyCounterAction(screenTester, SCREEN_TEXT, { type: ACTION_TYPE.INCREMENT_APPROVAL });
+			applyCounterAction(screenTester, SCREEN_TEXT, { type: ACTION_TYPE.DECREMENT_REMOVAL });
 			await screenTester.waitForTimer(); // fee calculation
 
 			// Act:
@@ -576,7 +733,9 @@ describe('screens/multisig/ModifyMultisigAccount', () => {
 			await screenTester.waitForTimer(); // announce
 
 			// Assert:
-			expect(walletControllerMock.signTransactionBundle).toHaveBeenCalledWith(mockTransactionBundle);
+			expect(multisigModuleMock.calculateDeltas).toHaveBeenLastCalledWith(expectedDeltaOptions);
+			expect(multisigModuleMock.createModificationTransaction).toHaveBeenLastCalledWith(expectedTransactionOptions);
+			expect(walletControllerMock.signTransactionBundle).toHaveBeenCalledWith(mockTransactionBundle, undefined);
 			expect(walletControllerMock.announceSignedTransactionBundle).toHaveBeenCalledWith({
 				transactions: [{ hash: 'SIGNED_TX_HASH' }]
 			});

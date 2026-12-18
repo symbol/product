@@ -3,6 +3,7 @@ import { Stack, TextBox } from '@/app/components';
 import { $t } from '@/app/localization';
 import React from 'react';
 
+/** @typedef {import('@/app/types/Transaction').ReservedAmountsInfo} ReservedAmountsInfo */
 /** @typedef {import('@/app/types/Transaction').TransactionFeeTierLevel} TransactionFeeTierLevel */
 /** @typedef {import('@/app/types/Transaction').TransactionFeeTiers} TransactionFeeTiers */
 
@@ -16,6 +17,8 @@ import React from 'react';
  * @param {TransactionFeeTierLevel} props.feeLevel - Selected fee tier level.
  * @param {(level: TransactionFeeTierLevel) => void} props.onFeeLevelChange - Callback when fee level changes.
  * @param {string} props.ticker - Currency ticker symbol.
+ * @param {ReservedAmountsInfo|null} [props.reservedAmountsInfo] - Info whether the transaction signer (and in case of
+ * a multisig transaction, the sender) has enough balance to pay the fees and any locked amounts.
  * @param {boolean} [props.isNodeSelectorVisible] - Whether to show node selector.
  * @param {boolean} [props.isFeeSelectorVisible] - Whether to show fee selector.
  * @returns {React.ReactNode} HarvestingForm component.
@@ -27,6 +30,7 @@ export const HarvestingForm = ({
 	feeLevel,
 	onFeeLevelChange,
 	ticker,
+	reservedAmountsInfo,
 	isNodeSelectorVisible,
 	isFeeSelectorVisible
 }) => {
@@ -44,6 +48,7 @@ export const HarvestingForm = ({
 					feeTiers={feeTiers}
 					value={feeLevel}
 					ticker={ticker}
+					reservedAmountsInfo={reservedAmountsInfo}
 					onChange={onFeeLevelChange}
 				/>
 			)}

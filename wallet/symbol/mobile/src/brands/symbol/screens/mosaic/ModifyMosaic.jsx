@@ -22,7 +22,7 @@ import {
 	useWalletRefreshLifecycle
 } from '@/app/hooks';
 import { $t } from '@/app/localization';
-import { createTokenDisplayData, validateRequired } from '@/app/utils';
+import { createTokenDisplayData, getReservedAmountsInfo, validateRequired } from '@/app/utils';
 import React, { useMemo } from 'react';
 import Animated, { FadeInDown, FadeOut } from 'react-native-reanimated';
 
@@ -44,6 +44,7 @@ export const ModifyMosaic = props => {
 		isNetworkConnectionReady,
 		chainName,
 		networkIdentifier,
+		networkProperties,
 		ticker
 	} = walletController;
 	const currentAccountInfo = walletController.currentAccountInfo || {};
@@ -95,11 +96,19 @@ export const ModifyMosaic = props => {
 	});
 
 	// Transaction fees
-	const { data: transactionFees, isReady: isFeesReady } = useTransactionFees({
+	const { data: transactionFees, reservedAmounts, isReady: isFeesReady } = useTransactionFees({
 		createTransaction: createModifyMosaicTransaction,
 		walletController,
 		isActive: isWalletReady && isFormValid,
-		dependencies: [newSupply]
+		dependencies: [newSupply],
+		transactionFeeTierLevel: transactionSpeed,
+		senderAccountInfo: walletController.currentAccountInfo
+	});
+	const reservedAmountsInfo = getReservedAmountsInfo({
+		reservedAmounts,
+		signerAccountInfo: walletController.currentAccountInfo,
+		senderAccountInfo: walletController.currentAccountInfo,
+		networkProperties
 	});
 
 	// Transaction workflow
@@ -121,7 +130,8 @@ export const ModifyMosaic = props => {
 	const isLoading = !isWalletReady || isMosaicLoading;
 	const isButtonDisabled = !isNetworkConnectionReady
 		|| !isFormValid
-		|| !isFeesReady;
+		|| !isFeesReady
+		|| reservedAmountsInfo?.isBalanceSufficient === false;
 
 	return (
 		<TransactionScreenTemplate
@@ -175,6 +185,7 @@ export const ModifyMosaic = props => {
 								value={transactionSpeed}
 								feeTiers={transactionFees}
 								ticker={ticker}
+								reservedAmountsInfo={reservedAmountsInfo}
 								onChange={changeTransactionSpeed}
 							/>
 						</Animated.View>

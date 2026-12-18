@@ -1,4 +1,3 @@
-import { SymbolRouter } from '../../router/SymbolRouter';
 import { AccountListItem, ButtonCircle, EmptyListMessage, Screen, ScreenIllustration, Spacer, Stack, StyledText } from '@/app/components';
 import {
 	useAccountDisplayData,
@@ -9,6 +8,7 @@ import {
 	useWalletRefreshLifecycle
 } from '@/app/hooks';
 import { $t } from '@/app/localization';
+import { Router } from '@/app/router/Router';
 import React from 'react';
 
 /**
@@ -43,7 +43,7 @@ export const MultisigAccountList = () => {
 	useInit(load, isWalletReady);
 
 	const openAccount = accountInfo => {
-		SymbolRouter.goToMultisigAccountDetails({
+		Router.goToMultisigAccountDetails({
 			params: {
 				chainName,
 				accountAddress: accountInfo.address,
@@ -53,7 +53,7 @@ export const MultisigAccountList = () => {
 	};
 
 	const createMultisigAccount = () => {
-		SymbolRouter.goToCreateMultisigAccount({
+		Router.goToCreateMultisigAccount({
 			params: {
 				chainName
 			}
@@ -65,7 +65,7 @@ export const MultisigAccountList = () => {
 			<Screen.Header>
 				<ScreenIllustration
 					name="multisig-account"
-					source={require('../../assets/images/art/multisig-chest.png')}
+					source={require('@/brand/assets/images/art/multisig-chest.png')}
 				/>
 			</Screen.Header>
 			<Screen.Upper>

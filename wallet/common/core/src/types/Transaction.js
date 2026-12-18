@@ -61,4 +61,10 @@
  * @property {Token} token - The fee amount represented as a token.
  */
 
+/**
+ * Amounts the accounts need to have to pay the fees and any locked amounts for the transaction operation,
+ * by account address.
+ * @typedef {{[address: string]: string}} ReservedAmounts
+ */
+
 export default {};

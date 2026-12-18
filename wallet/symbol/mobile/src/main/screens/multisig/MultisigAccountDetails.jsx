@@ -1,5 +1,4 @@
 import { CosignatoryList, CosignatureCounter } from './components';
-import { SymbolRouter } from '../../router/SymbolRouter';
 import {
 	AccountInfoCard,
 	ButtonPlain,
@@ -17,7 +16,9 @@ import {
 import { useAccountDisplayData, useAsyncManager, useWalletController } from '@/app/hooks';
 import { PlatformUtils } from '@/app/lib/platform/PlatformUtils';
 import { $t } from '@/app/localization';
+import { Router } from '@/app/router/Router';
 import { createAccountAddressQr, createExplorerAccountUrl, createTokenDisplayData } from '@/app/utils';
+import { multisigScreenConfig } from '@/brand/config/multisig-screen-config';
 import React from 'react';
 
 /** @typedef {import('@/app/types/Network').ChainName} ChainName */
@@ -71,7 +72,7 @@ export const MultisigAccountDetails = ({ route }) => {
 		chainName,
 		networkIdentifier
 	});
-	const openSendScreen = () => SymbolRouter.goToSend({
+	const openSendScreen = () => Router.goToSend({
 		params: {
 			chainName,
 			senderAddress: address
@@ -87,7 +88,7 @@ export const MultisigAccountDetails = ({ route }) => {
 	const openBlockExplorer = () => PlatformUtils.openLink(explorerUrl);
 
 	// Modify account
-	const openModifyScreen = () => SymbolRouter.goToModifyMultisigAccount({
+	const openModifyScreen = () => Router.goToModifyMultisigAccount({
 		params: {
 			chainName,
 			accountAddress,
@@ -97,7 +98,7 @@ export const MultisigAccountDetails = ({ route }) => {
 
 	// Handlers
 	const handleTokenPress = token => {
-		SymbolRouter.goToTokenDetails({ params: { chainName, tokenId: token.id, accountAddress: address, preloadedData: token } });
+		Router.goToTokenDetails({ params: { chainName, tokenId: token.id, accountAddress: address, preloadedData: token } });
 	};
 
 	return (
@@ -132,13 +133,15 @@ export const MultisigAccountDetails = ({ route }) => {
 											total={cosignatories.length}
 										/>
 									</Field>
-									<Field title={$t('fieldTitle_minRemovals')}>
-										<CosignatureCounter
-											variant="min-removal"
-											value={minRemoval}
-											total={cosignatories.length}
-										/>
-									</Field>
+									{multisigScreenConfig.isMinRemovalSupported && (
+										<Field title={$t('fieldTitle_minRemovals')}>
+											<CosignatureCounter
+												variant="min-removal"
+												value={minRemoval}
+												total={cosignatories.length}
+											/>
+										</Field>
+									)}
 									<Field title={$t('fieldTitle_accountCosignatories')}>
 										<CosignatoryList
 											cosignatories={cosignatories}

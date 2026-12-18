@@ -1,6 +1,8 @@
+import { Alert } from '@/app/components';
 import { useToggle } from '@/app/hooks';
 import { $t } from '@/app/localization';
 import { Colors, Shadows, Sizes, Typography } from '@/app/styles';
+import { createFeeAlertData } from '@/app/utils';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -46,10 +48,11 @@ const createFeeTierOption = (level, value) => ({
 /**
  * FeeSelector component. A component for selecting transaction fee levels among slow, medium, and fast
  * options using a slider interface, featuring animated visual feedback.
+ * Displays a note about the account that pays the fees.
  * @param {FeeSelectorProps} props - Component props.
  * @returns {React.ReactNode} FeeSelector component.
  */
-export const FeeSelector = ({ style, feeTiers, value, ticker, onChange }) => {
+export const FeeSelector = ({ style, feeTiers, value, ticker, reservedAmountsInfo, onChange }) => {
 	// State
 	const [sliderKey, refreshSlider] = useToggle(true);
 	const imageTranslation = useSharedValue(0);
@@ -93,6 +96,15 @@ export const FeeSelector = ({ style, feeTiers, value, ticker, onChange }) => {
 	const selectedFeeLabel = options[sliderValue].label;
 	const valueField = `${selectedFeeLabel} | ${selectedFeeValue} ${ticker}`;
 
+	// Alert
+	const multisigText = reservedAmountsInfo?.isMultisigTransaction
+		? $t('component_feeSelector_alert_multisigHashLock_description', {
+			amount: reservedAmountsInfo.signer.reservedAmount,
+			ticker
+		})
+		: null;
+	const feeAlert = createFeeAlertData(reservedAmountsInfo?.signer, multisigText, ticker);
+
 	// Animations
 	const animatedImageStyle = useAnimatedStyle(() => ({
 		transform: [{ translateX: imageTranslation.value }]
@@ -114,27 +126,32 @@ export const FeeSelector = ({ style, feeTiers, value, ticker, onChange }) => {
 	};
 
 	return (
-		<View style={[styles.root, style]}>
-			<View style={styles.inputContainer}>
-				<Animated.Image source={imageSrc} style={[styles.image, animatedImageStyle]} />
-				<Text style={styles.label}>{$t('inputLabel_feeSpeed')}</Text>
-				<Text style={styles.value}>{valueField}</Text>
+		<View style={style}>
+			<View style={styles.root}>
+				<View style={styles.inputContainer}>
+					<Animated.Image source={imageSrc} style={[styles.image, animatedImageStyle]} />
+					<Text style={styles.label}>{$t('inputLabel_feeSpeed')}</Text>
+					<Text style={styles.value}>{valueField}</Text>
+				</View>
+				<Slider
+					key={sliderKey}
+					value={sliderValue}
+					minimumValue={SLIDER_MIN_VALUE}
+					maximumValue={SLIDER_MAX_VALUE}
+					minimumTrackTintColor={Colors.Primitives.transparent}
+					maximumTrackTintColor={Colors.Primitives.transparent}
+					style={styles.slider}
+					trackStyle={styles.track}
+					thumbStyle={styles.thumb}
+					thumbTouchSize={THUMB_TOUCH_SIZE}
+					useNativeDriver={false}
+					onValueChange={handleChange}
+					onSlidingComplete={handleSlidingComplete}
+				/>
 			</View>
-			<Slider
-				key={sliderKey}
-				value={sliderValue}
-				minimumValue={SLIDER_MIN_VALUE}
-				maximumValue={SLIDER_MAX_VALUE}
-				minimumTrackTintColor={Colors.Primitives.transparent}
-				maximumTrackTintColor={Colors.Primitives.transparent}
-				style={styles.slider}
-				trackStyle={styles.track}
-				thumbStyle={styles.thumb}
-				thumbTouchSize={THUMB_TOUCH_SIZE}
-				useNativeDriver={false}
-				onValueChange={handleChange}
-				onSlidingComplete={handleSlidingComplete}
-			/>
+			{feeAlert.isVisible && (
+				<Alert variant={feeAlert.variant} body={feeAlert.text} style={styles.alert} />
+			)}
 		</View>
 	);
 };
@@ -189,5 +206,8 @@ const styles = StyleSheet.create({
 		right: 0,
 		position: 'absolute',
 		resizeMode: 'contain'
+	},
+	alert: {
+		marginTop: Sizes.Semantic.spacing.m
 	}
 });

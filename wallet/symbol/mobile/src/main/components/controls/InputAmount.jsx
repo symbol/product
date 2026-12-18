@@ -50,7 +50,7 @@ export const InputAmount = props => {
 			.replace(/[^.\d]/g, '')
 			.replace(/^(\d*\.?)|(\d*)\.?/g, '$1$2');
 
-		onChange(formattedStr);
+		onChange?.(formattedStr);
 	};
 	const handleSetMax = () => {
 		handleChange('' + availableBalance);

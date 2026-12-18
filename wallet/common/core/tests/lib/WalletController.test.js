@@ -1,7 +1,14 @@
 import { ExternalAccountKeystore, MnemonicKeystore, WalletController } from '../../src';
 import { ControllerEventName, NetworkConnectionStatus } from '../../src/constants';
 import { cloneDeep } from '../../src/utils/helper';
-import { externalAccounts, externalKeystoreAccounts, networkIdentifiers, seedAccounts, walletAccounts } from '../fixtures/wallet';
+import {
+	currentAccount,
+	externalAccounts,
+	externalKeystoreAccounts,
+	networkIdentifiers,
+	seedAccounts,
+	walletAccounts
+} from '../fixtures/wallet';
 import { defaultState, filledState } from '../fixtures/wallet-controller-state';
 import { createStorageMock } from '../test-utils/storage';
 import { describe, jest } from '@jest/globals';
@@ -54,6 +61,20 @@ const defaultParameters = {
 	createDefaultNetworkProperties
 };
 
+const otherAccount = seedAccounts.testnet[1];
+const accountPublicKeyTests = [
+	{
+		description: 'the current account',
+		accountArguments: [],
+		expectedAccount: currentAccount
+	},
+	{
+		description: 'other wallet account when public key is provided',
+		accountArguments: [otherAccount.publicKey],
+		expectedAccount: otherAccount
+	}
+];
+
 const runAccessKeystoreErrorTest = async (type, methodName, args) => {
 	// Arrange:
 	const walletController = new WalletController({
@@ -65,6 +86,20 @@ const runAccessKeystoreErrorTest = async (type, methodName, args) => {
 
 	// Act:
 	const promise = walletController[methodName](...args);
+
+	// Assert:
+	await expect(promise).rejects.toThrow(expectedErrorMessage);
+};
+
+const runAccountNotFoundErrorTest = async (methodName, args) => {
+	// Arrange:
+	const unknownAccountPublicKey = '0000000000000000000000000000000000000000000000000000000000000000';
+	const walletController = new WalletController(defaultParameters);
+	walletController._state = cloneDeep(filledState);
+	const expectedErrorMessage = `Failed to get account. Account with public key "${unknownAccountPublicKey}" is not found in the wallet.`;
+
+	// Act:
+	const promise = walletController[methodName](...args, unknownAccountPublicKey);
 
 	// Assert:
 	await expect(promise).rejects.toThrow(expectedErrorMessage);
@@ -662,14 +697,16 @@ describe('WalletController', () => {
 				controllerMethodArguments: ['hash-123'],
 				apiNamespaceName: 'transaction',
 				apiMethodName: 'fetchTransactionStatus',
-				createApiMethodArgs: wc => [wc.networkProperties, 'hash-123', wc.currentAccount]
+				createApiMethodArgs: (wc, account) => [wc.networkProperties, 'hash-123', account],
+				isAccountPublicKeySupported: true
 			},
 			{
 				controllerMethodName: 'fetchAccountTransaction',
 				controllerMethodArguments: ['hash-123'],
 				apiNamespaceName: 'transaction',
 				apiMethodName: 'fetchAccountTransaction',
-				createApiMethodArgs: wc => [wc.networkProperties, wc.currentAccount, 'hash-123']
+				createApiMethodArgs: (wc, account) => [wc.networkProperties, account, 'hash-123'],
+				isAccountPublicKeySupported: true
 			},
 			{
 				controllerMethodName: 'announceSignedTransaction',
@@ -693,22 +730,37 @@ describe('WalletController', () => {
 				controllerMethodArguments,
 				apiNamespaceName,
 				apiMethodName,
-				createApiMethodArgs
+				createApiMethodArgs,
+				isAccountPublicKeySupported
 			} = config;
+			const tests = isAccountPublicKeySupported
+				? accountPublicKeyTests
+				: [{ description: 'correct arguments', accountArguments: [] }];
+
 			describe(`${controllerMethodName}()`, () => {
-				it(`calls api.${apiNamespaceName}.${apiMethodName}() with correct arguments`, async () => {
-					walletController._state = cloneDeep(filledState);
-					const expectedReturnValue = { data: 'test data' };
-					jest.spyOn(walletController._api[apiNamespaceName], apiMethodName)
-						.mockResolvedValue(expectedReturnValue);
+				tests.forEach(({ description, accountArguments, expectedAccount }) => {
+					it(`calls api.${apiNamespaceName}.${apiMethodName}() with ${description}`, async () => {
+						// Arrange:
+						walletController._state = cloneDeep(filledState);
+						const expectedReturnValue = { data: 'test data' };
+						jest.spyOn(walletController._api[apiNamespaceName], apiMethodName)
+							.mockResolvedValue(expectedReturnValue);
 
-					// Act:
-					const result = await walletController[controllerMethodName](...controllerMethodArguments);
+						// Act:
+						const result = await walletController[controllerMethodName](...controllerMethodArguments, ...accountArguments);
 
-					// Assert:
-					expect(result).toStrictEqual(expectedReturnValue);
-					expect(walletController._api[apiNamespaceName][apiMethodName])
-						.toHaveBeenCalledWith(...createApiMethodArgs(walletController));
+						// Assert:
+						expect(result).toStrictEqual(expectedReturnValue);
+						expect(walletController._api[apiNamespaceName][apiMethodName])
+							.toHaveBeenCalledWith(...createApiMethodArgs(walletController, expectedAccount));
+					});
+				});
+
+				if (!isAccountPublicKeySupported)
+					return;
+
+				it('throws an error when the account is not found in the wallet', async () => {
+					await runAccountNotFoundErrorTest(controllerMethodName, controllerMethodArguments);
 				});
 			});
 		};
@@ -764,36 +816,36 @@ describe('WalletController', () => {
 				controllerMethodName: 'signTransaction',
 				controllerMethodArguments: ['transaction'],
 				keystoreMethodName: 'signTransaction',
-				createKeystoreMethodArgs: walletController =>
-					[walletController.networkProperties, 'transaction', walletController.currentAccount]
+				createKeystoreMethodArgs: (walletController, account) =>
+					[walletController.networkProperties, 'transaction', account]
 			},
 			{
 				controllerMethodName: 'signTransactionBundle',
 				controllerMethodArguments: ['transactionBundle'],
 				keystoreMethodName: 'signTransactionBundle',
-				createKeystoreMethodArgs: walletController =>
-					[walletController.networkProperties, 'transactionBundle', walletController.currentAccount]
+				createKeystoreMethodArgs: (walletController, account) =>
+					[walletController.networkProperties, 'transactionBundle', account]
 			},
 			{
 				controllerMethodName: 'cosignTransaction',
 				controllerMethodArguments: ['transaction'],
 				keystoreMethodName: 'cosignTransaction',
-				createKeystoreMethodArgs: walletController =>
-					[walletController.networkProperties, 'transaction', walletController.currentAccount]
+				createKeystoreMethodArgs: (walletController, account) =>
+					[walletController.networkProperties, 'transaction', account]
 			},
 			{
 				controllerMethodName: 'encryptMessage',
 				controllerMethodArguments: ['messageText', 'recipientPublicKey'],
 				keystoreMethodName: 'encryptMessage',
-				createKeystoreMethodArgs: walletController =>
-					['messageText', 'recipientPublicKey', walletController.currentAccount]
+				createKeystoreMethodArgs: (walletController, account) =>
+					['messageText', 'recipientPublicKey', account]
 			},
 			{
 				controllerMethodName: 'decryptMessage',
 				controllerMethodArguments: ['encryptedMessage', 'recipientPublicKey'],
 				keystoreMethodName: 'decryptMessage',
-				createKeystoreMethodArgs: walletController =>
-					['encryptedMessage', 'recipientPublicKey', walletController.currentAccount]
+				createKeystoreMethodArgs: (walletController, account) =>
+					['encryptedMessage', 'recipientPublicKey', account]
 			}
 		];
 
@@ -803,19 +855,25 @@ describe('WalletController', () => {
 					await runAccessKeystoreErrorTest('mnemonic', controllerMethodName, controllerMethodArguments);
 				});
 
-				it(`calls keystore.${keystoreMethodName}() with correct arguments`, async () => {
-					// Arrange:
-					walletController._state = cloneDeep(filledState);
-					const expectedResult = 'test result';
-					jest.spyOn(walletController._keystores.mnemonic, keystoreMethodName).mockResolvedValue(expectedResult);
+				accountPublicKeyTests.forEach(({ description, accountArguments, expectedAccount }) => {
+					it(`calls keystore.${keystoreMethodName}() with ${description}`, async () => {
+						// Arrange:
+						walletController._state = cloneDeep(filledState);
+						const expectedResult = 'test result';
+						jest.spyOn(walletController._keystores.mnemonic, keystoreMethodName).mockResolvedValue(expectedResult);
 
-					// Act:
-					const result = await walletController[controllerMethodName](...controllerMethodArguments);
+						// Act:
+						const result = await walletController[controllerMethodName](...controllerMethodArguments, ...accountArguments);
 
-					// Assert:
-					expect(result).toBe(expectedResult);
-					expect(walletController._keystores.mnemonic[keystoreMethodName])
-						.toHaveBeenCalledWith(...createKeystoreMethodArgs(walletController));
+						// Assert:
+						expect(result).toBe(expectedResult);
+						expect(walletController._keystores.mnemonic[keystoreMethodName])
+							.toHaveBeenCalledWith(...createKeystoreMethodArgs(walletController, expectedAccount));
+					});
+				});
+
+				it('throws an error when the account is not found in the wallet', async () => {
+					await runAccountNotFoundErrorTest(controllerMethodName, controllerMethodArguments);
 				});
 			});
 		};
