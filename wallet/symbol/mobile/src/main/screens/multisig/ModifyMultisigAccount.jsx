@@ -1,16 +1,10 @@
-import { CosignatoryList, CosignatureCounter } from './components';
+import { AddCosignatoryDialog, ApprovalForm, CosignatoryForm } from './components';
 import { useCosignatureInput, useMultisigTransaction, useMultisigTransactionState } from './hooks';
-import { createCosignatoryInputAlertData } from './utils/cosignatory-input-alert';
+import { createCurrentAccountAlertData, createMinApprovalAlertData, getNonRemovableCosignatories } from './utils';
 import {
 	AccountListItem,
-	Alert,
 	Button,
-	ButtonPlain,
-	DialogBox,
 	Divider,
-	Field,
-	FlexContainer,
-	InputAddress,
 	Spacer,
 	Stack,
 	StyledText,
@@ -20,7 +14,7 @@ import { useStandardTransactionWorkflow } from '@/app/components/templates/Trans
 import { useAccountDisplayData, useAsyncManager, useTransactionFees, useWalletController } from '@/app/hooks';
 import { $t } from '@/app/localization';
 import { Router } from '@/app/router/Router';
-import { getReservedAmountsInfo, validateAddress } from '@/app/utils';
+import { getReservedAmountsInfo } from '@/app/utils';
 import { FeeSelector } from '@/brand/components/FeeSelector';
 import React, { useEffect, useState } from 'react';
 
@@ -72,19 +66,31 @@ export const ModifyMultisigAccount = props => {
 		removeCosignatory,
 		reset: resetFlow
 	} = useMultisigTransactionState(multisigAccountInfo);
+	const cosignatoriesCount = cosignatories.length;
 
 	// Cosignatory input dialog
 	const {
 		cosignatoryInput,
 		inputCosignatory,
+		cosignatoryValidators,
+		changeInputValidity,
 		isInputDialogVisible,
 		openInputDialog,
 		closeInputDialog,
 		submitInput
-	} = useCosignatureInput(addCosignatory);
+	} = useCosignatureInput({
+		walletController,
+		multisigAccountAddress: accountAddress,
+		cosignatories,
+		onNewCosignerSubmit: addCosignatory
+	});
 
-	// Cosignatory alert
-	const cosignatoryAlert = createCosignatoryInputAlertData(cosignatories, currentAccount);
+	// Alerts
+	const currentAccountAlert = createCurrentAccountAlertData(cosignatories, currentAccount);
+	const minApprovalAlert = createMinApprovalAlertData(minApproval, cosignatoriesCount);
+
+	// Cosignatory removal limit
+	const nonRemovableCosignatories = getNonRemovableCosignatories(multisigAccountInfo?.cosignatories ?? [], cosignatories);
 
 	// Transaction creation and preview
 	const {
@@ -103,8 +109,8 @@ export const ModifyMultisigAccount = props => {
 	const { data: transactionFees, reservedAmounts, isReady: isFeesReady } = useTransactionFees({
 		createTransaction: createModificationTransaction,
 		walletController,
-		isActive: !!multisigAccountInfo && cosignatories.length > 0,
-		dependencies: [multisigAccountInfo, cosignatories.length, minApproval, minRemoval],
+		isActive: !!multisigAccountInfo && cosignatoriesCount > 0,
+		dependencies: [multisigAccountInfo, cosignatoriesCount, minApproval, minRemoval],
 		transactionFeeTierLevel: transactionSpeed,
 		senderAccountInfo: multisigAccountInfo
 	});
@@ -116,7 +122,6 @@ export const ModifyMultisigAccount = props => {
 	});
 
 	// Derived state
-	const cosignatoriesCount = cosignatories.length;
 	const isButtonDisabled = !isFeesReady
 		|| cosignatoriesCount === 0
 		|| !multisigAccountInfo
@@ -151,23 +156,16 @@ export const ModifyMultisigAccount = props => {
 				cosignatoriesCount
 			})}
 			modals={(
-				<DialogBox
+				<AddCosignatoryDialog
 					isVisible={isInputDialogVisible}
-					title={$t('screen_multisig_dialog_addCosignatory_title')}
-					type="confirm"
-					onSuccess={submitInput}
+					value={cosignatoryInput}
+					validators={cosignatoryValidators}
+					chainName={chainName}
+					onChange={inputCosignatory}
+					onValidityChange={changeInputValidity}
+					onConfirm={submitInput}
 					onCancel={closeInputDialog}
-				>
-					<Stack>
-						<InputAddress
-							label={$t('inputLabel_address')}
-							extraValidators={[validateAddress(chainName)]}
-							chainName={chainName}
-							value={cosignatoryInput}
-							onChange={inputCosignatory}
-						/>
-					</Stack>
-				</DialogBox>
+				/>
 			)}
 		>
 			{buttonProps => (
@@ -195,68 +193,26 @@ export const ModifyMultisigAccount = props => {
 
 						<Divider />
 
-						<Stack>
-							<Stack gap="none">
-								<StyledText type="title">
-									{$t('screen_multisig_title_cosignatory')}
-								</StyledText>
-								<StyledText type="body">
-									{$t('screen_multisig_description_cosignatory')}
-								</StyledText>
-							</Stack>
-							{cosignatoryAlert.isVisible && (
-								<Alert
-									variant={cosignatoryAlert.variant}
-									body={cosignatoryAlert.text}
-								/>
-							)}
-							{cosignatoriesCount > 0 && (
-								<CosignatoryList
-									isEditable
-									cosignatories={cosignatories}
-									chainName={chainName}
-									onRemove={removeCosignatory}
-								/>
-							)}
-							<FlexContainer center>
-								<ButtonPlain
-									icon="plus"
-									text={$t('button_add')}
-									onPress={openInputDialog}
-								/>
-							</FlexContainer>
-						</Stack>
+						<CosignatoryForm
+							description={$t('screen_multisig_modify_description_cosignatory')}
+							alert={currentAccountAlert}
+							cosignatories={cosignatories}
+							nonRemovableCosignatories={nonRemovableCosignatories}
+							chainName={chainName}
+							onRemove={removeCosignatory}
+							onAddPress={openInputDialog}
+						/>
 
 						<Divider />
 
-						<Stack>
-							<Stack gap="none">
-								<StyledText type="title">
-									{$t('screen_multisig_title_approvals')}
-								</StyledText>
-								<StyledText type="body">
-									{$t('screen_multisig_description_approvals')}
-								</StyledText>
-							</Stack>
-							<Field title={$t('fieldTitle_minApprovals')}>
-								<CosignatureCounter
-									variant="min-approval"
-									value={minApproval}
-									total={Math.max(cosignatoriesCount, 1)}
-									isEditable
-									onChange={changeMinApproval}
-								/>
-							</Field>
-							<Field title={$t('fieldTitle_minRemovals')}>
-								<CosignatureCounter
-									variant="min-removal"
-									value={minRemoval}
-									total={Math.max(cosignatoriesCount, 1)}
-									isEditable
-									onChange={changeMinRemoval}
-								/>
-							</Field>
-						</Stack>
+						<ApprovalForm
+							alert={minApprovalAlert}
+							minApproval={minApproval}
+							minRemoval={minRemoval}
+							cosignatoriesCount={cosignatoriesCount}
+							onMinApprovalChange={changeMinApproval}
+							onMinRemovalChange={changeMinRemoval}
+						/>
 
 						{transactionFees && (
 							<FeeSelector

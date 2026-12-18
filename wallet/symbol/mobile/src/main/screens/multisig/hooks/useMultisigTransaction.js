@@ -84,7 +84,7 @@ export const useMultisigTransaction = ({
 			updatedValues
 		});
 
-		const tx = walletController.modules.multisig.createTransaction({
+		const tx = walletController.modules.multisig.createModificationTransaction({
 			...deltas,
 			multisigAccount: multisigAccountInfo
 		});
@@ -114,7 +114,7 @@ export const useMultisigTransaction = ({
 		};
 
 		const createMultisigModificationTableData = transaction => {
-			const multisigModificationTransaction = transaction.innerTransactions[0];
+			const multisigModificationTransaction = transaction.innerTransactions ? transaction.innerTransactions[0] : transaction;
 
 			const previewData = {
 				type: transaction.type,
@@ -128,10 +128,10 @@ export const useMultisigTransaction = ({
 			if (multisigModificationTransaction.addressDeletions.length)
 				previewData.cosignatoryDeletions = multisigModificationTransaction.addressDeletions;
 
-			if (multisigModificationTransaction.minApprovalDelta !== 0)
+			if (multisigModificationTransaction.minApprovalDelta)
 				previewData.minApprovalDelta = multisigModificationTransaction.minApprovalDelta;
 
-			if (multisigModificationTransaction.minRemovalDelta !== 0)
+			if (multisigModificationTransaction.minRemovalDelta)
 				previewData.minRemovalDelta = multisigModificationTransaction.minRemovalDelta;
 
 			previewData.fee = transaction.fee;
