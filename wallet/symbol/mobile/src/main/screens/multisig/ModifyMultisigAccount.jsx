@@ -20,7 +20,7 @@ import { useStandardTransactionWorkflow } from '@/app/components/templates/Trans
 import { useAccountDisplayData, useAsyncManager, useTransactionFees, useWalletController } from '@/app/hooks';
 import { $t } from '@/app/localization';
 import { Router } from '@/app/router/Router';
-import { validateAddress } from '@/app/utils';
+import { getReservedAmountsInfo, validateAddress } from '@/app/utils';
 import { FeeSelector } from '@/brand/components/FeeSelector';
 import React, { useEffect, useState } from 'react';
 
@@ -45,6 +45,7 @@ export const ModifyMultisigAccount = props => {
 	const walletController = useWalletController(chainName);
 	const {
 		currentAccount,
+		networkProperties,
 		ticker
 	} = walletController;
 	const { multisig: multisigModule } = walletController.modules;
@@ -99,16 +100,27 @@ export const ModifyMultisigAccount = props => {
 
 	// Transaction fees
 	const [transactionSpeed, setTransactionSpeed] = useState(DEFAULT_TRANSACTION_SPEED);
-	const { data: transactionFees, isReady: isFeesReady } = useTransactionFees({
+	const { data: transactionFees, reservedAmounts, isReady: isFeesReady } = useTransactionFees({
 		createTransaction: createModificationTransaction,
 		walletController,
 		isActive: !!multisigAccountInfo && cosignatories.length > 0,
-		dependencies: [multisigAccountInfo, cosignatories.length, minApproval, minRemoval]
+		dependencies: [multisigAccountInfo, cosignatories.length, minApproval, minRemoval],
+		transactionFeeTierLevel: transactionSpeed,
+		senderAccountInfo: multisigAccountInfo
+	});
+	const reservedAmountsInfo = getReservedAmountsInfo({
+		reservedAmounts,
+		signerAccountInfo: walletController.currentAccountInfo,
+		senderAccountInfo: multisigAccountInfo,
+		networkProperties
 	});
 
 	// Derived state
 	const cosignatoriesCount = cosignatories.length;
-	const isButtonDisabled = !isFeesReady || cosignatoriesCount === 0 || !multisigAccountInfo;
+	const isButtonDisabled = !isFeesReady
+		|| cosignatoriesCount === 0
+		|| !multisigAccountInfo
+		|| reservedAmountsInfo?.isBalanceSufficient === false;
 
 	// Handlers
 	const handleTransactionSendComplete = () => {
@@ -251,6 +263,8 @@ export const ModifyMultisigAccount = props => {
 								feeTiers={transactionFees}
 								value={transactionSpeed}
 								ticker={ticker}
+								networkProperties={networkProperties}
+								reservedAmountsInfo={reservedAmountsInfo}
 								onChange={setTransactionSpeed}
 							/>
 						)}
