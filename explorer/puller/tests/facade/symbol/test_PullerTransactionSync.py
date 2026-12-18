@@ -1293,7 +1293,9 @@ class SymbolPullerTransactionSyncTest(SymbolPullerTestBase):
 		self.puller._sync_block_batch(block_rows, transaction_rows_by_height, {})  # pylint: disable=protected-access
 
 		# Assert:
-		self.assertEqual([block_rows], transaction_database.block_calls)
+		self.assertEqual([
+			[{'height': 10, 'block_reward': 0}, {'height': 11, 'block_reward': 0}, {'height': 12, 'block_reward': 0}]
+		], transaction_database.block_calls)
 		self.assertEqual([
 			(10, [bytes.fromhex('A' * 64)]),
 			(11, []),

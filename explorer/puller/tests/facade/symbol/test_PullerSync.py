@@ -2335,7 +2335,7 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 		account_last_seen_height,
 		account_mosaic_height,
 		expected_payloads,
-		block_reward_through_height=None,
+		expected_block_rewards=None,
 		account_first_seen_height=3
 	):
 		# Act:
@@ -2420,11 +2420,11 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 		self.assertEqual(expected_receipts, cursor.fetchall())
 		cursor.execute(
 			'SELECT height, block_reward FROM symbol_blocks WHERE block_reward IS NOT NULL ORDER BY height')
-		if block_reward_through_height is None:
-			block_reward_through_height = through_height
-		expected_block_rewards = [
-			(height, dict(expected_receipt_heights).get(height, 0))
-			for height in range(1, block_reward_through_height + 1)]
+		if expected_block_rewards is None:
+			expected_block_rewards = [
+				(height, dict(expected_receipt_heights).get(height, 0))
+				for height in range(1, through_height + 1)]
+
 		self.assertEqual(expected_block_rewards, cursor.fetchall())
 
 		self._assert_checkpoint_account_rows(
@@ -3030,7 +3030,7 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 			3,
 			3,
 			expected_payloads,
-			block_reward_through_height=4)
+			expected_block_rewards=[(1, 0), (2, 11), (3, 0), (4, 44), (5, 55), (6, 0)])
 		sync_state = database.get_sync_state()
 		self.assertEqual({
 			'status': 'unhealthy',
@@ -6468,6 +6468,41 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 		self.assertEqual(0, self._fetch_block_reward(self.puller.symbol_db, 5))
 		self.assertEqual(600, self._fetch_block_reward(self.puller.symbol_db, 6))
 		self.assertEqual(0, self._fetch_block_reward(self.puller.symbol_db, 7))
+
+	def _seed_block_batch_with_inflation_receipt(self):
+		self._seed_blocks(self.puller.symbol_db, [5, 6, 7])
+		block_rows = [
+			create_block_row(create_node_block(height), 100, self.puller.symbol_facade.network)
+			for height in [5, 6, 7]
+		]
+		receipt_rows_by_height = {6: create_receipt_rows(create_amount_statement_item(6, 600))}
+		return block_rows, receipt_rows_by_height
+
+	def test_sync_block_batch_writes_block_rewards_with_block_rows(self):
+		# Arrange:
+		block_rows, receipt_rows_by_height = self._seed_block_batch_with_inflation_receipt()
+
+		# Act:
+		self.puller._sync_block_batch(block_rows, {}, receipt_rows_by_height)  # pylint: disable=protected-access
+
+		# Assert:
+		with self.puller.symbol_db.connection.cursor() as cursor:
+			cursor.execute('SELECT height, block_reward, xmin::text FROM symbol_blocks ORDER BY height')
+			rows = cursor.fetchall()
+
+		self.assertEqual([(5, 0), (6, 600), (7, 0)], [(height, block_reward) for height, block_reward, _ in rows])
+		self.assertEqual(1, len({row_version for _, _, row_version in rows}))
+
+	def test_sync_block_batch_does_not_mutate_block_rows(self):
+		# Arrange:
+		block_rows, receipt_rows_by_height = self._seed_block_batch_with_inflation_receipt()
+		original_block_rows = [row.copy() for row in block_rows]
+
+		# Act:
+		self.puller._sync_block_batch(block_rows, {}, receipt_rows_by_height)  # pylint: disable=protected-access
+
+		# Assert:
+		self.assertEqual(original_block_rows, block_rows)
 
 	def test_sync_block_headers_rejects_malformed_statement_page_response(self):
 		# Arrange:
