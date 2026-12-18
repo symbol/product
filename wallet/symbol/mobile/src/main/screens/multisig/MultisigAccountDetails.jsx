@@ -18,6 +18,7 @@ import { PlatformUtils } from '@/app/lib/platform/PlatformUtils';
 import { $t } from '@/app/localization';
 import { Router } from '@/app/router/Router';
 import { createAccountAddressQr, createExplorerAccountUrl, createTokenDisplayData } from '@/app/utils';
+import { multisigScreenConfig } from '@/brand/config/multisig-screen-config';
 import React from 'react';
 
 /** @typedef {import('@/app/types/Network').ChainName} ChainName */
@@ -132,13 +133,15 @@ export const MultisigAccountDetails = ({ route }) => {
 											total={cosignatories.length}
 										/>
 									</Field>
-									<Field title={$t('fieldTitle_minRemovals')}>
-										<CosignatureCounter
-											variant="min-removal"
-											value={minRemoval}
-											total={cosignatories.length}
-										/>
-									</Field>
+									{multisigScreenConfig.isMinRemovalSupported && (
+										<Field title={$t('fieldTitle_minRemovals')}>
+											<CosignatureCounter
+												variant="min-removal"
+												value={minRemoval}
+												total={cosignatories.length}
+											/>
+										</Field>
+									)}
 									<Field title={$t('fieldTitle_accountCosignatories')}>
 										<CosignatoryList
 											cosignatories={cosignatories}
