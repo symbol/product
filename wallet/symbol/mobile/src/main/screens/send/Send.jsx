@@ -26,7 +26,7 @@ import {
 	filterActiveTokens,
 	getSelectedTokenPrice
 } from '@/app/screens/send/utils';
-import { calculateReservedFeeAmount, formatAmountInput, validateRecipient } from '@/app/utils';
+import { formatAmountInput, validateRecipient } from '@/app/utils';
 import { FeeSelector } from '@/brand/components/FeeSelector';
 import React, { useMemo } from 'react';
 import Animated, { FadeInDown, FadeOut } from 'react-native-reanimated';
@@ -131,29 +131,20 @@ export const Send = props => {
 	});
 
 	// Transaction Fees
-	const { data: transactionFees, isReady: isFeesReady } = useTransactionFees({
+	const { data: transactionFees, reservedAmounts, isReady: isFeesReady } = useTransactionFees({
 		createTransaction,
 		walletController,
 		isActive: isRecipientValid && isAmountValid && !!selectedToken?.id && isWalletReady,
-		dependencies: [recipientAddress, selectedToken?.id, amount, messageText, isMessageEncrypted, senderPublicKey]
+		dependencies: [recipientAddress, selectedToken?.id, amount, messageText, isMessageEncrypted, senderPublicKey],
+		transactionFeeTierLevel: transactionSpeed,
+		senderAccountInfo
 	});
 
 	// Display Data
-	const reservedFeeAmount = useMemo(() => {
-		if (!transactionFees || !senderAccountInfo)
-			return null;
-
-		return calculateReservedFeeAmount(
-			walletController.chainName,
-			transactionFees,
-			transactionSpeed,
-			networkProperties,
-			senderAccountInfo
-		);
-	}, [walletController.chainName, transactionFees, transactionSpeed, senderAccountInfo, networkProperties]);
+	const reservedAmount = reservedAmounts?.[senderAddress];
 	const availableBalance = useMemo(
-		() => calculateTokenAvailableBalance(selectedToken, nativeTokenId, reservedFeeAmount),
-		[selectedToken, nativeTokenId, reservedFeeAmount]
+		() => calculateTokenAvailableBalance(selectedToken, nativeTokenId, reservedAmount),
+		[selectedToken, nativeTokenId, reservedAmount]
 	);
 
 	const tokenPrice = getSelectedTokenPrice(selectedToken?.id, nativeTokenId, price);
