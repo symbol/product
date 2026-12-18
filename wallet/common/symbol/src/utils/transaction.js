@@ -22,6 +22,7 @@ import { TransactionBundle, absoluteToRelativeAmount, safeOperationWithRelativeA
 /** @typedef {import('../types/Network').TransactionFees} TransactionFees */
 /** @typedef {import('../types/Transaction').Transaction} Transaction */
 /** @typedef {import('../types/Transaction').TransactionFee} TransactionFee */
+/** @typedef {import('../types/Transaction').ReservedAmounts} ReservedAmounts */
 /** @typedef {import('../types/Transaction').SignedTransaction} SignedTransaction */
 /** @typedef {import('../types/Transaction').CosignedTransaction} CosignedTransaction */
 
@@ -242,6 +243,7 @@ export const createMultisigAggregateBundle = (innerTransactions, options) => {
 	const hashLockTransaction = {
 		type: TransactionType.HASH_LOCK,
 		signerPublicKey: currentAccount.publicKey,
+		signerAddress: currentAccount.address,
 		token: {
 			id: networkProperties.networkCurrency.id,
 			amount: HASH_LOCK_AMOUNT,
@@ -511,16 +513,30 @@ export const createTransactionFeeTiers = (networkProperties, size) => {
 };
 
 /**
- * Calculates the expected total fee amount needed to complete the transaction operation.
+ * Calculates the expected amounts the accounts need to have to pay the fees and any locked amounts
+ * for the transaction operation.
+ * @param {Transaction[]} transactions - The transactions to send.
  * @param {TransactionFee[]} fees - The fee of each transaction to send.
- * @returns {string} The relative fee amount.
+ * @returns {ReservedAmounts} Amounts the accounts need to have to pay the fees and any locked amounts
+ * for the transaction operation, by account address.
  */
-export const calculateReservedFeeAmount = fees =>
-	safeOperationWithRelativeAmounts(
-		fees[0].token.divisibility,
-		fees.map(fee => fee.token.amount),
-		(...amounts) => amounts.reduce((sum, amount) => sum + amount, 0n)
-	);
+export const calculateReservedAmounts = (transactions, fees) => {
+	const reservedAmounts = {};
+
+	transactions.forEach((transaction, index) => {
+		const { token } = fees[index];
+		const lockedAmount = transaction.type === TransactionType.HASH_LOCK ? transaction.token.amount : '0';
+		const reservedAmount = reservedAmounts[transaction.signerAddress] ?? '0';
+
+		reservedAmounts[transaction.signerAddress] = safeOperationWithRelativeAmounts(
+			token.divisibility,
+			[reservedAmount, token.amount, lockedAmount],
+			(...amounts) => amounts.reduce((sum, amount) => sum + amount, 0n)
+		);
+	});
+
+	return reservedAmounts;
+};
 
 
 /**

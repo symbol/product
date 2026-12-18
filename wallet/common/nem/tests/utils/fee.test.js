@@ -1,7 +1,7 @@
 import { TransactionType } from '../../src/constants';
 import {
 	calculateCosignatureFee,
-	calculateReservedFeeAmount,
+	calculateReservedAmounts,
 	calculateTransactionFee,
 	createTransactionFee,
 	createTransactionFeeTiers
@@ -16,7 +16,7 @@ import {
 	namespaceRoot
 } from '../__fixtures__/local/nem-transactions';
 import { networkProperties } from '../__fixtures__/local/network';
-import { accounts } from '../__fixtures__/local/wallet';
+import { accounts, currentAccount } from '../__fixtures__/local/wallet';
 
 // Fixtures
 
@@ -245,45 +245,82 @@ describe('utils/fee', () => {
 			runCalculateCosignatureFeeTest(test.description, test.config, test.expected));
 	});
 
-	describe('calculateReservedFeeAmount', () => {
-		const runCalculateReservedFeeAmountTest = (description, config, expected) => {
+	describe('calculateReservedAmounts', () => {
+		const otherAccount = accounts.carol;
+		const multisigAccount = accounts.bob;
+		const multisigTransaction = {
+			type: TransactionType.MULTISIG,
+			signerAddress: currentAccount.address,
+			innerTransaction: { type: TransactionType.TRANSFER, signerAddress: multisigAccount.address }
+		};
+
+		const runCalculateReservedAmountsTest = (description, config, expected) => {
 			it(description, () => {
 				// Act:
-				const result = calculateReservedFeeAmount(config.fees, networkProperties, config.senderAccountInfo);
+				const result = calculateReservedAmounts(
+					config.transactions,
+					config.fees,
+					networkProperties,
+					config.senderAccountInfo
+				);
 
 				// Assert:
-				expect(result).toBe(expected.feeAmount);
+				expect(result).toStrictEqual(expected.reservedAmounts);
 			});
 		};
 
-		const calculateReservedFeeAmountTests = [
+		const calculateReservedAmountsTests = [
 			{
-				description: 'returns transaction fee for non-multisig sender',
-				config: { 
-					fees: [createTransactionFee(networkProperties, '0.05')],
-					senderAccountInfo: { isMultisig: false } 
+				description: 'returns the sum of the fees for the signer of several transactions',
+				config: {
+					transactions: [
+						{ type: TransactionType.TRANSFER, signerAddress: currentAccount.address },
+						{ type: TransactionType.TRANSFER, signerAddress: currentAccount.address }
+					],
+					fees: [
+						createTransactionFee(networkProperties, '0.1'),
+						createTransactionFee(networkProperties, '0.2')
+					],
+					senderAccountInfo: { isMultisig: false }
 				},
-				expected: { feeAmount: '0.05' }
+				expected: { reservedAmounts: { [currentAccount.address]: '0.3' } }
 			},
 			{
-				description: 'returns transaction fee for multisig sender without required cosignatures',
-				config: { 
+				description: 'returns a separate amount for each signer',
+				config: {
+					transactions: [
+						{ type: TransactionType.TRANSFER, signerAddress: currentAccount.address },
+						{ type: TransactionType.TRANSFER, signerAddress: otherAccount.address }
+					],
+					fees: [
+						createTransactionFee(networkProperties, '0.1'),
+						createTransactionFee(networkProperties, '0.2')
+					],
+					senderAccountInfo: { isMultisig: false }
+				},
+				expected: { reservedAmounts: { [currentAccount.address]: '0.1', [otherAccount.address]: '0.2' } }
+			},
+			{
+				description: 'returns the wrapper and inner fees for a multisig account with one required approval',
+				config: {
+					transactions: [multisigTransaction],
 					fees: [createTransactionFee(networkProperties, '0.15', '0.05')],
 					senderAccountInfo: { isMultisig: true, minApproval: 1 }
 				},
-				expected: { feeAmount: '0.2' }
+				expected: { reservedAmounts: { [multisigAccount.address]: '0.2' } }
 			},
 			{
-				description: 'returns transaction fee for multisig sender including required cosignature fees',
-				config: { 
+				description: 'adds one cosignature fee for a multisig account with two required approvals',
+				config: {
+					transactions: [multisigTransaction],
 					fees: [createTransactionFee(networkProperties, '0.15', '0.05')],
-					senderAccountInfo: { isMultisig: true, minApproval: 2 } 
+					senderAccountInfo: { isMultisig: true, minApproval: 2 }
 				},
-				expected: { feeAmount: '0.35' }
+				expected: { reservedAmounts: { [multisigAccount.address]: '0.35' } }
 			}
 		];
 
-		calculateReservedFeeAmountTests.forEach(test =>
-			runCalculateReservedFeeAmountTest(test.description, test.config, test.expected));
+		calculateReservedAmountsTests.forEach(test =>
+			runCalculateReservedAmountsTest(test.description, test.config, test.expected));
 	});
 });

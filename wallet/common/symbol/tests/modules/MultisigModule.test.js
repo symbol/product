@@ -255,6 +255,7 @@ describe('MultisigModule', () => {
 		const hashLockTransaction = {
 			type: TransactionType.HASH_LOCK,
 			signerPublicKey: signerAccount.publicKey,
+			signerAddress: signerAccount.address,
 			token: {
 				id: networkProperties.networkCurrency.id,
 				amount: HASH_LOCK_AMOUNT,

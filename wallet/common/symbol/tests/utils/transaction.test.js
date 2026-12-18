@@ -9,7 +9,7 @@ import {
 } from '../../src/constants';
 import {
 	calculateEffectiveFee,
-	calculateReservedFeeAmount,
+	calculateReservedAmounts,
 	calculateTransactionFees,
 	calculateTransactionSize,
 	cosignTransaction,
@@ -582,6 +582,7 @@ describe('utils/transaction', () => {
 			const hashLockTx = {
 				type: TransactionType.HASH_LOCK,
 				signerPublicKey: signerAccount.publicKey,
+				signerAddress: signerAccount.address,
 				token: {
 					id: networkProperties.networkCurrency.id,
 					amount: HASH_LOCK_AMOUNT,
@@ -731,21 +732,62 @@ describe('utils/transaction', () => {
 			runCalculateEffectiveFeeTest(description, config, expected));
 	});
 
-	describe('calculateReservedFeeAmount', () => {
-		it('returns total fee of the transactions', () => {
-			// Arrange:
-			const fees = [
-				createTransactionFee(networkProperties, '0.0304'),
-				createTransactionFee(networkProperties, '0.2')
-			];
-			const expectedFeeAmount = '0.2304';
+	describe('calculateReservedAmounts', () => {
+		const otherAccount = walletStorageAccounts.testnet[1];
 
-			// Act:
-			const result = calculateReservedFeeAmount(fees);
+		const runCalculateReservedAmountsTest = (description, config, expected) => {
+			it(description, () => {
+				// Act:
+				const result = calculateReservedAmounts(config.transactions, config.fees);
 
-			// Assert:
-			expect(result).toBe(expectedFeeAmount);
-		});
+				// Assert:
+				expect(result).toStrictEqual(expected.reservedAmounts);
+			});
+		};
+
+		const calculateReservedAmountsTests = [
+			{
+				description: 'returns the sum of the fees for the signer of several transactions',
+				config: {
+					transactions: [
+						{ type: TransactionType.TRANSFER, signerAddress: currentAccount.address },
+						{ type: TransactionType.TRANSFER, signerAddress: currentAccount.address }
+					],
+					fees: [
+						createTransactionFee(networkProperties, '0.1'),
+						createTransactionFee(networkProperties, '0.2')
+					]
+				},
+				expected: { reservedAmounts: { [currentAccount.address]: '0.3' } }
+			},
+			{
+				description: 'returns a separate amount for each signer',
+				config: {
+					transactions: [
+						{ type: TransactionType.TRANSFER, signerAddress: currentAccount.address },
+						{ type: TransactionType.TRANSFER, signerAddress: otherAccount.address }
+					],
+					fees: [
+						createTransactionFee(networkProperties, '0.1'),
+						createTransactionFee(networkProperties, '0.2')
+					]
+				},
+				expected: { reservedAmounts: { [currentAccount.address]: '0.1', [otherAccount.address]: '0.2' } }
+			},
+			{
+				description: 'adds the locked amount for the signer of a hash lock transaction',
+				config: {
+					transactions: [
+						{ type: TransactionType.HASH_LOCK, signerAddress: currentAccount.address, token: { amount: '10' } }
+					],
+					fees: [createTransactionFee(networkProperties, '0.1')]
+				},
+				expected: { reservedAmounts: { [currentAccount.address]: '10.1' } }
+			}
+		];
+
+		calculateReservedAmountsTests.forEach(test =>
+			runCalculateReservedAmountsTest(test.description, test.config, test.expected));
 	});
 
 	describe('getUnresolvedIdsFromTransactions', () => {

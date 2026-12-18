@@ -294,6 +294,7 @@ describe('TransferModule', () => {
 			const hashLock = {
 				type: TransactionType.HASH_LOCK,
 				signerPublicKey: currentAccount.publicKey,
+				signerAddress: currentAccount.address,
 				token: {
 					id: networkProperties.networkCurrency.id,
 					amount: '10',

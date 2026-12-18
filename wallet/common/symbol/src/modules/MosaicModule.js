@@ -96,7 +96,7 @@ export class MosaicModule {
 		if (isMultisig)
 			return this.#createMultisigBundle(innerTransactions, TransactionBundleType.MULTISIG_MOSAIC_CREATION);
 
-		return this.#createAggregateCompleteBundle(innerTransactions, senderPublicKey, TransactionBundleType.MOSAIC_CREATION);
+		return this.#createAggregateCompleteBundle(innerTransactions, TransactionBundleType.MOSAIC_CREATION);
 	};
 
 	/**
@@ -248,17 +248,17 @@ export class MosaicModule {
 	/**
 	 * Wraps inner transactions into an aggregate complete bundle for non-multisig announcement.
 	 * @param {Transaction[]} innerTransactions - The inner transactions.
-	 * @param {string} signerPublicKey - The aggregate signer public key.
 	 * @param {string} bundleType - The transaction bundle type.
 	 * @returns {TransactionBundle} The transaction bundle.
 	 */
-	#createAggregateCompleteBundle = (innerTransactions, signerPublicKey, bundleType) => {
-		const { networkProperties } = this.#walletController;
+	#createAggregateCompleteBundle = (innerTransactions, bundleType) => {
+		const { currentAccount, networkProperties } = this.#walletController;
 
 		const aggregateTransaction = {
 			type: TransactionType.AGGREGATE_COMPLETE,
 			innerTransactions,
-			signerPublicKey,
+			signerPublicKey: currentAccount.publicKey,
+			signerAddress: currentAccount.address,
 			fee: createTransactionFee(networkProperties, '0'),
 			deadline: createDeadline(SINGLE_TRANSACTION_DEADLINE_HOURS, networkProperties.epochAdjustment)
 		};

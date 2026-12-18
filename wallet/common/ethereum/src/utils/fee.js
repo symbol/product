@@ -4,6 +4,8 @@ import { absoluteToRelativeAmount, safeOperationWithRelativeAmounts } from 'wall
 /** @typedef {import('../types/Network').NetworkProperties} NetworkProperties */
 /** @typedef {import('../types/Network').TransactionFeeMultiplier} TransactionFeeMultiplier */
 /** @typedef {import('../types/Network').TransactionFeeMultipliers} TransactionFeeMultipliers */
+/** @typedef {import('../types/Transaction').ReservedAmounts} ReservedAmounts */
+/** @typedef {import('../types/Transaction').Transaction} Transaction */
 /** @typedef {import('../types/Transaction').TransactionFee} TransactionFee */
 /** @typedef {import('../types/Transaction').TransactionFeeTires} TransactionFeeTires */
 /** @typedef {import('../types/Token').TokenInfo} TokenInfo */
@@ -142,13 +144,26 @@ export const createTransactionFeeTiers = (networkProperties, gasLimit) => {
 };
 
 /**
- * Calculates the expected total fee amount needed to complete the transaction operation.
+ * Calculates the expected amounts the accounts need to have to pay the fees and any locked amounts
+ * for the transaction operation.
+ * @param {Transaction[]} transactions - The transactions to send.
  * @param {TransactionFee[]} fees - The fee of each transaction to send.
- * @returns {string} The relative fee amount.
+ * @returns {ReservedAmounts} Amounts the accounts need to have to pay the fees and any locked amounts
+ * for the transaction operation, by account address.
  */
-export const calculateReservedFeeAmount = fees =>
-	safeOperationWithRelativeAmounts(
-		fees[0].token.divisibility,
-		fees.map(fee => fee.token.amount),
-		(...amounts) => amounts.reduce((sum, amount) => sum + amount, 0n)
-	);
+export const calculateReservedAmounts = (transactions, fees) => {
+	const reservedAmounts = {};
+
+	transactions.forEach((transaction, index) => {
+		const { token } = fees[index];
+		const reservedAmount = reservedAmounts[transaction.signerAddress] ?? '0';
+
+		reservedAmounts[transaction.signerAddress] = safeOperationWithRelativeAmounts(
+			token.divisibility,
+			[reservedAmount, token.amount],
+			(...amounts) => amounts.reduce((sum, amount) => sum + amount, 0n)
+		);
+	});
+
+	return reservedAmounts;
+};
