@@ -36,11 +36,21 @@ const SCREEN_TEXT = {
 	textNativeTokenDisplay: 'Symbol • XYM',
 	textCustomTokenDisplay: 'Testnet Symbol Token 1',
 
+	// Available balance
+	textAvailableBalanceWithoutFee: 'component_inputAmount_label_available: 999999999.8',
+	textAvailableBalanceFull: 'component_inputAmount_label_available: 1000000000',
+
+	// Fee alerts
+	textAlertInsufficientBalance: 'component_feeSelector_alert_insufficientBalance_description',
+	textAlertMultisigInsufficientBalance: 'component_feeSelector_alert_insufficientBalance_description '
+		+ 'component_feeSelector_alert_multisigHashLock_description',
+
 	// Checkbox
 	checkboxEncrypted: 'inputLabel_encrypted',
 
 	// Buttons
-	buttonSend: 'button_send'
+	buttonSend: 'button_send',
+	buttonConfirm: 'button_confirm'
 };
 
 // Account Fixtures
@@ -206,8 +216,8 @@ const createRouteProps = (overrides = {}) => ({
 
 // Transaction Fees Mock
 
-const mockTransactionFees = (data = TRANSACTION_FEES, isReady = true) => {
-	jest.spyOn(hooks, 'useTransactionFees').mockReturnValue({ data, isReady });
+const mockTransactionFees = (data = TRANSACTION_FEES, isReady = true, reservedAmounts = null) => {
+	jest.spyOn(hooks, 'useTransactionFees').mockReturnValue({ data, reservedAmounts, isReady });
 };
 
 describe('screens/send/Send', () => {
@@ -245,19 +255,6 @@ describe('screens/send/Send', () => {
 
 			// Assert:
 			screenTester.expectText(expectedTexts);
-		});
-
-		it('renders send button as disabled when form is incomplete', async () => {
-			// Arrange:
-			mockWalletControllerConfigured();
-			const props = createRouteProps();
-
-			// Act:
-			const screenTester = new ScreenTester(Send, props);
-			await screenTester.waitForTimer();
-
-			// Assert:
-			screenTester.expectButtonDisabled(SCREEN_TEXT.buttonSend);
 		});
 	});
 
@@ -394,6 +391,50 @@ describe('screens/send/Send', () => {
 		});
 	});
 
+	describe('available balance', () => {
+		const runAvailableBalanceTest = (description, config, expected) => {
+			it(description, async () => {
+				// Arrange:
+				mockWalletControllerConfigured({
+					currentAccountInfo: cosignatoryAccountInfo,
+					multisig: { multisigAccounts: [{ ...multisigAccountInfo, tokens: TOKEN_LIST }] }
+				});
+				mockTransactionFees(TRANSACTION_FEES, true, config.reservedAmounts);
+				const props = createRouteProps({ senderAddress: config.senderAddress });
+
+				// Act:
+				const screenTester = new ScreenTester(Send, props);
+				await screenTester.waitForTimer(); // complete the initial load
+
+				// Assert:
+				screenTester.expectText([expected.availableBalanceText]);
+			});
+		};
+
+		const availableBalanceTests = [
+			{
+				description: 'subtracts the fee from the available balance when the current account sends',
+				config: {
+					senderAddress: currentAccount.address,
+					reservedAmounts: { [currentAccount.address]: '0.2' }
+				},
+				expected: { availableBalanceText: SCREEN_TEXT.textAvailableBalanceWithoutFee }
+			},
+			{
+				description: 'shows the full balance when a multisig account sends',
+				config: {
+					senderAddress: multisigAccount.address,
+					reservedAmounts: { [currentAccount.address]: '10.4' }
+				},
+				expected: { availableBalanceText: SCREEN_TEXT.textAvailableBalanceFull }
+			}
+		];
+
+		availableBalanceTests.forEach(test => {
+			runAvailableBalanceTest(test.description, test.config, test.expected);
+		});
+	});
+
 	describe('route params initialization', () => {
 		const runRouteParamsTest = (description, config, expected) => {
 			it(description, async () => {
@@ -490,15 +531,15 @@ describe('screens/send/Send', () => {
 			it(description, async () => {
 				// Arrange:
 				mockWalletControllerConfigured({
-					isNetworkConnectionReady: config.isNetworkConnectionReady ?? true
+					isNetworkConnectionReady: config.isNetworkConnectionReady,
+					currentAccountInfo: { ...regularAccountInfo, balance: '0.2' }
 				});
-				mockTransactionFees(config.transactionFees, config.isFeesReady);
-
-				const props = createRouteProps(config.routeParams ?? {});
+				mockTransactionFees(config.transactionFees, config.isFeesReady, { [currentAccount.address]: '0.2' });
+				const props = createRouteProps(config.routeParams);
 
 				// Act:
 				const screenTester = new ScreenTester(Send, props);
-				await screenTester.waitForTimer();
+				await screenTester.waitForTimer(); // complete the initial load
 
 				// Assert:
 				if (expected.isDisabled)
@@ -509,6 +550,16 @@ describe('screens/send/Send', () => {
 		};
 
 		const sendButtonStateTests = [
+			{
+				description: 'send button is enabled when the form is complete and the balance covers the fee',
+				config: {
+					isNetworkConnectionReady: true,
+					transactionFees: TRANSACTION_FEES,
+					isFeesReady: true,
+					routeParams: { recipientAddress: recipientAccount.address, amount: '1' }
+				},
+				expected: { isDisabled: false }
+			},
 			{
 				description: 'send button is disabled when network is not connected',
 				config: {
@@ -548,6 +599,16 @@ describe('screens/send/Send', () => {
 					routeParams: { recipientAddress: '', amount: '1' }
 				},
 				expected: { isDisabled: true }
+			},
+			{
+				description: 'send button is disabled when amount exceeds the balance',
+				config: {
+					isNetworkConnectionReady: true,
+					transactionFees: TRANSACTION_FEES,
+					isFeesReady: true,
+					routeParams: { recipientAddress: recipientAccount.address, amount: '1000000001' }
+				},
+				expected: { isDisabled: true }
 			}
 		];
 
@@ -556,32 +617,72 @@ describe('screens/send/Send', () => {
 		});
 	});
 
+	describe('fee alert', () => {
+		const runFeeAlertTest = (description, config, expected) => {
+			it(description, async () => {
+				// Arrange:
+				mockWalletControllerConfigured({
+					currentAccountInfo: { ...cosignatoryAccountInfo, balance: config.currentAccountBalance },
+					multisig: { multisigAccounts: [{ ...multisigAccountInfo, tokens: TOKEN_LIST }] }
+				});
+				mockTransactionFees(TRANSACTION_FEES, true, config.reservedAmounts);
+				const props = createRouteProps({
+					senderAddress: config.senderAddress,
+					recipientAddress: recipientAccount.address,
+					amount: '1'
+				});
+
+				// Act:
+				const screenTester = new ScreenTester(Send, props);
+				await screenTester.waitForTimer(); // complete the initial load
+
+				// Assert:
+				screenTester.expectText([expected.alertText]);
+				screenTester.expectButtonDisabled(SCREEN_TEXT.buttonSend);
+			});
+		};
+
+		const feeAlertTests = [
+			{
+				description: 'shows the insufficient balance alert when sender is current account and not enough balance',
+				config: {
+					senderAddress: currentAccount.address,
+					currentAccountBalance: '0.19',
+					reservedAmounts: { [currentAccount.address]: '0.2' }
+				},
+				expected: { alertText: SCREEN_TEXT.textAlertInsufficientBalance }
+			},
+			{
+				description: 'shows the insufficient balance alert when sender is multisig account and not enough balance',
+				config: {
+					senderAddress: multisigAccount.address,
+					currentAccountBalance: '10.39',
+					reservedAmounts: { [currentAccount.address]: '10.4' }
+				},
+				expected: { alertText: SCREEN_TEXT.textAlertMultisigInsufficientBalance }
+			}
+		];
+
+		feeAlertTests.forEach(test => {
+			runFeeAlertTest(test.description, test.config, test.expected);
+		});
+	});
+
 	describe('send transaction flow', () => {
 		it('initiates transaction when send button is pressed with valid data', async () => {
 			// Arrange:
-			const transactionBundle = createMockTransactionBundle([{ type: 16724, hash: 'testHash' }]);
-			const createTransactionMock = jest.fn().mockResolvedValue(transactionBundle);
+			const createTransactionMock = jest.fn().mockResolvedValue(createMockTransactionBundle());
 			mockWalletControllerConfigured({
-				modules: {
-					transfer: createMockTransferModule({
-						createTransaction: createTransactionMock
-					})
-				}
+				transfer: { createTransaction: createTransactionMock }
 			});
 			mockTransactionFees(TRANSACTION_FEES, true);
-			mockPasscode();
-			mockRouter();
-
-			const props = createRouteProps({
-				recipientAddress: recipientAccount.address,
-				amount: '1'
-			});
+			const props = createRouteProps({ recipientAddress: recipientAccount.address, amount: '1' });
+			const screenTester = new ScreenTester(Send, props);
+			await screenTester.waitForTimer(); // complete the initial load
 
 			// Act:
-			const screenTester = new ScreenTester(Send, props);
-			await screenTester.waitForTimer();
 			screenTester.pressButton(SCREEN_TEXT.buttonSend);
-			await screenTester.waitForTimer();
+			await screenTester.waitForTimer(); // dialog
 
 			// Assert:
 			expect(createTransactionMock).toHaveBeenCalled();
@@ -589,46 +690,42 @@ describe('screens/send/Send', () => {
 
 		it('fills form and submits transaction successfully', async () => {
 			// Arrange:
-			const transactionBundle = createMockTransactionBundle([{ type: 16724, hash: 'testHash' }]);
+			const transactionBundle = createMockTransactionBundle();
 			const createTransactionMock = jest.fn().mockResolvedValue(transactionBundle);
-			mockWalletControllerConfigured({
-				modules: {
-					transfer: createMockTransferModule({
-						createTransaction: createTransactionMock
-					})
-				}
+			const walletControllerMock = mockWalletControllerConfigured({
+				transfer: { createTransaction: createTransactionMock }
 			});
+			const expectedTransactionOptions = {
+				senderPublicKey: currentAccount.publicKey,
+				recipientAddress: recipientAccount.address,
+				tokens: [{ ...nativeToken, amount: '10' }],
+				messageText: 'Test transaction message',
+				isMessageEncrypted: false
+			};
 			mockTransactionFees(TRANSACTION_FEES, true);
 			mockPasscode();
 			mockRouter();
-
-			const props = createRouteProps();
+			const screenTester = new ScreenTester(Send, createRouteProps());
+			await screenTester.waitForTimer(); // complete the initial load
 
 			// Act:
-			const screenTester = new ScreenTester(Send, props);
-			await screenTester.waitForTimer();
-
-			// Fill recipient address
 			screenTester.inputText(SCREEN_TEXT.inputRecipientLabel, recipientAccount.address);
-			await screenTester.waitForTimer();
-
-			// Fill amount
 			screenTester.inputText(SCREEN_TEXT.inputAmountLabel, '10');
-			await screenTester.waitForTimer();
-
-			// Fill message
 			screenTester.inputText(SCREEN_TEXT.inputMessageLabel, 'Test transaction message');
-			await screenTester.waitForTimer();
-
-			// Press send button
+			await screenTester.waitForTimer(); // form validation
 			screenTester.pressButton(SCREEN_TEXT.buttonSend);
-			await screenTester.waitForTimer();
+			await screenTester.waitForTimer(); // dialog
+			screenTester.pressButton(SCREEN_TEXT.buttonConfirm);
+			await screenTester.waitForTimer(); // passcode
+			await screenTester.waitForTimer(); // sign
+			await screenTester.waitForTimer(); // announce
 
 			// Assert:
-			expect(createTransactionMock).toHaveBeenCalledWith(expect.objectContaining({
-				recipientAddress: recipientAccount.address,
-				messageText: 'Test transaction message'
-			}));
+			expect(createTransactionMock).toHaveBeenCalledWith(expectedTransactionOptions);
+			expect(walletControllerMock.signTransactionBundle).toHaveBeenCalledWith(transactionBundle, undefined);
+			expect(walletControllerMock.announceSignedTransactionBundle).toHaveBeenCalledWith({
+				transactions: [{ hash: 'mockHash' }]
+			});
 		});
 	});
 });

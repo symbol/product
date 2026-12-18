@@ -35,7 +35,7 @@ export const DropdownModal = props => {
 	};
 	const handleItemPress = (selectedValue, e) => {
 		e?.stopPropagation?.();
-		onChange(selectedValue);
+		onChange?.(selectedValue);
 		onClose();
 	};
 

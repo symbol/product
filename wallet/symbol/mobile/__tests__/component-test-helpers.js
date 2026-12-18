@@ -95,7 +95,7 @@ export const testPressEvent = (config, expected = {}) => {
 	const { shouldFireEvent, eventArguments = [] } = expected;
 	const callback = jest.fn();
 	const componentProps = skipCallback 
-		? { ...props } 
+		? { ...props, [eventPropName]: undefined }
 		: { ...props, [eventPropName]: callback };
 
 	// Act:
@@ -148,7 +148,7 @@ export const testTextInputEvent = async (config, expected = {}) => {
 	const { shouldFireEvent, eventArguments = [textToInput] } = expected;
 	const callback = jest.fn();
 	const componentProps = skipCallback 
-		? { ...props } 
+		? { ...props, [eventPropName]: undefined }
 		: { ...props, [eventPropName]: callback };
 
 	// Act:
@@ -206,7 +206,7 @@ export const testDropdownSelectEvent = async (config, expected = {}) => {
 	const { shouldFireEvent } = expected;
 	const callback = jest.fn();
 	const componentProps = skipCallback
-		? { ...props }
+		? { ...props, [eventPropName]: undefined }
 		: { ...props, [eventPropName]: callback };
 	// Select second item to avoid duplicate text issues (first item may match displayed value)
 	const itemToSelect = items.length > 1 ? items[1] : items[0];
