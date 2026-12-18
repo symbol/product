@@ -3,7 +3,7 @@ import { $t } from '@/app/localization';
 import { objectToTableData } from '@/app/utils';
 
 /** @typedef {import('@/app/types/Account').AccountInfo} AccountInfo */
-/** @typedef {import('@/app/types/Account').PrivateAccount} PrivateAccount */
+/** @typedef {import('@/app/types/Account').WalletAccount} WalletAccount */
 /** @typedef {import('@/app/types/Wallet').WalletController} WalletController */
 /** @typedef {import('@/app/types/Transaction').TransactionBundle} TransactionBundle */
 /** @typedef {import('../types/Multisig').Cosignatory} Cosignatory */
@@ -13,7 +13,8 @@ import { objectToTableData } from '@/app/utils';
 /**
  * Return type for useMultisigTransaction hook.
  * @typedef {object} UseMultisigTransactionReturnType
- * @property {() => Promise<TransactionBundle>} createNewAccountTransaction - Creates a transaction for a new multisig account.
+ * @property {() => Promise<TransactionBundle>} createConversionTransaction
+ *   - Creates a transaction for converting a wallet account into multisig.
  * @property {() => Promise<TransactionBundle>} createModificationTransaction
  *   - Creates a transaction for modifying an existing multisig account.
  * @property {(transactionBundle: TransactionBundle) => TransactionConfirmationDialogSection[]} getConfirmationPreview
@@ -24,7 +25,7 @@ import { objectToTableData } from '@/app/utils';
  * React hook for creating multisig account modification transactions and generating preview data.
  * @param {object} params - Hook parameters.
  * @param {WalletController} params.walletController - The wallet controller instance.
- * @param {PrivateAccount|null} [params.multisigAccount] - The generated multisig account.
+ * @param {WalletAccount|null} [params.multisigAccount] - The wallet account to convert into multisig.
  * @param {AccountInfo|null} [params.multisigAccountInfo] - Existing multisig account info.
  * @param {Cosignatory[]} params.cosignatories - List of cosignatory addresses.
  * @param {number} params.minApproval - Minimum approvals required for transactions.
@@ -40,34 +41,19 @@ export const useMultisigTransaction = ({
 	minRemoval
 }) => {
 	/**
-	 * Creates a multisig account modification transaction.
+	 * Creates a transaction for converting a wallet account into multisig.
 	 * @returns {Promise<TransactionBundle>}
 	 */
-	const createNewAccountTransaction = async () => {
+	const createConversionTransaction = async () => {
 		if (!multisigAccount)
-			throw new Error('Multisig account not generated');
+			throw new Error('Multisig account not selected');
 
-		const generatedAccountInfo = {
-			cosignatories: [],
-			minApproval: 0,
-			minRemoval: 0
-		};
-		const updatedValues = {
+		return walletController.modules.multisig.createConversionTransaction({
+			multisigAccount,
 			cosignatories,
 			minApproval,
 			minRemoval
-		};
-		const deltas = walletController.modules.multisig.calculateDeltas({
-			multisigAccountInfo: generatedAccountInfo,
-			updatedValues
 		});
-
-		const tx = walletController.modules.multisig.createTransaction({
-			...deltas,
-			multisigAccount
-		});
-
-		return tx;
 	};
 
 	const createModificationTransaction = async () => {
@@ -157,7 +143,7 @@ export const useMultisigTransaction = ({
 	};
 
 	return {
-		createNewAccountTransaction,
+		createConversionTransaction,
 		createModificationTransaction,
 		getConfirmationPreview
 	};

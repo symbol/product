@@ -1,28 +1,24 @@
-import { CosignatoryList, CosignatureCounter } from './components';
+import { AddCosignatoryDialog, ApprovalForm, CosignatoryForm } from './components';
 import { useCosignatureInput, useMultisigTransaction, useMultisigTransactionState } from './hooks';
-import { createCosignatoryInputAlertData } from './utils/cosignatory-input-alert';
+import { createCurrentAccountAlertData, createMinApprovalAlertData } from './utils';
 import {
-	AccountListItem,
 	Alert,
 	Button,
-	ButtonPlain,
-	DialogBox,
+	Checkbox,
 	Divider,
-	Field,
-	FlexContainer,
-	InputAddress,
+	SelectAccount,
 	Spacer,
 	Stack,
 	StyledText,
 	TransactionScreenTemplate
 } from '@/app/components';
 import { useStandardTransactionWorkflow } from '@/app/components/templates/TransactionScreenTemplate/hooks';
-import { useAsyncManager, useTransactionFees, useWalletController } from '@/app/hooks';
+import { useAccountBalances, useAccountMultisigStates, useTransactionFees, useWalletController } from '@/app/hooks';
 import { $t } from '@/app/localization';
 import { Router } from '@/app/router/Router';
-import { generateAccount, validateAddress } from '@/app/utils';
+import { getReservedAmountsInfo } from '@/app/utils';
 import { FeeSelector } from '@/brand/components/FeeSelector';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 
 /** @typedef {import('@/app/types/Network').ChainName} ChainName */
 /** @typedef {import('@/app/types/Transaction').TransactionFeeTierLevel} TransactionFeeTierLevel */
@@ -32,7 +28,7 @@ const DEFAULT_TRANSACTION_SPEED = 'medium';
 
 /**
  * CreateMultisigAccount screen component. Provides the interface for creating a new multisig account
- * by generating a random account, adding cosignatories, and configuring approval thresholds.
+ * by converting a wallet account, adding cosignatories, and configuring approval thresholds.
  * @param {object} props - Component props.
  * @param {object} props.route - React Navigation route object.
  * @param {object} props.route.params - Route parameters.
@@ -43,24 +39,24 @@ export const CreateMultisigAccount = props => {
 	const { chainName } = props.route.params;
 	const walletController = useWalletController(chainName);
 	const {
+		accounts,
 		networkIdentifier,
+		networkProperties,
 		currentAccount,
 		ticker
 	} = walletController;
 
-	// New account
-	const accountGenerationManager = useAsyncManager({
-		callback: async () => {
-			const account = generateAccount(chainName, networkIdentifier);
-			return account;
-		}
-	});
-	useEffect(() => {
-		accountGenerationManager.call();
-	}, []);
-	const isAccountGenerating = accountGenerationManager.isLoading;
-	const multisigAccount = accountGenerationManager.data;
-	const regenerateAccount =  accountGenerationManager.call;
+	// Account to convert
+	const { accountBalances } = useAccountBalances(walletController);
+	const { accountMultisigStates, accountCosignatoryStates } = useAccountMultisigStates(walletController);
+	const accountOptions = accounts[networkIdentifier].map(({ publicKey, address }) => ({
+		publicKey,
+		address,
+		balance: accountBalances[publicKey].balance,
+		isDisabled: accountMultisigStates[publicKey] || accountCosignatoryStates[publicKey]
+	}));
+	const [multisigAccountPublicKey, setMultisigAccountPublicKey] = useState(null);
+	const multisigAccount = accountOptions.find(option => option.publicKey === multisigAccountPublicKey) ?? null;
 
 	// Form state
 	const defaultCosignatories = useMemo(() => [currentAccount.address], [currentAccount]);
@@ -74,23 +70,33 @@ export const CreateMultisigAccount = props => {
 		removeCosignatory,
 		reset: resetFlow
 	} = useMultisigTransactionState({ cosignatories: defaultCosignatories });
+	const cosignatoriesCount = cosignatories.length;
+	const [isSharedAccountConfirmed, setIsSharedAccountConfirmed] = useState(false);
 
 	// Cosignatory input dialog
 	const {
 		cosignatoryInput,
 		inputCosignatory,
+		cosignatoryValidators,
+		changeInputValidity,
 		isInputDialogVisible,
 		openInputDialog,
 		closeInputDialog,
 		submitInput
-	} = useCosignatureInput(addCosignatory);
+	} = useCosignatureInput({
+		walletController,
+		multisigAccountAddress: multisigAccount?.address ?? null,
+		cosignatories,
+		onNewCosignerSubmit: addCosignatory
+	});
 
-	// Cosignatory alert
-	const cosignatoryAlert = createCosignatoryInputAlertData(cosignatories, currentAccount);
+	// Alerts
+	const currentAccountAlert = createCurrentAccountAlertData(cosignatories, currentAccount, multisigAccount?.address);
+	const minApprovalAlert = createMinApprovalAlertData(minApproval, cosignatoriesCount);
 
 	// Transaction creation and preview
 	const {
-		createNewAccountTransaction,
+		createConversionTransaction,
 		getConfirmationPreview
 	} = useMultisigTransaction({
 		walletController,
@@ -102,18 +108,34 @@ export const CreateMultisigAccount = props => {
 
 	// Transaction fees
 	const [transactionSpeed, setTransactionSpeed] = useState(DEFAULT_TRANSACTION_SPEED);
-	const { data: transactionFees, isReady: isFeesReady } = useTransactionFees({
-		createTransaction: createNewAccountTransaction,
+	const { data: transactionFees, reservedAmounts, isReady: isFeesReady } = useTransactionFees({
+		createTransaction: createConversionTransaction,
 		walletController,
-		isActive: !!multisigAccount && cosignatories.length > 0,
-		dependencies: [multisigAccount, cosignatories.length, minApproval, minRemoval]
+		isActive: !!multisigAccount && cosignatoriesCount > 0,
+		dependencies: [multisigAccountPublicKey, cosignatoriesCount, minApproval, minRemoval],
+		transactionFeeTierLevel: transactionSpeed,
+		senderAccountInfo: multisigAccount
+	});
+	const reservedAmountsInfo = getReservedAmountsInfo({
+		reservedAmounts,
+		signerAccountInfo: multisigAccount,
+		senderAccountInfo: multisigAccount,
+		networkProperties
 	});
 
 	// Derived state
-	const cosignatoriesCount = cosignatories.length;
-	const isButtonDisabled = !isFeesReady || isAccountGenerating || cosignatoriesCount === 0 || !multisigAccount;
+	const isButtonDisabled = !isFeesReady
+		|| cosignatoriesCount === 0
+		|| !multisigAccount
+		|| reservedAmountsInfo?.isBalanceSufficient === false
+		|| !isSharedAccountConfirmed;
 
 	// Handlers
+	const selectMultisigAccount = publicKey => {
+		const { address } = accountOptions.find(option => option.publicKey === publicKey);
+		setMultisigAccountPublicKey(publicKey);
+		removeCosignatory(address);
+	};
 	const handleTransactionSendComplete = () => {
 		resetFlow();
 		Router.goToHome();
@@ -121,8 +143,9 @@ export const CreateMultisigAccount = props => {
 
 	// Transaction Workflow
 	const workflow = useStandardTransactionWorkflow({
-		createTransaction: createNewAccountTransaction,
+		createTransaction: createConversionTransaction,
 		walletController,
+		accountPublicKey: multisigAccountPublicKey,
 		transactionFeeTiers: transactionFees,
 		transactionFeeTierLevel: transactionSpeed
 	});
@@ -142,23 +165,16 @@ export const CreateMultisigAccount = props => {
 				cosignatoriesCount
 			})}
 			modals={(
-				<DialogBox
+				<AddCosignatoryDialog
 					isVisible={isInputDialogVisible}
-					title={$t('screen_multisig_dialog_addCosignatory_title')}
-					type="confirm"
-					onSuccess={submitInput}
+					value={cosignatoryInput}
+					validators={cosignatoryValidators}
+					chainName={chainName}
+					onChange={inputCosignatory}
+					onValidityChange={changeInputValidity}
+					onConfirm={submitInput}
 					onCancel={closeInputDialog}
-				>
-					<Stack>
-						<InputAddress
-							label={$t('inputLabel_address')}
-							extraValidators={[validateAddress(chainName)]}
-							chainName={chainName}
-							value={cosignatoryInput}
-							onChange={inputCosignatory}
-						/>
-					</Stack>
-				</DialogBox>
+				/>
 			)}
 		>
 			{buttonProps => (
@@ -173,94 +189,58 @@ export const CreateMultisigAccount = props => {
 									{$t('screen_multisig_create_description_intro')}
 								</StyledText>
 							</Stack>
-							{multisigAccount && (
-								<AccountListItem
-									address={multisigAccount.address}
-									name={$t('screen_multisig_title_defaultAccountName')}
-									amount="0"
+							<SelectAccount
+								label={$t('screen_multisig_create_inputLabel_accountToConvert')}
+								value={multisigAccountPublicKey}
+								accounts={accountOptions}
+								chainName={chainName}
+								onChange={selectMultisigAccount}
+							/>
+						</Stack>
+
+						<Divider />
+
+						<CosignatoryForm
+							description={$t('screen_multisig_create_description_cosignatory')}
+							alert={currentAccountAlert}
+							cosignatories={cosignatories}
+							chainName={chainName}
+							onRemove={removeCosignatory}
+							onAddPress={openInputDialog}
+						/>
+
+						<Divider />
+
+						<ApprovalForm
+							alert={minApprovalAlert}
+							minApproval={minApproval}
+							minRemoval={minRemoval}
+							cosignatoriesCount={cosignatoriesCount}
+							onMinApprovalChange={changeMinApproval}
+							onMinRemovalChange={changeMinRemoval}
+						/>
+						
+						<Stack gap="s">
+							{transactionFees && (
+								<FeeSelector
+									feeTiers={transactionFees}
+									value={transactionSpeed}
 									ticker={ticker}
+									networkProperties={networkProperties}
+									reservedAmountsInfo={reservedAmountsInfo}
+									onChange={setTransactionSpeed}
 								/>
 							)}
-							<ButtonPlain
-								text={$t('button_regenerateAddress')}
-								onPress={regenerateAccount}
-								isDisabled={isAccountGenerating}
+							<Alert
+								variant="warning"
+								body={$t('screen_multisig_create_alert_sharedAccountWarning_description')}
+							/>
+							<Checkbox
+								text={$t('screen_multisig_create_checkbox_sharedAccountConfirm')}
+								value={isSharedAccountConfirmed}
+								onChange={setIsSharedAccountConfirmed}
 							/>
 						</Stack>
-
-						<Divider />
-
-						<Stack>
-							<Stack gap="none">
-								<StyledText type="title">
-									{$t('screen_multisig_title_cosignatory')}
-								</StyledText>
-								<StyledText type="body">
-									{$t('screen_multisig_description_cosignatory')}
-								</StyledText>
-							</Stack>
-							{cosignatoryAlert.isVisible && (
-								<Alert
-									variant={cosignatoryAlert.variant}
-									body={cosignatoryAlert.text}
-								/>
-							)}
-							{cosignatoriesCount > 0 && (
-								<CosignatoryList
-									isEditable
-									cosignatories={cosignatories}
-									chainName={chainName}
-									onRemove={removeCosignatory}
-								/>
-							)}
-							<FlexContainer center>
-								<ButtonPlain
-									icon="plus"
-									text={$t('button_add')}
-									onPress={openInputDialog}
-								/>
-							</FlexContainer>
-						</Stack>
-
-						<Divider />
-
-						<Stack>
-							<Stack gap="none">
-								<StyledText type="title">
-									{$t('screen_multisig_title_approvals')}
-								</StyledText>
-								<StyledText type="body">
-									{$t('screen_multisig_description_approvals')}
-								</StyledText>
-							</Stack>
-							<Field title={$t('fieldTitle_minApprovals')}>
-								<CosignatureCounter
-									variant="min-approval"
-									value={minApproval}
-									total={Math.max(cosignatoriesCount, 1)}
-									isEditable
-									onChange={changeMinApproval}
-								/>
-							</Field>
-							<Field title={$t('fieldTitle_minRemovals')}>
-								<CosignatureCounter
-									variant="min-removal"
-									value={minRemoval}
-									total={Math.max(cosignatoriesCount, 1)}
-									isEditable
-									onChange={changeMinRemoval}
-								/>
-							</Field>
-						</Stack>
-
-						{transactionFees && (
-							<FeeSelector
-								feeTiers={transactionFees}
-								value={transactionSpeed}
-								ticker={ticker}
-								onChange={setTransactionSpeed}
-							/>
-						)}
 
 						<Button {...buttonProps} />
 					</Stack>
