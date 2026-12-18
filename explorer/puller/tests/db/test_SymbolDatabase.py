@@ -16,11 +16,13 @@ import pytest
 from common.tests.AccountRefreshTestUtils import seed_account_refresh_state, wait_for_backend_exit
 from common.tests.PostgresTestUtils import drop_symbol_block_tables_if_present
 from psycopg2 import Error as PsycopgError
-from psycopg2 import errorcodes, errors
+from psycopg2 import errorcodes, errors, sql
+from psycopg2.extensions import TRANSACTION_STATUS_IDLE
 from psycopg2.extras import Json, RealDictCursor
 from symbolchain.sc import AccountRestrictionFlags, ReceiptType, TransactionType
 from symbolchain.symbol.Network import Network
 
+import puller.db.SymbolDatabase as symbol_database_module
 from puller.db.SymbolDatabase import RollbackRefreshEntries, SymbolDatabase
 from puller.model.symbol.Account import create_account_row
 from puller.model.symbol.Lock import create_hash_lock_key, create_secret_lock_search_key
@@ -424,6 +426,112 @@ def _create_alias_name_rows(namespace_row):
 		})
 
 	return rows
+
+
+@pytest.mark.parametrize('table_name', (
+	'symbol_account_list_ranks',
+	'symbol_account_mosaics',
+	'symbol_account_refresh_accounts',
+	'symbol_account_refresh_mosaics',
+	'symbol_account_refresh_state',
+	'symbol_account_restrictions',
+	'symbol_accounts',
+	'symbol_alias_names',
+	'symbol_blocks',
+	'symbol_hash_locks',
+	'symbol_metadata',
+	'symbol_mosaic_restrictions',
+	'symbol_mosaics',
+	'symbol_namespaces',
+	'symbol_receipts',
+	'symbol_secret_locks',
+	'symbol_transaction_addresses',
+	'symbol_transaction_mosaics',
+	'symbol_transactions'
+))
+def test_create_tables_under_vacuum_lock(database_config, table_name):
+	# Arrange: initialize the schema, then hold the lock mode used by autovacuum in a separate session.
+	with SymbolDatabase(database_config) as database, SymbolDatabase(database_config) as lock_owner:
+		database.create_tables()
+		with database.connection.cursor() as cursor:
+			cursor.execute("SET lock_timeout = '250ms'")
+
+		database.connection.commit()
+		with lock_owner.connection.cursor() as cursor:
+			cursor.execute(sql.SQL('LOCK TABLE {} IN SHARE UPDATE EXCLUSIVE MODE').format(sql.Identifier(table_name)))
+
+		# Act:
+		database.create_tables()
+
+		# Assert: initialization committed while the other transaction still holds the lock.
+		assert TRANSACTION_STATUS_IDLE == database.connection.get_transaction_status()
+
+
+def test_recreate_missing_rank_index(database_config):
+	with SymbolDatabase(database_config) as database, database.connection.cursor() as cursor:
+		# Arrange:
+		database.create_tables()
+		cursor.execute('DROP INDEX public.idx_symbol_account_list_ranks_address')
+		database.connection.commit()
+
+		# Act:
+		database.create_tables()
+
+		# Assert:
+		cursor.execute("SELECT pg_get_indexdef('public.idx_symbol_account_list_ranks_address'::regclass)")
+		assert (
+			'CREATE INDEX idx_symbol_account_list_ranks_address ON public.symbol_account_list_ranks '
+			'USING btree (refresh_run_id, rank_scope, address)',
+		) == cursor.fetchone()
+
+
+def test_index_ignores_other_schema(database_config):
+	with SymbolDatabase(database_config) as database, database.connection.cursor() as cursor:
+		# Arrange: the decoy relation is visible, but the indexed table resolves to public.
+		database.create_tables()
+		try:
+			cursor.execute('CREATE SCHEMA app')
+			cursor.execute('CREATE TABLE app.idx_symbol_blocks_height_desc (id integer)')
+			cursor.execute('DROP INDEX public.idx_symbol_blocks_height_desc')
+			cursor.execute('SET search_path TO public, app')
+			database.connection.commit()
+
+			# Act:
+			database.create_tables()
+
+			# Assert:
+			cursor.execute('''
+				SELECT EXISTS (
+					SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('public.idx_symbol_blocks_height_desc')
+				)
+			''')
+			assert (True,) == cursor.fetchone()
+		finally:
+			database.connection.rollback()
+			cursor.execute('DROP SCHEMA IF EXISTS app CASCADE')
+			database.connection.commit()
+
+
+class RecordingIndexCursor:
+	def __init__(self):
+		self.executions = []
+
+	def execute(self, *args):
+		self.executions.append(args)
+
+
+def test_reject_unsupported_index_sql():
+	# Arrange:
+	cursor = RecordingIndexCursor()
+
+	# Act:
+	with pytest.raises(ValueError) as error:
+		# create_tables only supplies fixed, valid declarations.
+		symbol_database_module._create_index(cursor, 'SELECT 1')  # pylint: disable=protected-access
+
+	# Assert:
+	assert 'unsupported index declaration: SELECT 1' == str(error.value)
+	assert not cursor.executions
 
 
 @pytest.mark.usefixtures('database_config')

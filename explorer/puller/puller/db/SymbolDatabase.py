@@ -1,4 +1,5 @@
 # pylint: disable=too-many-lines
+import re
 import threading
 import time
 from collections import namedtuple
@@ -90,6 +91,7 @@ ACCOUNT_RETENTION_BATCH_SIZE = 5000
 ACCOUNT_RETENTION_MIN_BATCH_SIZE = 500
 ACCOUNT_RETENTION_MAX_BATCHES = 20
 SYMBOL_WORKFLOW_LOCK_KEY = (0x53594D42, 0x41434354)
+INDEX_DECLARATION_PATTERN = re.compile(r'\s*CREATE INDEX IF NOT EXISTS (?P<index_name>\w+)\s+ON (?P<table_name>\w+)\s*\(')
 ACCOUNT_REFRESH_STATE_COLUMNS = [
 	'last_successful_run_id',
 	'previous_successful_run_id',
@@ -570,6 +572,23 @@ def _create_table(cursor, name, definitions, storage_parameters=None):
 	cursor.execute(f'CREATE TABLE IF NOT EXISTS {name} ({", ".join(definitions)}){with_clause}')
 
 
+def _create_index(cursor, index_sql):
+	match = INDEX_DECLARATION_PATTERN.match(index_sql)
+	if not match:
+		raise ValueError(f'unsupported index declaration: {index_sql}')
+
+	# CREATE INDEX IF NOT EXISTS takes a SHARE lock before checking the name, which can cancel autovacuum.
+	cursor.execute('''
+		SELECT EXISTS (
+			SELECT 1 FROM pg_catalog.pg_class AS relation
+			JOIN pg_catalog.pg_class AS indexed_table ON indexed_table.oid = to_regclass(%s)
+			WHERE relation.relname = %s AND relation.relnamespace = indexed_table.relnamespace
+		)
+	''', (match['table_name'], match['index_name']))
+	if not cursor.fetchone()[0]:
+		cursor.execute(index_sql)
+
+
 class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-methods
 	"""Database containing Symbol blockchain data."""
 
@@ -652,102 +671,102 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 		_create_table(cursor, 'symbol_account_refresh_mosaics', SYMBOL_ACCOUNT_REFRESH_MOSAIC_DEFINITIONS)
 		_create_table(cursor, 'symbol_account_list_ranks', SYMBOL_ACCOUNT_LIST_RANK_DEFINITIONS)
 		for index_sql in ACCOUNT_REFRESH_STATE_INDEXES:
-			cursor.execute(index_sql)
+			_create_index(cursor, index_sql)
 		for index_sql in ACCOUNT_REFRESH_INDEXES:
-			cursor.execute(index_sql)
+			_create_index(cursor, index_sql)
 		_create_table(cursor, 'symbol_namespaces', SYMBOL_NAMESPACE_DEFINITIONS)
 		_create_table(cursor, 'symbol_alias_names', SYMBOL_ALIAS_NAME_DEFINITIONS)
 		for index_sql in SYMBOL_NAMESPACE_INDEXES:
-			cursor.execute(index_sql)
+			_create_index(cursor, index_sql)
 		_create_table(cursor, 'symbol_mosaics', SYMBOL_MOSAIC_DEFINITIONS)
 		for index_sql in SYMBOL_MOSAIC_INDEXES:
-			cursor.execute(index_sql)
+			_create_index(cursor, index_sql)
 		_create_table(cursor, 'symbol_metadata', SYMBOL_METADATA_DEFINITIONS)
 		for index_sql in SYMBOL_METADATA_INDEXES:
-			cursor.execute(index_sql)
+			_create_index(cursor, index_sql)
 		_create_table(cursor, 'symbol_mosaic_restrictions', SYMBOL_MOSAIC_RESTRICTION_DEFINITIONS)
 		for index_sql in SYMBOL_MOSAIC_RESTRICTION_INDEXES:
-			cursor.execute(index_sql)
+			_create_index(cursor, index_sql)
 		_create_table(cursor, 'symbol_account_restrictions', SYMBOL_ACCOUNT_RESTRICTION_DEFINITIONS)
 		for index_sql in SYMBOL_ACCOUNT_RESTRICTION_INDEXES:
-			cursor.execute(index_sql)
+			_create_index(cursor, index_sql)
 		_create_table(cursor, 'symbol_hash_locks', SYMBOL_HASH_LOCK_DEFINITIONS)
 		_create_table(cursor, 'symbol_secret_locks', SYMBOL_SECRET_LOCK_DEFINITIONS)
 		for index_sql in SYMBOL_LOCK_INDEXES:
-			cursor.execute(index_sql)
+			_create_index(cursor, index_sql)
 		cursor.execute('CREATE SEQUENCE IF NOT EXISTS symbol_transaction_list_sequence_seq')
 		_create_table(cursor, 'symbol_transactions', SYMBOL_TRANSACTION_DEFINITIONS)
 		_create_table(cursor, 'symbol_transaction_mosaics', SYMBOL_TRANSACTION_MOSAIC_DEFINITIONS)
 		_create_table(cursor, 'symbol_transaction_addresses', SYMBOL_TRANSACTION_ADDRESS_DEFINITIONS)
 		_create_table(cursor, 'symbol_receipts', SYMBOL_RECEIPT_DEFINITIONS)
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_blocks_height_desc ON symbol_blocks(height DESC)')
-		cursor.execute('''
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_blocks_height_desc ON symbol_blocks(height DESC)')
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_blocks_tx_statistics_cover
 			ON symbol_blocks(height) INCLUDE (timestamp, transactions_count, total_transactions_count)
 		''')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_blocks_timestamp ON symbol_blocks(timestamp)')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_blocks_signer_address ON symbol_blocks(signer_address)')
-		cursor.execute('''
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_blocks_timestamp ON symbol_blocks(timestamp)')
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_blocks_signer_address ON symbol_blocks(signer_address)')
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_blocks_beneficiary_timestamp_cover
 			ON symbol_blocks(beneficiary_address, timestamp) INCLUDE (height)
 		''')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_accounts_importance_desc ON symbol_accounts(importance DESC)')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_accounts_address_height ON symbol_accounts(address_height)')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_accounts_harvesting ON symbol_accounts(is_harvesting_active)')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_accounts_eligible ON symbol_accounts(is_eligible_for_harvesting)')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_account_mosaics_address ON symbol_account_mosaics(address)')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_account_mosaics_mosaic ON symbol_account_mosaics(mosaic_id)')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_transactions_height_all ON symbol_transactions(height)')
-		cursor.execute('''
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_accounts_importance_desc ON symbol_accounts(importance DESC)')
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_accounts_address_height ON symbol_accounts(address_height)')
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_accounts_harvesting ON symbol_accounts(is_harvesting_active)')
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_accounts_eligible ON symbol_accounts(is_eligible_for_harvesting)')
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_account_mosaics_address ON symbol_account_mosaics(address)')
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_account_mosaics_mosaic ON symbol_account_mosaics(mosaic_id)')
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_transactions_height_all ON symbol_transactions(height)')
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_height_desc
 			ON symbol_transactions(height DESC, id DESC)
 			WHERE is_embedded = false
 		''')
-		cursor.execute('''
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_list_sequence_desc
 			ON symbol_transactions(list_sequence DESC)
 			WHERE is_embedded = false
 		''')
-		cursor.execute('''
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_type_height
 			ON symbol_transactions(type, height DESC, id DESC)
 		''')
-		cursor.execute('''
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_top_level_type_height
 			ON symbol_transactions(type, height DESC, id DESC)
 			WHERE is_embedded = false
 		''')
-		cursor.execute('''
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_signer_height
 			ON symbol_transactions(signer_public_key, height DESC, id DESC)
 		''')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_transactions_signer_address ON symbol_transactions(signer_address)')
-		cursor.execute('''
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_transactions_signer_address ON symbol_transactions(signer_address)')
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_top_level_signer_address_height
 			ON symbol_transactions(signer_address, height DESC, id DESC)
 			WHERE is_embedded = false
 		''')
-		cursor.execute('''
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_recipient_height
 			ON symbol_transactions(recipient_address, height DESC, id DESC)
 		''')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_transactions_timestamp ON symbol_transactions(timestamp)')
-		cursor.execute('''
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_transactions_timestamp ON symbol_transactions(timestamp)')
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transaction_mosaics_mosaic_height
 			ON symbol_transaction_mosaics(mosaic_id, height DESC, transaction_id)
 		''')
-		cursor.execute('''
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transaction_mosaics_mosaic_role_list_order
 			ON symbol_transaction_mosaics(mosaic_id, role, height DESC, transaction_id DESC) INCLUDE (position)
 		''')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_transaction_mosaics_height ON symbol_transaction_mosaics(height)')
-		cursor.execute('''
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_transaction_mosaics_height ON symbol_transaction_mosaics(height)')
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transaction_addresses_address_list_order
 			ON symbol_transaction_addresses(address, height DESC, transaction_id DESC) INCLUDE (role)
 		''')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_transaction_addresses_height ON symbol_transaction_addresses(height)')
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_transaction_addresses_height ON symbol_transaction_addresses(height)')
 		for index_sql in SYMBOL_RECEIPT_INDEXES:
-			cursor.execute(index_sql)
+			_create_index(cursor, index_sql)
 		_create_table(cursor, 'symbol_nodes', SYMBOL_NODE_DEFINITIONS)
 		self._commit()
 
