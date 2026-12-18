@@ -26,7 +26,7 @@ import {
 	filterActiveTokens,
 	getSelectedTokenPrice
 } from '@/app/screens/send/utils';
-import { formatAmountInput, validateRecipient } from '@/app/utils';
+import { formatAmountInput, getReservedAmountsInfo, validateRecipient } from '@/app/utils';
 import { FeeSelector } from '@/brand/components/FeeSelector';
 import React, { useMemo } from 'react';
 import Animated, { FadeInDown, FadeOut } from 'react-native-reanimated';
@@ -147,6 +147,13 @@ export const Send = props => {
 		[selectedToken, nativeTokenId, reservedAmount]
 	);
 
+	const reservedAmountsInfo = getReservedAmountsInfo({
+		reservedAmounts,
+		signerAccountInfo: walletController.currentAccountInfo,
+		senderAccountInfo,
+		networkProperties
+	});
+
 	const tokenPrice = getSelectedTokenPrice(selectedToken?.id, nativeTokenId, price);
 
 	// Transaction Workflow
@@ -163,7 +170,8 @@ export const Send = props => {
 		|| !isRecipientValid
 		|| !isAmountValid
 		|| !tokens.length
-		|| !isFeesReady;
+		|| !isFeesReady
+		|| reservedAmountsInfo?.isBalanceSufficient === false;
 
 	// Render
 	return (
@@ -252,6 +260,7 @@ export const Send = props => {
 								feeTiers={transactionFees}
 								ticker={ticker}
 								networkProperties={networkProperties}
+								reservedAmountsInfo={reservedAmountsInfo}
 								onChange={changeTransactionSpeed}
 							/>
 						</Animated.View>
