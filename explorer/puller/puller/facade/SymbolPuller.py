@@ -75,6 +75,7 @@ MAX_PAGE_SIZE = 100
 MAX_UINT64_VALUE = (1 << 64) - 1
 MAX_UINT32_FINALIZATION = (1 << 32) - 1
 MAX_POSTGRES_INT_VALUE = (1 << 31) - 1
+MAX_POSTGRES_BIGINT_VALUE = (1 << 63) - 1
 ACCOUNT_BATCH_FETCH_SIZE = MAX_PAGE_SIZE
 BLOCK_PAGE_FETCH_CONCURRENCY = 10
 TRANSACTION_PAGE_FETCH_CONCURRENCY = 10
@@ -496,6 +497,7 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 		self._record_performance('set_phase', 'block_sync')
 		checkpoint_state = {
 			'chain_height': chain_height,
+			'node_finalized_height': node_finalized_height,
 			'finalized_height': finalized_height,
 			'finalized_hash': finalized_hash,
 			'finalized_epoch': finalized_epoch,
@@ -989,6 +991,29 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 			self._parse_node_block_hash(block_response.get('meta', {}).get('hash')),
 			self._parse_node_block_hash(block_response['block'].get('previousBlockHash')))
 
+	async def _get_observed_chain_height(self):
+		"""Bounds the node state that may have been seen by the preceding fetches."""
+
+		chain_info = await self.get_symbol_node('/chain/info')
+		error_message = 'Malformed Symbol chain height in chain info'
+		height = self._parse_node_height(chain_info.get('height') if isinstance(chain_info, dict) else None, error_message)
+		if not 1 <= height <= MAX_UINT64_VALUE:
+			raise ValueError(error_message)
+
+		return height
+
+	@staticmethod
+	def _create_sync_observation_if_ahead(persisted_height, refresh_from_height, observed_chain_height, observed_finalized_height):
+		if not persisted_height or observed_chain_height <= persisted_height:
+			return None
+
+		# Raw uint64 node heights can exceed bigint. Every possible fork height still fits in int.
+		return (
+			persisted_height,
+			refresh_from_height,
+			min(observed_chain_height, MAX_POSTGRES_BIGINT_VALUE),
+			min(observed_finalized_height, MAX_POSTGRES_BIGINT_VALUE))
+
 	@staticmethod
 	def _parse_node_height(height_value, error_message):
 		if is_exact_integer(height_value):
@@ -1074,24 +1099,25 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 			except Exception as exception:  # pylint: disable=broad-exception-caught
 				raise self._rollback_error(sync_state, 'Unable to verify rollback namespace and mosaic state') from exception
 		try:
-			refresh_entries = await self._fetch_rollback_refresh_entries(height, observed_height)
-		except Exception:  # pylint: disable=broad-exception-caught
-			self._mark_rollback_unhealthy(sync_state)
-			raise
-		try:
+			refresh_from_height = self.symbol_db.get_rollback_refresh_floor(height)
+			refresh_entries = await self._fetch_rollback_refresh_entries(height, refresh_from_height, observed_height)
+			repair_chain_height = await self._get_observed_chain_height()
+			observation = self._create_sync_observation_if_ahead(
+				observed_height, min(refresh_from_height, observed_height), repair_chain_height, sync_state['finalized_height'] or 0)
 			self.symbol_db.repair_rollback_from_height(height, {
 				**sync_state,
 				'status': 'repairing',
 				'last_synced_height': observed_height if observed_height > 0 else None,
 				'last_synced_block_hash': self.symbol_db.get_block_hash(observed_height) if observed_height > 0 else None
-			}, refresh_entries)
+			}, refresh_entries, observation=observation)
 		except Exception:  # pylint: disable=broad-exception-caught
 			self._mark_rollback_unhealthy(sync_state)
 			raise
 		return height
 
-	async def _fetch_rollback_refresh_entries(self, height, observed_height):  # pylint: disable=too-many-locals
-		account_addresses = self.symbol_db.get_rollback_account_addresses(height)
+	async def _fetch_rollback_refresh_entries(self, height, refresh_from_height, observed_height):  # pylint: disable=too-many-locals
+		# Earlier batches may have read state from the fork. Only widen candidate selection, never surviving history or deletes.
+		account_addresses = self.symbol_db.get_rollback_account_addresses(refresh_from_height)
 		beneficiary_timestamps = self.symbol_db.get_rollback_beneficiary_timestamps(height, account_addresses)
 		dirty_addresses = {
 			Address(address): beneficiary_timestamps.get(address) or datetime.min.replace(tzinfo=timezone.utc)
@@ -1101,34 +1127,41 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 			self._record_performance('set_phase', 'native_mosaic_fetch')
 		native_mosaic_info = await self._get_native_mosaic_info()
 		account_entries = await self._fetch_rollback_accounts(dirty_addresses, observed_height, native_mosaic_info)
-		namespace_ids = self.symbol_db.get_namespace_ids_updated_from_height(height)
+		namespace_ids = self.symbol_db.get_namespace_ids_updated_from_height(refresh_from_height)
 		namespace_entries = await self._fetch_dirty_namespaces(namespace_ids, observed_height)
-		mosaic_ids = self.symbol_db.get_mosaic_ids_updated_from_height(height)
-		mosaic_ids.extend(self.symbol_db.get_rollback_inflation_mosaic_ids(height))
+		mosaic_ids = self.symbol_db.get_mosaic_ids_updated_from_height(refresh_from_height)
+		mosaic_ids.extend(self.symbol_db.get_rollback_inflation_mosaic_ids(refresh_from_height))
 		mosaic_ids = list(dict.fromkeys(mosaic_ids))
 		mosaic_entries = await self._fetch_dirty_mosaics(
 			mosaic_ids, observed_height, should_confirm_missing_mosaics=True)
 		metadata_keys = self._union_metadata_keys(
-			self.symbol_db.get_metadata_keys_updated_from_height(height),
-			self.symbol_db.get_confirmed_metadata_keys_since(height))
+			self.symbol_db.get_metadata_keys_updated_from_height(refresh_from_height),
+			self.symbol_db.get_confirmed_metadata_keys_since(refresh_from_height))
 		metadata_entries = await self._fetch_dirty_metadata(metadata_keys, observed_height)
 		# Current rows recover Lock state still present after the fork. Finalized ranges with lock history
 		# are rejected above because finalization cleanup can erase keys that receipts cannot reconstruct.
-		hash_lock_keys = self.symbol_db.get_hash_lock_hashes_updated_from_height(height)
-		secret_lock_keys = self.symbol_db.get_secret_lock_search_keys_updated_from_height(height)
+		hash_lock_keys = self.symbol_db.get_hash_lock_hashes_updated_from_height(refresh_from_height)
+		secret_lock_keys = self.symbol_db.get_secret_lock_search_keys_updated_from_height(refresh_from_height)
 		hash_lock_entries = await self._fetch_dirty_hash_locks(hash_lock_keys, observed_height)
 		secret_lock_entries = await self._fetch_dirty_secret_locks(secret_lock_keys, observed_height)
 		# Restrictions need both current rows and persisted transaction child rows: an orphaned branch can
 		# have deleted a current row before the rollback, leaving the transaction-derived logical key as
 		# the only way to fetch and restore that state before the destructive rollback transaction.
-		mosaic_restriction_keys = set(self.symbol_db.get_mosaic_restriction_keys_updated_from_height(height))
-		mosaic_restriction_keys.update(self.symbol_db.get_confirmed_mosaic_restriction_keys_since(height))
+		mosaic_restriction_keys = set(self.symbol_db.get_mosaic_restriction_keys_updated_from_height(refresh_from_height))
+		mosaic_restriction_keys.update(self.symbol_db.get_confirmed_mosaic_restriction_keys_since(refresh_from_height))
 		mosaic_restriction_entries = await self._fetch_dirty_mosaic_restrictions(
 			list(mosaic_restriction_keys), observed_height)
 		# An orphaned transaction can remove an account's last rule and its current row.
 		# The persisted transaction signer is then the only source for its address.
-		account_restriction_addresses = set(self.symbol_db.get_account_restriction_addresses_updated_from_height(height))
-		account_restriction_addresses.update(self.symbol_db.get_confirmed_account_restriction_addresses_since(height))
+		account_restriction_addresses = set(self.symbol_db.get_account_restriction_addresses_updated_from_height(refresh_from_height))
+		account_restriction_addresses.update(self.symbol_db.get_confirmed_account_restriction_addresses_since(refresh_from_height))
+		if refresh_from_height < height:
+			log.info(
+				f'Expanded Symbol rollback refresh fork_height={height} refresh_from_height={refresh_from_height} '
+				f'accounts={len(account_addresses)} namespaces={len(namespace_ids)} mosaics={len(mosaic_ids)} metadata={len(metadata_keys)} '
+				f'hash_locks={len(hash_lock_keys)} secret_locks={len(secret_lock_keys)} '
+				f'mosaic_restrictions={len(mosaic_restriction_keys)} account_restrictions={len(account_restriction_addresses)}')
+
 		account_restriction_entries = await self._fetch_dirty_account_restrictions(
 			list(account_restriction_addresses), observed_height)
 		return RollbackRefreshEntries(
@@ -1338,10 +1371,8 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 		last_row = batch_rows[-1]
 		self._validate_new_finalized_block_hash(last_row['height'], checkpoint_state)
 		batch.set_phase('checkpoint_commit')
-		self.symbol_db.checkpoint_sync_state(self._create_published_sync_state(
-			checkpoint_state,
-			last_row['height'],
-			last_row['hash']))
+		published_state = self._create_published_sync_state(checkpoint_state, last_row['height'], last_row['hash'])
+		self.symbol_db.checkpoint_sync_state(published_state)
 
 	def _validate_new_finalized_block_hash(self, batch_end_height, checkpoint_state):
 		"""Rejects a newly covered finalized hash that disagrees with persisted block evidence."""
@@ -1368,7 +1399,7 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 		batch,
 		checkpoint_state
 	):
-		observed_finalized_height = checkpoint_state['finalized_height']
+		node_finalized_height = checkpoint_state['node_finalized_height']
 		expected_transaction_counts = {
 			row['height']: TransactionCountExpectation(row['transactions_count'], row['total_transactions_count'])
 			for row in batch_rows
@@ -1379,7 +1410,7 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 				batch_rows[-1]['height'],
 				epoch_adjustment_seconds,
 				expected_transaction_counts,
-				observed_finalized_height
+				checkpoint_state['finalized_height']
 			)
 			batch.set_count('transaction_count', sum(len(rows) for rows in transaction_rows_by_height.values()))
 		with batch.measure('receipt_fetch_ms', 'receipt_fetch'):
@@ -1434,8 +1465,16 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 		with batch.measure('account_restriction_fetch_ms', 'account_restriction_fetch'):
 			dirty_account_restriction_entries = await self._fetch_dirty_account_restrictions(
 				dirty_account_restriction_addresses, observed_height)
+		with batch.measure('observation_fetch_ms', 'observation_fetch'):
+			observed_chain_height = await self._get_observed_chain_height()
+
 		with batch.measure('db_write_total_ms', 'db_write'):
 			self.symbol_db.mark_sync_write_intent(batch_rows[0]['height'])
+			observation = self._create_sync_observation_if_ahead(
+				observed_height, batch_rows[0]['height'], observed_chain_height, node_finalized_height)
+			if observation is not None:
+				self.symbol_db.record_sync_observation(*observation)
+
 			with batch.measure('block_transaction_receipt_write_ms', 'db_write'):
 				self._sync_block_batch(batch_rows, transaction_rows_by_height, receipt_rows_by_height)
 			with batch.measure('account_multisig_write_ms', 'db_write'):

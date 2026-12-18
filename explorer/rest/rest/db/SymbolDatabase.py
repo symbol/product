@@ -2,7 +2,7 @@
 import re
 from collections import namedtuple
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from enum import Enum
 
 from common.symbol.NativeMosaic import normalize_mosaic_id
@@ -11,6 +11,7 @@ from symbolchain.symbol.IdGenerator import is_mosaic_alias
 from symbolchain.symbol.Network import Address
 from zenlog import log
 
+from rest.model.common import TRANSACTION_STATISTICS_CHECKPOINT_INTERVAL
 from rest.model.symbol.Block import BLOCK_STATISTICS_WINDOW, SymbolBlockView
 from rest.model.symbol.format import MOSAIC_ID_PATTERN
 from rest.model.symbol.Mosaic import SymbolMosaicView
@@ -116,7 +117,9 @@ SYNC_STATE_COLUMNS = [
 	'updated_at'
 ]
 TRANSACTION_STATISTICS_WINDOW = 240
-TransactionStatisticsHead = namedtuple('TransactionStatisticsHead', ['height', 'timestamp', 'block_hash', 'published_hash', 'updated_at'])
+TransactionStatisticsHead = namedtuple(
+	'TransactionStatisticsHead', ['height', 'timestamp', 'block_hash', 'published_hash', 'updated_at', 'finalized_height'])
+TransactionStatisticsCheckpoint = namedtuple('TransactionStatisticsCheckpoint', ['height', 'block_hash', 'timestamp'])
 MetadataQuery = namedtuple('MetadataQuery', ['kind', 'target', 'metadata_type', 'limit', 'offset'])
 METADATA_PARENT_QUERIES = {
 	'account': ('symbol_accounts', 'address', 'last_seen_height'),
@@ -439,55 +442,83 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 
 				return self._create_transaction_view_records(cursor, transaction_rows, sync_state)
 
-	def get_transaction_statistics(self, cache=None):
+	def get_transaction_statistics(self, cache=None, checkpoint_cache=None, checkpoint_interval=TRANSACTION_STATISTICS_CHECKPOINT_INTERVAL):
 		"""Gets statistics, validating publication before cache lookup in the aggregation snapshot."""
 
 		with self._read_snapshot() as cursor:
 			head = self._fetch_transaction_statistics_head(cursor)
 			if cache is None:
-				return self._fetch_transaction_statistics(cursor, head)
+				return self._fetch_transaction_statistics(cursor, head, checkpoint_cache, checkpoint_interval)
 
 			# The key and loader share this snapshot: a concurrent publication cannot label old totals with a new head.
-			return cache.get_or_load(head, lambda: self._fetch_transaction_statistics(cursor, head))
+			return cache.get_or_load(head, lambda: self._fetch_transaction_statistics(cursor, head, checkpoint_cache, checkpoint_interval))
 
-	@staticmethod
-	def _fetch_transaction_statistics(cursor, head):
+	def _fetch_transaction_statistics(self, cursor, head, checkpoint_cache, checkpoint_interval):
 		"""Aggregates totals and the latest block average independently within the published bounds."""
 
+		checkpoint = self._fetch_transaction_statistics_checkpoint(cursor, head, checkpoint_interval)
+		prefix_height = 0
+		prefix_total = 0
+		if checkpoint is not None:
+			prefix_height = checkpoint.height
+			if checkpoint_cache is None:
+				prefix_total = self._fetch_transaction_total_through(cursor, prefix_height)
+			else:
+				prefix_total = checkpoint_cache.get_or_load(
+					('total', prefix_height, checkpoint.block_hash), lambda: self._fetch_transaction_total_through(cursor, prefix_height))
+
+		# Block timestamps increase with height, so the first block by timestamp bounds each height range.
+		# The timestamp predicates still define each window.
 		cursor.execute(
 			'''
-			WITH bounded_blocks AS NOT MATERIALIZED (
-				SELECT blocks.height, blocks.timestamp AS block_timestamp,
-					blocks.transactions_count, blocks.total_transactions_count
-				FROM symbol_blocks AS blocks
-				WHERE blocks.height <= %s
-			), totals AS (
-				SELECT
-					COALESCE(SUM(total_transactions_count), 0)::bigint AS total,
-					COALESCE(SUM(total_transactions_count) FILTER (
-						WHERE block_timestamp > %s::timestamp - %s
-							AND block_timestamp <= %s), 0)::bigint AS last30_day,
-					COALESCE(SUM(total_transactions_count) FILTER (
-						WHERE block_timestamp > %s::timestamp - %s
-							AND block_timestamp <= %s), 0)::bigint AS last24_hours
-				FROM bounded_blocks
-			), avg_latest AS (
-				SELECT COALESCE(AVG(transactions_count)::double precision, 0.0) AS average_per_block
-				FROM (
-					SELECT transactions_count
-					FROM bounded_blocks
-					ORDER BY height DESC
-					LIMIT %s
-				) AS latest_blocks
-			)
-			SELECT totals.total, totals.last30_day, totals.last24_hours, avg_latest.average_per_block
-			FROM totals, avg_latest
+			SELECT
+				(SELECT COALESCE(SUM(total_transactions_count), 0)::bigint
+					FROM symbol_blocks WHERE height > %(prefix_height)s AND height <= %(height)s) AS tail_total,
+				(SELECT COALESCE(SUM(total_transactions_count), 0)::bigint
+					FROM symbol_blocks
+					WHERE height >= (
+							SELECT height FROM symbol_blocks
+							WHERE timestamp > %(timestamp)s::timestamp - %(days30)s
+								AND height <= %(height)s
+							ORDER BY timestamp LIMIT 1)
+						AND height <= %(height)s
+						AND timestamp > %(timestamp)s::timestamp - %(days30)s
+						AND timestamp <= %(timestamp)s) AS last30_day,
+				(SELECT COALESCE(SUM(total_transactions_count), 0)::bigint
+					FROM symbol_blocks
+					WHERE height >= (
+							SELECT height FROM symbol_blocks
+							WHERE timestamp > %(timestamp)s::timestamp - %(hours24)s
+								AND height <= %(height)s
+							ORDER BY timestamp LIMIT 1)
+						AND height <= %(height)s
+						AND timestamp > %(timestamp)s::timestamp - %(hours24)s
+						AND timestamp <= %(timestamp)s) AS last24_hours,
+				(SELECT COALESCE(AVG(transactions_count)::double precision, 0.0)
+					FROM (SELECT transactions_count FROM symbol_blocks WHERE height <= %(height)s
+						ORDER BY height DESC LIMIT %(window)s) AS latest_blocks) AS average_per_block
 			''',
-			(head.height, head.timestamp, timedelta(days=30), head.timestamp,
-				head.timestamp, timedelta(hours=24), head.timestamp, TRANSACTION_STATISTICS_WINDOW))
-		return TransactionStatisticsRecord(*cursor.fetchone())
+			{
+				'prefix_height': prefix_height,
+				'height': head.height,
+				'timestamp': head.timestamp,
+				'days30': timedelta(days=30),
+				'hours24': timedelta(hours=24),
+				'window': TRANSACTION_STATISTICS_WINDOW
+			})
+		tail_total, last30_day, last24_hours, average_per_block = cursor.fetchone()
+		return TransactionStatisticsRecord(prefix_total + tail_total, last30_day, last24_hours, average_per_block)
 
-	def get_transaction_statistics_range(self, start_date, end_date, period_type):
+	@staticmethod
+	def _fetch_transaction_total_through(cursor, height):
+		"""Sums transaction counts including embedded transactions through the given height."""
+
+		cursor.execute('SELECT COALESCE(SUM(total_transactions_count), 0)::bigint FROM symbol_blocks WHERE height <= %s', (height,))
+		return cursor.fetchone()[0]
+
+	# Keep the snapshot, checkpoint and bucket boundaries explicit while loading both parts.
+	def get_transaction_statistics_range(  # pylint: disable=too-many-locals
+		self, start_date, end_date, period_type, cache=None, checkpoint_interval=TRANSACTION_STATISTICS_CHECKPOINT_INTERVAL):
 		"""Aggregates existing blocks in the requested period and published snapshot."""
 
 		if period_type not in ('DAY', 'MONTH'):
@@ -496,20 +527,73 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 		period_format = 'YYYY-MM-DD' if period_type == 'DAY' else 'YYYY-MM'
 		with self._read_snapshot() as cursor:
 			head = self._fetch_transaction_statistics_head(cursor)
-			cursor.execute(
-				"""
-				SELECT to_char(date_trunc(%s, blocks.timestamp), %s),
-					SUM(blocks.transactions_count)::bigint
-				FROM symbol_blocks AS blocks
-				WHERE blocks.height <= %s
-					AND blocks.timestamp >= %s::date
-					AND blocks.timestamp < %s::date + INTERVAL '1 day'
-					AND blocks.timestamp <= %s
-				GROUP BY 1
-				ORDER BY 1
-				""",
-				(period_type, period_format, head.height, start_date, end_date, head.timestamp))
-			return [TransactionRangeRecord(*row) for row in cursor.fetchall()]
+			checkpoint = self._fetch_transaction_statistics_checkpoint(cursor, head, checkpoint_interval)
+			range_start = datetime.combine(start_date, time.min)
+			effective_end_date = min(end_date, head.timestamp.date())
+			range_end = datetime.combine(effective_end_date + timedelta(days=1), time.min)
+			if range_start >= range_end:
+				return []
+
+			cutoff = None
+			if checkpoint is not None:
+				bucket_date = checkpoint.timestamp.date()
+				if period_type == 'MONTH':
+					bucket_date = bucket_date.replace(day=1)
+
+				cutoff = max(range_start, min(datetime.combine(bucket_date, time.min), range_end))
+
+			closed_rows = []
+			if cutoff is not None and cutoff > range_start:
+				def load_closed_rows():
+					return self._fetch_transaction_range_rows(
+						cursor, period_type, period_format, range_start, cutoff, checkpoint.height, checkpoint.timestamp)
+
+				if cache is None:
+					closed_rows = load_closed_rows()
+				else:
+					closed_rows = cache.get_or_load(
+						('range', period_type, range_start, cutoff, checkpoint.height, checkpoint.block_hash), load_closed_rows)
+
+			open_rows = []
+			open_start = cutoff or range_start
+			if open_start < range_end:
+				open_rows = self._fetch_transaction_range_rows(
+					cursor, period_type, period_format, open_start, range_end, head.height, head.timestamp)
+
+			return closed_rows + open_rows
+
+	# The bucket format, requested range and publication bounds are separate inputs to the query.
+	@staticmethod
+	def _fetch_transaction_range_rows(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+		cursor, period_type, period_format, from_timestamp, to_timestamp, max_height, max_timestamp):
+		"""Groups top-level transaction counts by UTC day or month within the published bounds."""
+
+		cursor.execute(
+			'''
+			SELECT to_char(date_trunc(%(period_type)s, timestamp), %(period_format)s),
+				SUM(transactions_count)::bigint
+			FROM symbol_blocks
+			WHERE height >= COALESCE((
+					SELECT height FROM symbol_blocks
+					WHERE timestamp >= %(from_timestamp)s
+						AND height <= %(max_height)s
+					ORDER BY timestamp LIMIT 1), %(max_height)s + 1)
+				AND height <= %(max_height)s
+				AND timestamp >= %(from_timestamp)s
+				AND timestamp < %(to_timestamp)s
+				AND timestamp <= %(max_timestamp)s
+			GROUP BY 1
+			ORDER BY 1
+			''',
+			{
+				'period_type': period_type,
+				'period_format': period_format,
+				'from_timestamp': from_timestamp,
+				'to_timestamp': to_timestamp,
+				'max_height': max_height,
+				'max_timestamp': max_timestamp
+			})
+		return [TransactionRangeRecord(*row) for row in cursor.fetchall()]
 
 	@contextmanager
 	def _read_snapshot(self):
@@ -604,7 +688,26 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 		return TransactionStatisticsHead(
 			last_synced_height, result[0], bytes(result[1]),
 			bytes(sync_state['last_synced_block_hash']) if sync_state['last_synced_block_hash'] is not None else None,
-			sync_state['updated_at'])
+			sync_state['updated_at'], sync_state['finalized_height'])
+
+	@staticmethod
+	def _fetch_transaction_statistics_checkpoint(cursor, head, interval):
+		"""Returns the latest finalized checkpoint within the published head, or None before the first checkpoint."""
+
+		if head.finalized_height is None:
+			return None
+
+		checkpoint_height = (min(head.finalized_height, head.height) // interval) * interval
+		if checkpoint_height < 1:
+			return None
+
+		cursor.execute('SELECT hash, timestamp FROM symbol_blocks WHERE height = %s', (checkpoint_height,))
+		row = cursor.fetchone()
+		if row is None:
+			raise SymbolDataUnavailable('Symbol transaction statistics are unavailable')
+
+		block_hash, timestamp = row
+		return TransactionStatisticsCheckpoint(checkpoint_height, bytes(block_hash), timestamp)
 
 	def try_get_account(self, address=None, public_key=None):
 		"""Gets one current-state Symbol account and its detail relations."""

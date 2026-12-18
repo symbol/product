@@ -45,7 +45,7 @@ COMPLETE_BATCH_STATE_TABLE_GROUPS = (
 	COMPLETE_BATCH_STATE_DURABLE_TABLES,
 	COMPLETE_BATCH_STATE_CURRENT_TABLES,
 	COMPLETE_BATCH_STATE_SUPPLEMENTAL_TABLES,
-	('symbol_sync_state',))
+	('symbol_sync_observations', 'symbol_sync_state'))
 
 
 class RecordingCleanupLogger:
@@ -502,9 +502,11 @@ class FakeConnector:  # pylint: disable=too-many-instance-attributes
 		mosaics_response=None,
 		metadata_by_query=None,
 		network_properties=None,
-		account_restrictions_by_address=None
+		account_restrictions_by_address=None,
+		chain_info_responses=None
 	):  # pylint: disable=too-many-arguments,too-many-positional-arguments
 		self.chain_height = chain_height
+		self.chain_info_responses = iter(chain_info_responses) if chain_info_responses is not None else None
 		self.pages = pages
 		self.block_by_height = block_by_height or {}
 		self.finalized_height = finalized_height
@@ -533,7 +535,11 @@ class FakeConnector:  # pylint: disable=too-many-instance-attributes
 	async def get(self, url_path, *_):  # pylint: disable=too-many-branches,too-many-return-statements,too-many-locals,too-many-statements
 		self.paths.append(url_path)
 		if 'chain/info' == url_path:
-			return create_chain_info(self.chain_height, self.finalized_height)
+			response = next(self.chain_info_responses) if self.chain_info_responses else create_chain_info(self.chain_height, self.finalized_height)
+			if isinstance(response, Exception):
+				raise response
+
+			return response
 		if 'network/properties' == url_path:
 			return self.network_properties
 		if f'mosaics/{NATIVE_MOSAIC_ID}' == url_path:

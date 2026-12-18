@@ -34,7 +34,8 @@ PHASE_FIELDS = (
 	'hash_lock_fetch_ms',
 	'secret_lock_fetch_ms',
 	'mosaic_restriction_fetch_ms',
-	'account_restriction_fetch_ms'
+	'account_restriction_fetch_ms',
+	'observation_fetch_ms'
 )
 
 DIRTY_FIELDS = (

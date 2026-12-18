@@ -120,6 +120,12 @@ SYMBOL_SYNC_STATE_DEFINITIONS = [
 	'updated_at timestamp DEFAULT CURRENT_TIMESTAMP',
 	'CONSTRAINT symbol_sync_state_singleton CHECK (id = 1)'
 ]
+SYMBOL_SYNC_OBSERVATION_DEFINITIONS = [
+	'persisted_height bigint PRIMARY KEY',
+	'refresh_from_height bigint NOT NULL',
+	'observed_chain_height bigint NOT NULL',
+	'observed_finalized_height bigint NOT NULL'
+]
 SYMBOL_BLOCK_DEFINITIONS = [
 	'height bigint PRIMARY KEY',
 	'hash bytea NOT NULL UNIQUE',
@@ -652,6 +658,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 		_create_enum_type(cursor, 'symbol_lock_status', SYMBOL_LOCK_STATUS_VALUES)
 		_create_enum_type(cursor, 'symbol_lock_hash_algorithm', SYMBOL_LOCK_HASH_ALGORITHM_VALUES)
 		_create_table(cursor, 'symbol_sync_state', SYMBOL_SYNC_STATE_DEFINITIONS)
+		_create_table(cursor, 'symbol_sync_observations', SYMBOL_SYNC_OBSERVATION_DEFINITIONS)
 		_create_table(cursor, 'symbol_blocks', SYMBOL_BLOCK_DEFINITIONS, SYMBOL_BLOCK_STORAGE_PARAMETERS)
 		# These definitions initialize new tables; upgrade existing account refresh tables with
 		# puller.workflows.migrate_account_refresh before starting the new Puller.
@@ -806,10 +813,46 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 			self._execute_upsert_sync_state(cursor, sync_state)
 
 	def checkpoint_sync_state(self, sync_state):
-		"""Publishes one fully written Symbol batch and clears its dirty marker atomically."""
+		"""Atomically publishes a batch, clears its dirty marker and prunes finalized observations."""
 
 		with self._database_transaction() as cursor:
 			self._execute_upsert_sync_state(cursor, sync_state)
+			if sync_state['finalized_height'] is not None:
+				cursor.execute('DELETE FROM symbol_sync_observations WHERE observed_chain_height <= %s', (sync_state['finalized_height'],))
+
+	def record_sync_observation(self, persisted_height, refresh_from_height, observed_chain_height, observed_finalized_height):
+		"""Records the local evidence floor and the range of unfinalized node state observed at a persisted height."""
+
+		with self._database_transaction() as cursor:
+			self._execute_record_sync_observation(
+				cursor, persisted_height, refresh_from_height, observed_chain_height, observed_finalized_height)
+
+	@staticmethod
+	def _execute_record_sync_observation(cursor, persisted_height, refresh_from_height, observed_chain_height, observed_finalized_height):
+		cursor.execute(
+			'''
+			INSERT INTO symbol_sync_observations (persisted_height, refresh_from_height, observed_chain_height, observed_finalized_height)
+			VALUES (%s, %s, %s, %s)
+			ON CONFLICT (persisted_height) DO UPDATE SET
+				refresh_from_height = LEAST(symbol_sync_observations.refresh_from_height, EXCLUDED.refresh_from_height),
+				observed_chain_height = GREATEST(symbol_sync_observations.observed_chain_height, EXCLUDED.observed_chain_height),
+				observed_finalized_height = LEAST(symbol_sync_observations.observed_finalized_height, EXCLUDED.observed_finalized_height)
+			''',
+			(persisted_height, refresh_from_height, observed_chain_height, observed_finalized_height))
+
+	def get_rollback_refresh_floor(self, fork_height):
+		"""Gets the earliest local evidence height of any key fetched while the node was at or above the fork."""
+
+		with self._database_transaction() as cursor:
+			cursor.execute(
+				'''
+				SELECT MIN(refresh_from_height) FROM symbol_sync_observations
+				WHERE refresh_from_height < %s AND observed_chain_height >= %s AND observed_finalized_height < %s
+				''',
+				(fork_height, fork_height, fork_height))
+			floor = cursor.fetchone()[0]
+
+		return fork_height if floor is None else floor
 
 	def mark_sync_write_intent(self, height):
 		"""Persists the earliest height whose batch may start a local write."""
@@ -2456,11 +2499,14 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 			self._delete_rollback_affected_rows_from_height(cursor, height)
 			self._stale_mark_account_refresh_state_if_needed(cursor, height)
 
-	def repair_rollback_from_height(self, height, sync_state, refresh_entries):
+	def repair_rollback_from_height(self, height, sync_state, refresh_entries, observation=None):
 		"""Repairs rollbacked chain and refreshed current state in one transaction."""
 
 		with self._database_transaction() as cursor:
 			self._delete_rollback_affected_rows_from_height(cursor, height)
+			if observation is not None:
+				self._execute_record_sync_observation(cursor, *observation)
+
 			self._stale_mark_account_refresh_state_if_needed(cursor, height)
 			self._execute_namespace_entries(cursor, refresh_entries.namespace_entries)
 			self._execute_mosaic_entries(cursor, refresh_entries.mosaic_entries)
@@ -2474,6 +2520,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 
 	@staticmethod
 	def _delete_rollback_affected_rows_from_height(cursor, height):
+		cursor.execute('DELETE FROM symbol_sync_observations WHERE persisted_height >= %s', (height,))
 		cursor.execute('DELETE FROM symbol_transaction_mosaics WHERE height >= %s', (height,))
 		cursor.execute('DELETE FROM symbol_transaction_addresses WHERE height >= %s', (height,))
 		cursor.execute('DELETE FROM symbol_transactions WHERE height >= %s', (height,))
