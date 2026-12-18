@@ -1502,10 +1502,15 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 		"""Writes previously-fetched block, transaction, and receipt rows for one batch.
 
 		Takes already-fetched rows rather than fetching them itself so all of a batch's network
-		fetches complete before any of its writes begin — a mid-batch failure leaves no partial writes.
+		fetches complete before any of its writes begin — a mid-batch fetch failure leaves no partial writes.
+		The reward is written with the block row because the receipts were already fetched.
 		"""
 
-		self.symbol_db.upsert_blocks(batch_rows)
+		block_rows = [
+			{**row, 'block_reward': self._calculate_block_reward(receipt_rows_by_height.get(row['height'], []))}
+			for row in batch_rows
+		]
+		self.symbol_db.upsert_blocks(block_rows)
 		self._upsert_transactions_for_batch(batch_rows, transaction_rows_by_height)
 		self._upsert_receipts_for_batch(batch_rows, receipt_rows_by_height)
 
@@ -2530,6 +2535,7 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 
 		try:
 			self.symbol_db.begin_account_refresh(refresh_run_id, started_at)
+			provisional_total_importance = self.symbol_db.get_last_successful_refresh_total_importance()
 			chain_info = await self.get_symbol_node('/chain/info')
 			snapshot_height = int(chain_info['height'])
 			native_mosaic_info = await self._get_native_mosaic_info()
@@ -2567,7 +2573,7 @@ class SymbolPuller:  # pylint: disable=too-many-instance-attributes
 					})
 					account_search_order += 1
 
-				self.symbol_db.upsert_account_refresh_page(account_entries, page_number)
+				self.symbol_db.upsert_account_refresh_page(account_entries, page_number, provisional_total_importance)
 				if is_short_page:
 					break
 

@@ -373,6 +373,22 @@ def _insert_account_refresh_snapshot_rows(database, refresh_entry):
 	database.upsert_account_refresh_page([refresh_entry], last_scanned_page=1)
 
 
+def _create_account_refresh_entries(run_id, snapshot_at, importances):
+	entries = []
+	for search_order, (address, importance) in enumerate(importances.items()):
+		account_row, mosaic_rows = _create_account_row(address, importance=str(importance))
+		entries.append({
+			'refresh_run_id': run_id,
+			'account_search_order': search_order,
+			'account_row': account_row,
+			'mosaic_rows': mosaic_rows,
+			'snapshot_height': 10,
+			'snapshot_at': snapshot_at
+		})
+
+	return entries
+
+
 def _create_namespace_row(namespace_id=NAMESPACE_ROOT_ID, full_name='root', observed_height=10, **overrides):
 	name = overrides.pop('name', full_name.rsplit('.', maxsplit=1)[-1])
 	owner_address = overrides.pop('owner_address', bytes.fromhex(ADDRESS1))
@@ -5262,6 +5278,144 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 		self.assertEqual((Decimal('0'),), cursor.fetchone())
 
 	@staticmethod
+	def _begin_account_refresh_with_page(database, run_id, snapshot_at, importances, provisional_total_importance=None):
+		database.begin_account_refresh(run_id, snapshot_at)
+		database.upsert_account_refresh_page(
+			_create_account_refresh_entries(run_id, snapshot_at, importances), 1, provisional_total_importance)
+
+	@staticmethod
+	def _fetch_snapshot_importance_rows(database, run_id):
+		cursor = database.connection.cursor()
+		cursor.execute('''
+			SELECT address, importance_percentage, xmin::text
+			FROM symbol_account_refresh_accounts
+			WHERE refresh_run_id = %s
+			ORDER BY address
+		''', (run_id,))
+		return cursor.fetchall()
+
+	@staticmethod
+	def _fetch_current_importance_rows(database):
+		cursor = database.connection.cursor()
+		cursor.execute('SELECT address, importance_percentage, xmin::text FROM symbol_accounts ORDER BY address')
+		return cursor.fetchall()
+
+	def _assert_importance_percentages(self, expected, rows):
+		self.assertEqual(expected, {bytes(address).hex().upper(): percentage for address, percentage, _ in rows})
+
+	def test_get_last_successful_refresh_total_importance_sums_last_successful_run(self):
+		# Arrange:
+		database = self._create_database()
+		first_started_at = datetime.datetime(2026, 1, 1)
+		self._begin_account_refresh_with_page(database, 'run-1', first_started_at, {ADDRESS1: 100, ADDRESS2: 300})
+		database.finalize_account_refresh('run-1', NATIVE_MOSAIC_ID, 10, first_started_at)
+		second_started_at = datetime.datetime(2026, 1, 2)
+		self._begin_account_refresh_with_page(database, 'run-2', second_started_at, {ADDRESS1: 200, ADDRESS2: 600})
+		database.finalize_account_refresh('run-2', NATIVE_MOSAIC_ID, 10, second_started_at)
+
+		# Act:
+		total_importance = database.get_last_successful_refresh_total_importance()
+
+		# Assert:
+		self.assertEqual(Decimal(800), total_importance)
+		self.assertIsInstance(total_importance, Decimal)
+
+	def test_get_last_successful_refresh_total_importance_returns_none_without_successful_run(self):
+		# Arrange:
+		database = self._create_database()
+		self._begin_account_refresh_with_page(database, 'running', datetime.datetime(2026, 1, 1), {ADDRESS1: 100})
+
+		# Act:
+		total_importance = database.get_last_successful_refresh_total_importance()
+
+		# Assert:
+		self.assertIsNone(total_importance)
+
+	def test_upsert_account_refresh_page_stores_provisional_importance_percentage(self):
+		# Arrange: the page replaces one existing snapshot row and inserts another.
+		database = self._create_database()
+		snapshot_at = datetime.datetime(2026, 1, 1)
+		self._begin_account_refresh_with_page(database, 'run-1', snapshot_at, {ADDRESS1: 50})
+		entries = _create_account_refresh_entries('run-1', snapshot_at, {ADDRESS1: 100, ADDRESS2: 300})
+
+		# Act:
+		database.upsert_account_refresh_page(entries, 1, provisional_total_importance=Decimal(400))
+
+		# Assert:
+		self._assert_importance_percentages(
+			{ADDRESS1: Decimal('0.25'), ADDRESS2: Decimal('0.75')}, self._fetch_snapshot_importance_rows(database, 'run-1'))
+
+	def test_finalize_account_refresh_keeps_snapshot_rows_when_provisional_total_matches(self):
+		# Arrange:
+		database = self._create_database()
+		snapshot_at = datetime.datetime(2026, 1, 1)
+		self._begin_account_refresh_with_page(database, 'run-1', snapshot_at, {ADDRESS1: 100, ADDRESS2: 300}, Decimal(400))
+		before = self._fetch_snapshot_importance_rows(database, 'run-1')
+
+		# Act:
+		database.finalize_account_refresh('run-1', NATIVE_MOSAIC_ID, 10, snapshot_at)
+
+		# Assert:
+		after = self._fetch_snapshot_importance_rows(database, 'run-1')
+		self.assertEqual(before, after)
+		self._assert_importance_percentages({ADDRESS1: Decimal('0.25'), ADDRESS2: Decimal('0.75')}, after)
+
+	def test_finalize_account_refresh_updates_snapshot_rows_when_provisional_total_differs(self):
+		# Arrange:
+		database = self._create_database()
+		snapshot_at = datetime.datetime(2026, 1, 1)
+		self._begin_account_refresh_with_page(database, 'run-1', snapshot_at, {ADDRESS1: 100, ADDRESS2: 300}, Decimal(0))
+		before = self._fetch_snapshot_importance_rows(database, 'run-1')
+
+		# Act:
+		database.finalize_account_refresh('run-1', NATIVE_MOSAIC_ID, 10, snapshot_at)
+
+		# Assert:
+		after = self._fetch_snapshot_importance_rows(database, 'run-1')
+		self._assert_importance_percentages({ADDRESS1: Decimal(0), ADDRESS2: Decimal(0)}, before)
+		self._assert_importance_percentages({ADDRESS1: Decimal('0.25'), ADDRESS2: Decimal('0.75')}, after)
+		for before_row, after_row in zip(before, after):
+			self.assertNotEqual(before_row[2], after_row[2])
+
+	def _arrange_current_account_importance_refresh(self, database, second_started_at, second_importances):
+		first_started_at = datetime.datetime(2026, 1, 1)
+		self._begin_account_refresh_with_page(database, 'run-1', first_started_at, {ADDRESS1: 100, ADDRESS2: 300})
+		database.finalize_account_refresh('run-1', NATIVE_MOSAIC_ID, 10, first_started_at)
+		self._begin_account_refresh_with_page(database, 'run-2', second_started_at, second_importances, Decimal(400))
+
+	def test_finalize_account_refresh_keeps_current_account_rows_when_percentage_matches(self):
+		# Arrange:
+		database = self._create_database()
+		snapshot_at = datetime.datetime(2026, 1, 2)
+		self._arrange_current_account_importance_refresh(database, snapshot_at, {ADDRESS1: 100, ADDRESS2: 300})
+		before = self._fetch_current_importance_rows(database)
+
+		# Act:
+		database.finalize_account_refresh('run-2', NATIVE_MOSAIC_ID, 10, snapshot_at)
+
+		# Assert:
+		after = self._fetch_current_importance_rows(database)
+		self.assertEqual(before, after)
+		self._assert_importance_percentages({ADDRESS1: Decimal('0.25'), ADDRESS2: Decimal('0.75')}, after)
+
+	def test_finalize_account_refresh_updates_current_account_rows_when_percentage_differs(self):
+		# Arrange:
+		database = self._create_database()
+		snapshot_at = datetime.datetime(2026, 1, 2)
+		self._arrange_current_account_importance_refresh(database, snapshot_at, {ADDRESS1: 300, ADDRESS2: 300})
+		before = self._fetch_current_importance_rows(database)
+
+		# Act:
+		database.finalize_account_refresh('run-2', NATIVE_MOSAIC_ID, 10, snapshot_at)
+
+		# Assert:
+		after = self._fetch_current_importance_rows(database)
+		self._assert_importance_percentages({ADDRESS1: Decimal('0.25'), ADDRESS2: Decimal('0.75')}, before)
+		self._assert_importance_percentages({ADDRESS1: Decimal('0.5'), ADDRESS2: Decimal('0.5')}, after)
+		for before_row, after_row in zip(before, after):
+			self.assertNotEqual(before_row[2], after_row[2])
+
+	@staticmethod
 	def _seed_account_refresh_snapshot_for_ranks(database):
 		account_row1, mosaic_rows1 = _create_account_row(
 			ADDRESS1, importance='200', mosaics=[{'id': NATIVE_MOSAIC_ID, 'amount': '300'}])
@@ -5806,6 +5960,41 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 		self.assertEqual(100, result[2])
 		self.assertEqual({'height': 1}, result[3])
 
+	@staticmethod
+	def _fetch_block_reward_and_version(database, height):
+		with database.connection.cursor() as cursor:
+			cursor.execute('SELECT block_reward, xmin::text FROM symbol_blocks WHERE height = %s', (height,))
+			return cursor.fetchone()
+
+	def _assert_upsert_blocks_stores_block_reward(self, block, expected_reward):
+		# Arrange:
+		database = self._create_database()
+
+		# Act:
+		database.upsert_blocks([block])
+
+		# Assert:
+		block_reward, _ = self._fetch_block_reward_and_version(database, block['height'])
+		self.assertEqual(expected_reward, block_reward)
+
+	def test_upsert_blocks_stores_supplied_block_reward(self):
+		self._assert_upsert_blocks_stores_block_reward(_create_block(1, block_reward=75), 75)
+
+	def test_upsert_blocks_stores_null_block_reward_when_not_supplied(self):
+		self._assert_upsert_blocks_stores_block_reward(_create_block(1), None)
+
+	def test_upsert_blocks_replaces_block_reward_on_conflict(self):
+		# Arrange:
+		database = self._create_database()
+		database.upsert_blocks([_create_block(1, block_reward=75)])
+
+		# Act:
+		database.upsert_blocks([_create_block(1, block_reward=50)])
+
+		# Assert:
+		block_reward, _ = self._fetch_block_reward_and_version(database, 1)
+		self.assertEqual(50, block_reward)
+
 	def test_rejects_duplicate_block_hash_for_different_heights(self):
 		# Arrange:
 		database = self._create_database()
@@ -5941,6 +6130,32 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 
 		self.assertEqual(0, receipt_count)
 		self.assertEqual(0, block_reward)
+
+	def test_upsert_receipts_for_height_keeps_block_row_when_reward_matches(self):
+		# Arrange:
+		database = self._create_database()
+		database.upsert_blocks([_create_block(1, block_reward=50)])
+		_, original_version = self._fetch_block_reward_and_version(database, 1)
+
+		# Act:
+		database.upsert_receipts_for_height(1, [_create_receipt(1, amount=50)], 50)
+
+		# Assert:
+		self.assertEqual((50, original_version), self._fetch_block_reward_and_version(database, 1))
+
+	def test_upsert_receipts_for_height_updates_block_row_when_reward_differs(self):
+		# Arrange:
+		database = self._create_database()
+		database.upsert_blocks([_create_block(1, block_reward=50)])
+		_, original_version = self._fetch_block_reward_and_version(database, 1)
+
+		# Act:
+		database.upsert_receipts_for_height(1, [_create_receipt(1, amount=75)], 75)
+
+		# Assert:
+		block_reward, row_version = self._fetch_block_reward_and_version(database, 1)
+		self.assertEqual(75, block_reward)
+		self.assertNotEqual(original_version, row_version)
 
 	def test_can_delete_blocks_from_height(self):
 		# Arrange:
