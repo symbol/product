@@ -3,21 +3,26 @@ import asyncio
 import copy
 
 from symbolchain.sc import TransactionType
+from symbolchain.symbol.Network import Address
 
 from puller.facade.SymbolPuller import (
 	MAX_PAGE_SIZE,
+	MAX_UINT64_VALUE,
 	RESOLUTION_FETCH_CONCURRENCY,
 	TRANSACTION_PAGE_FETCH_CONCURRENCY,
 	TransactionCountExpectation
 )
-from tests.test.SymbolDatabaseTestUtils import normalize_sync_state
+from tests.test.SymbolAccountRestrictionTestUtils import create_account_restriction_item
+from tests.test.SymbolDatabaseTestUtils import fetch_sync_observations, normalize_sync_state
 from tests.test.SymbolTestConstants import RECIPIENT_ADDRESS, SIGNER_ADDRESS
 
 from .puller_test_utils import (
 	NATIVE_MOSAIC_ID,
+	DelegatingSymbolDatabase,
 	FakeConnector,
 	SymbolPullerTestBase,
 	create_amount_statement_item,
+	create_chain_info,
 	create_embedded_node_transaction,
 	create_node_block,
 	create_node_transaction,
@@ -281,7 +286,8 @@ class SymbolPullerTransactionSyncTest(SymbolPullerTestBase):
 			'symbol_hash_locks': [],
 			'symbol_secret_locks': [],
 			'symbol_account_restrictions': [],
-			'symbol_mosaic_restrictions': []
+			'symbol_mosaic_restrictions': [],
+			'symbol_sync_observations': []
 		}, {
 			table_name: rows
 			for table_name, rows in self._fetch_complete_batch_state().items()
@@ -866,7 +872,8 @@ class SymbolPullerTransactionSyncTest(SymbolPullerTestBase):
 			'symbol_secret_locks': [],
 			'symbol_account_restrictions': [],
 			'symbol_mosaic_restrictions': [],
-			'symbol_sync_state': []
+			'symbol_sync_state': [],
+			'symbol_sync_observations': []
 		}, self._fetch_complete_batch_state())
 
 	# pylint: disable=too-many-locals,too-many-statements
@@ -1389,6 +1396,177 @@ class SymbolPullerTransactionSyncTest(SymbolPullerTestBase):
 			transaction_path(1, 1),
 			transaction_path(1, 1, 2)
 		], connector.paths[-2:])
+
+
+class ObservationRecordingDatabase(DelegatingSymbolDatabase):
+	"""Records forward writes on the same trace as the node requests."""
+
+	WRITE_METHODS = frozenset({
+		'mark_sync_write_intent', 'record_sync_observation', 'upsert_blocks', 'upsert_transactions_for_height',
+		'upsert_receipts_for_height', 'upsert_account_current_state', 'upsert_multisig', 'apply_namespace_entries',
+		'replace_account_restriction', 'checkpoint_sync_state',
+		'apply_finalization_lock_entries', 'upsert_sync_state'
+	})
+
+	def __init__(self, database, trace):
+		super().__init__(database)
+		self.trace = trace
+
+	def __getattr__(self, name):
+		operation = super().__getattr__(name)
+		if name not in self.WRITE_METHODS:
+			return operation
+
+		def record(*args, **kwargs):
+			self.trace.append(('write', name))
+			return operation(*args, **kwargs)
+
+		return record
+
+
+class SymbolPullerObservationBatchTest(SymbolPullerTestBase):
+	def test_sync_block_headers_records_batch_range_post_fetch_chain_and_run_start_finality(self):
+		# Arrange: The raw finalized height, capped checkpoint, and later finalized height all differ.
+		connector = FakeConnector(
+			4,
+			{0: [create_node_block(1), create_node_block(2)]},
+			chain_info_responses=[create_chain_info(4, 3), create_chain_info(5, 4)])
+
+		# Act:
+		blocks, state = self._sync_with_connector(connector, max_height=2)
+
+		# Assert:
+		self.assertEqual([1, 2], blocks)
+		self.assertEqual(2, state['finalized_height'])
+		self.assertEqual([(2, 1, 5, 3)], fetch_sync_observations(self.puller.symbol_db))
+
+	def test_sync_block_headers_observes_chain_after_last_state_request_and_before_first_write(self):
+		# Arrange:
+		address = bytes.fromhex(SIGNER_ADDRESS)
+		address_text = str(Address(address))
+		transaction = create_node_transaction(1, type=TransactionType.ACCOUNT_OPERATION_RESTRICTION.value)
+		transaction['transaction'].pop('recipientAddress')
+		transaction['transaction'].pop('mosaics')
+		connector = FakeConnector(
+			1,
+			{0: [create_node_block(1, transactions_count=1, total_transactions_count=1)]},
+			transactions_by_path={transaction_path(1, 1): create_transaction_page([transaction])},
+			account_restrictions_by_address={address_text: create_account_restriction_item(address)},
+			chain_info_responses=[create_chain_info(1, 1), create_chain_info(2, 1)])
+		self.puller.symbol_db = ObservationRecordingDatabase(self.puller.symbol_db, connector.paths)
+
+		# Act:
+		self._sync_with_connector(connector)
+
+		# Assert:
+		self.assertEqual([
+			'chain/info', 'network/properties', f'mosaics/{NATIVE_MOSAIC_ID}',
+			'blocks?pageSize=100&offset=0&orderBy=height',
+			transaction_path(1, 1),
+			statement_path(1, 1),
+			'accounts',
+			f'account/{address_text}/multisig',
+			f'restrictions/account/{address_text}',
+			'chain/info',
+			('write', 'mark_sync_write_intent'),
+			('write', 'record_sync_observation'),
+			('write', 'upsert_blocks'),
+			('write', 'upsert_transactions_for_height'),
+			('write', 'upsert_receipts_for_height'),
+			('write', 'upsert_account_current_state'),
+			('write', 'upsert_multisig'),
+			('write', 'apply_namespace_entries'),
+			('write', 'replace_account_restriction'),
+			('write', 'checkpoint_sync_state'),
+			('write', 'apply_finalization_lock_entries'),
+			('write', 'upsert_sync_state')
+		], connector.paths)
+
+	def _assert_sync_records_no_observation(self, observed_chain_height):
+		# Arrange:
+		connector = FakeConnector(
+			2,
+			{0: [create_node_block(1), create_node_block(2)]},
+			chain_info_responses=[create_chain_info(2, 0), create_chain_info(observed_chain_height, 0)])
+
+		# Act:
+		blocks, state = self._sync_with_connector(connector)
+
+		# Assert:
+		self.assertEqual([1, 2], blocks)
+		self.assertEqual(2, state['last_synced_height'])
+		self.assertEqual([], fetch_sync_observations(self.puller.symbol_db))
+
+	def test_sync_block_headers_records_no_observation_at_batch_end(self):
+		self._assert_sync_records_no_observation(2)
+
+	def test_sync_block_headers_records_no_observation_below_batch_end(self):
+		self._assert_sync_records_no_observation(1)
+
+	def _assert_failed_observation_preserves_batch_state(self, response, error_type, message):
+		# Arrange:
+		connector = FakeConnector(
+			1, {0: [create_node_block(1)]}, chain_info_responses=[create_chain_info(), response])
+		before_state = self._fetch_complete_batch_state()
+
+		# Act:
+		with self.assertRaisesRegex(error_type, message):
+			self._sync_with_connector(connector)
+
+		# Assert:
+		self.assertEqual(before_state, self._fetch_complete_batch_state())
+		self.assertEqual(['chain/info', 'chain/info'], [path for path in connector.paths if 'chain/info' == path])
+
+	def test_sync_block_headers_rejects_malformed_observation_before_writes(self):
+		for response in (None, {}, {'height': False}, {'height': '0'}, {'height': str(MAX_UINT64_VALUE + 1)}):
+			with self.subTest(response=response):
+				self._assert_failed_observation_preserves_batch_state(
+					response, ValueError, '^Malformed Symbol chain height in chain info$')
+
+	def test_sync_block_headers_propagates_observation_request_failure_before_writes(self):
+		self._assert_failed_observation_preserves_batch_state(
+			RuntimeError('Observation chain info unavailable'), RuntimeError, '^Observation chain info unavailable$')
+
+	def test_sync_block_headers_prunes_observations_through_committed_finalized_anchor(self):
+		# Arrange:
+		database = self.puller.symbol_db
+		seed = FakeConnector(4, {0: [create_node_block(1), create_node_block(2)]}, finalized_height=1)
+		self._sync_with_connector(seed, max_height=2)
+		database.record_sync_observation(1, 1, 3, 0)
+		before_observations = fetch_sync_observations(database)
+		connector = FakeConnector(
+			5,
+			{2: [create_node_block(3)]},
+			block_by_height={1: create_node_block(1), 2: create_node_block(2)},
+			chain_info_responses=[create_chain_info(5, 4), create_chain_info(6, 5)])
+
+		# Act:
+		blocks, state = self._sync_with_connector(connector, max_height=3)
+
+		# Assert:
+		self.assertEqual([(1, 1, 3, 0), (2, 1, 4, 1)], before_observations)
+		self.assertEqual([1, 2, 3], blocks)
+		self.assertEqual(3, state['finalized_height'])
+		self.assertEqual([(2, 1, 4, 1), (3, 3, 6, 4)], fetch_sync_observations(database))
+
+	def test_sync_block_headers_clamps_uint64_observation_heights_to_bigint(self):
+		# Arrange:
+		bigint_max = (1 << 63) - 1
+		connector = FakeConnector(
+			MAX_UINT64_VALUE - 1,
+			{0: [create_node_block(1)]},
+			chain_info_responses=[
+				create_chain_info(MAX_UINT64_VALUE - 1, bigint_max + 1),
+				create_chain_info(MAX_UINT64_VALUE, bigint_max + 2)
+			])
+
+		# Act:
+		blocks, state = self._sync_with_connector(connector, max_height=1)
+
+		# Assert:
+		self.assertEqual([1], blocks)
+		self.assertEqual(1, state['finalized_height'])
+		self.assertEqual([(1, 1, bigint_max, bigint_max)], fetch_sync_observations(self.puller.symbol_db))
 
 
 class SymbolPullerTransactionAliasResolutionTest(SymbolPullerTestBase):
