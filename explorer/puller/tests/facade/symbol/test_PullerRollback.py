@@ -4,19 +4,24 @@ import asyncio
 from common.tests.AccountRefreshTestUtils import seed_account_refresh_state
 from psycopg2 import Error as PsycopgError
 from symbolchain.CryptoTypes import PublicKey
-from symbolchain.sc import AccountRestrictionFlags, TransactionType
+from symbolchain.sc import AccountRestrictionFlags, LockHashAlgorithm, TransactionType
 from symbolchain.symbol.Network import Address
 
 from puller.facade.SymbolPuller import SymbolRollbackError
 from puller.model.symbol.Account import create_account_row
-from puller.model.symbol.Transaction import TRANSACTION_TYPE_LABELS
+from puller.model.symbol.Block import create_block_row
+from puller.model.symbol.Lock import create_hash_lock_row, create_secret_lock_row, create_secret_lock_search_key
+from puller.model.symbol.MosaicRestriction import MosaicRestrictionEntryType, MosaicRestrictionKey, create_mosaic_restriction_row
+from puller.model.symbol.Receipt import create_receipt_rows
+from puller.model.symbol.Transaction import TRANSACTION_TYPE_LABELS, create_transaction_row
 from tests.test.SymbolAccountRestrictionTestUtils import (
 	account_restriction_path,
 	create_account_restriction_item,
 	create_expected_restriction_row,
 	fetch_account_restriction_rows
 )
-from tests.test.SymbolDatabaseTestUtils import fetch_full_block_state, fetch_normalized_sync_state
+from tests.test.SymbolDatabaseTestUtils import fetch_full_block_state, fetch_normalized_sync_state, fetch_sync_observations
+from tests.test.SymbolLockTestUtils import create_secret_lock_item
 from tests.test.SymbolMetadataTestUtils import create_expected_metadata_row, create_metadata_item, fetch_metadata_rows, metadata_path
 from tests.test.SymbolMosaicTestUtils import (
 	create_expected_mosaic_row,
@@ -36,12 +41,15 @@ from tests.test.SymbolNamespaceTestUtils import (
 from ...test.SymbolTestConstants import BENEFICIARY_ADDRESS, RECIPIENT_ADDRESS, SIGNER_ADDRESS
 from ...test.SymbolTransactionTestUtils import create_transaction_entry
 from .puller_test_utils import (
+	NATIVE_MOSAIC_DIVISIBILITY,
 	NATIVE_MOSAIC_ID,
 	ChainInfoOverrideConnector,
+	DelegatingSymbolDatabase,
 	FakeConnector,
 	SymbolPullerTestBase,
 	create_account_item,
 	create_amount_statement_item,
+	create_chain_info,
 	create_node_block,
 	create_node_transaction,
 	create_sync_state,
@@ -1529,3 +1537,505 @@ class SymbolPullerRollbackTest(SymbolPullerTestBase):  # pylint: disable=too-man
 			'Unexpected Symbol block height 2; expected 1'
 		):
 			asyncio.run(self.puller.sync_block_headers())
+
+
+class RollbackStateResponseConnector(FakeConnector):
+	"""Serves configured lock and mosaic restriction lookups for rollback tests."""
+
+	def __init__(self, *args, state_responses=None, **kwargs):
+		super().__init__(*args, **kwargs)
+		self.state_responses = state_responses or {}
+
+	async def get(self, url_path, *args):
+		if url_path in self.state_responses:
+			self.paths.append(url_path)
+			return self.state_responses[url_path]
+
+		return await super().get(url_path, *args)
+
+
+class FailingRollbackRefreshFloorDatabase(DelegatingSymbolDatabase):
+	@staticmethod
+	def get_rollback_refresh_floor(_fork_height):
+		"""Simulates a failure reading the rollback refresh floor."""
+
+		raise RuntimeError('rollback refresh floor read failed')
+
+
+class SymbolPullerRollbackObservationTest(SymbolPullerTestBase):
+	def _seed_observation_fork(self, observation=(100, 100, 110, 99), transaction=None, fork_height=105):
+		database = self.puller.symbol_db
+		network = self.puller.symbol_facade.network
+		orphaned_hash = 'DD' * 32
+		blocks = [create_node_block(height) for height in range(99, fork_height + 1)]
+		blocks[-1]['meta']['hash'] = orphaned_hash
+		if transaction is not None:
+			blocks[1]['meta'].update({'transactionsCount': 1, 'totalTransactionsCount': 1})
+
+		database.upsert_blocks([create_block_row(block, 100, network) for block in blocks])
+		database.upsert_sync_state(create_sync_state(
+			chain_height=fork_height, finalized_height=99, finalized_hash=bytes.fromhex(f'{99:064X}'),
+			last_synced_height=fork_height, last_synced_block_hash=bytes.fromhex(orphaned_hash)))
+		if transaction is not None:
+			database.upsert_transactions_for_height(100, [create_transaction_row(transaction, network, 100)])
+
+		if observation is not None:
+			database.record_sync_observation(*observation)
+
+		return database
+
+	@staticmethod
+	def _create_observation_fork_connector(finalized_height=99, fork_height=105, **kwargs):
+		canonical_blocks = {height: create_node_block(height) for height in range(99, fork_height + 1)}
+		return RollbackStateResponseConnector(
+			fork_height, {fork_height - 1: [canonical_blocks[fork_height]]}, canonical_blocks, finalized_height=finalized_height, **kwargs)
+
+	def _assert_observation_fork_repaired(self, block_heights, sync_state, fork_height=105):
+		self.assertEqual(list(range(99, fork_height + 1)), block_heights)
+		self.assertEqual('healthy', sync_state['status'])
+		self.assertEqual(fork_height, sync_state['last_synced_height'])
+		self.assertEqual(bytes.fromhex(f'{fork_height:064X}'), self._fetch_block_hash(self.puller.symbol_db, fork_height))
+
+	def _assert_state_lookup_paths(self, connector, prefix, expected_paths):
+		paths = [path for path in connector.paths if path.startswith(prefix)]
+		self.assertCountEqual(expected_paths, paths)
+
+	def test_sync_block_headers_replaces_account_restrictions_observed_beyond_the_saved_batch(self):
+		# Arrange:
+		database = self._seed_observation_fork()
+		address = bytes.fromhex(SIGNER_ADDRESS)
+		orphaned_item = create_account_restriction_item(address, [{
+			'restrictionFlags': (AccountRestrictionFlags.ADDRESS | AccountRestrictionFlags.BLOCK).value,
+			'values': [RECIPIENT_ADDRESS]
+		}])
+		database.replace_account_restriction(address, create_expected_restriction_row(address, orphaned_item, 100))
+		canonical_item = create_account_restriction_item(address)
+		connector = self._create_observation_fork_connector(account_restrictions_by_address={str(Address(address)): canonical_item})
+
+		# Act:
+		block_heights, sync_state = self._sync_with_connector(connector)
+
+		# Assert:
+		self.assertEqual([create_expected_restriction_row(address, canonical_item, 104)], fetch_account_restriction_rows(database))
+		self._assert_state_lookup_paths(connector, 'restrictions/account/', [account_restriction_path(address)])
+		self._assert_observation_fork_repaired(block_heights, sync_state)
+
+	def _assert_restores_absent_account_restrictions_from_a_surviving_transaction(self, observation, fork_height):
+		# Arrange:
+		address = bytes.fromhex(SIGNER_ADDRESS)
+		transaction = create_node_transaction(
+			100,
+			type=TransactionType.ACCOUNT_MOSAIC_RESTRICTION.value,
+			restrictionFlags=AccountRestrictionFlags.MOSAIC_ID.value,
+			restrictionAdditions=[NATIVE_MOSAIC_ID],
+			restrictionDeletions=[])
+		database = self._seed_observation_fork(observation=observation, transaction=transaction, fork_height=fork_height)
+		current_rows = fetch_account_restriction_rows(database)
+		transaction_addresses = database.get_confirmed_account_restriction_addresses_since(100)
+		canonical_item = create_account_restriction_item(address, [{
+			'restrictionFlags': AccountRestrictionFlags.MOSAIC_ID.value,
+			'values': [NATIVE_MOSAIC_ID]
+		}])
+		connector = self._create_observation_fork_connector(
+			fork_height=fork_height, account_restrictions_by_address={str(Address(address)): canonical_item})
+
+		# Act:
+		block_heights, sync_state = self._sync_with_connector(connector)
+
+		# Assert:
+		self.assertEqual([], current_rows)
+		self.assertEqual([address], transaction_addresses)
+		self.assertEqual([address], database.get_confirmed_account_restriction_addresses_since(100))
+		self.assertEqual([
+			create_expected_restriction_row(address, canonical_item, fork_height - 1)
+		], fetch_account_restriction_rows(database))
+		self._assert_state_lookup_paths(connector, 'restrictions/account/', [account_restriction_path(address)])
+		self._assert_observation_fork_repaired(block_heights, sync_state, fork_height)
+
+	def test_sync_block_headers_restores_absent_account_restrictions_from_a_surviving_transaction(self):
+		self._assert_restores_absent_account_restrictions_from_a_surviving_transaction((100, 100, 110, 99), 105)
+
+	def test_sync_block_headers_restores_absent_account_restrictions_from_earlier_in_an_observed_batch(self):
+		self._assert_restores_absent_account_restrictions_from_a_surviving_transaction((102, 100, 110, 99), 105)
+
+	def test_sync_block_headers_restores_absent_account_restrictions_from_a_batch_straddling_the_fork(self):
+		self._assert_restores_absent_account_restrictions_from_a_surviving_transaction((105, 100, 110, 99), 105)
+
+	def test_sync_block_headers_restores_absent_account_restrictions_using_the_previous_repair_floor(self):
+		self._assert_restores_absent_account_restrictions_from_a_surviving_transaction((104, 100, 116, 99), 115)
+
+	@staticmethod
+	def _create_mosaic_restriction_item(value):
+		return {
+			'id': 'BB' * 12,
+			'mosaicRestrictionEntry': {
+				'version': 1,
+				'compositeHash': 'AA' * 32,
+				'entryType': 0,
+				'mosaicId': NATIVE_MOSAIC_ID,
+				'targetAddress': RECIPIENT_ADDRESS,
+				'restrictions': [{'key': '1', 'value': value}]
+			}
+		}
+
+	@staticmethod
+	def _create_mosaic_restriction_transaction():
+		return create_node_transaction(
+			100, type=TransactionType.MOSAIC_ADDRESS_RESTRICTION.value, targetAddress=RECIPIENT_ADDRESS,
+			mosaicId=NATIVE_MOSAIC_ID, restrictionKey='1', previousRestrictionValue='2', newRestrictionValue='3')
+
+	def _assert_observed_mosaic_restriction_is_refreshed(self, orphaned_row_value=None, transaction=None):
+		# Arrange:
+		database = self._seed_observation_fork(transaction=transaction)
+		if orphaned_row_value is not None:
+			key = MosaicRestrictionKey(MosaicRestrictionEntryType.ADDRESS, NATIVE_MOSAIC_ID, bytes.fromhex(RECIPIENT_ADDRESS))
+			orphaned_item = self._create_mosaic_restriction_item(orphaned_row_value)
+			database.replace_mosaic_restrictions(key, [create_mosaic_restriction_row(orphaned_item, 100)])
+
+		canonical_item = self._create_mosaic_restriction_item('3')
+		address = Address(bytes.fromhex(RECIPIENT_ADDRESS))
+		path = f'restrictions/mosaic?mosaicId={NATIVE_MOSAIC_ID}&entryType=0&pageSize=100&pageNumber=1&targetAddress={address}'
+		connector = self._create_observation_fork_connector(state_responses={
+			path: {'data': [canonical_item], 'pagination': {'pageNumber': 1, 'pageSize': 100}}
+		})
+
+		# Act:
+		block_heights, sync_state = self._sync_with_connector(connector)
+
+		# Assert:
+		cursor = database.connection.cursor()
+		cursor.execute(
+			"SELECT encode(composite_hash, 'hex'), entry_type, mosaic_id, encode(target_address, 'hex'),"
+			' restrictions, raw_payload, updated_at_height FROM symbol_mosaic_restrictions')
+		self.assertEqual([
+			('aa' * 32, 'address', NATIVE_MOSAIC_ID, RECIPIENT_ADDRESS.lower(), [{'key': '1', 'value': '3'}], canonical_item, 104)
+		], cursor.fetchall())
+		self._assert_state_lookup_paths(connector, 'restrictions/mosaic?', [path])
+		self._assert_observation_fork_repaired(block_heights, sync_state)
+
+	def test_sync_block_headers_replaces_mosaic_restrictions_observed_beyond_the_saved_batch(self):
+		self._assert_observed_mosaic_restriction_is_refreshed(orphaned_row_value='2')
+
+	def test_sync_block_headers_restores_absent_mosaic_restrictions_from_a_surviving_transaction(self):
+		self._assert_observed_mosaic_restriction_is_refreshed(transaction=self._create_mosaic_restriction_transaction())
+
+	def test_sync_block_headers_refreshes_metadata_from_distinct_current_and_surviving_transaction_keys(self):
+		# Arrange:
+		row_key, transaction_key = '0000000000000001', '0000000000000002'
+		transaction = create_node_transaction(
+			100, type=TransactionType.ACCOUNT_METADATA.value, targetAddress=RECIPIENT_ADDRESS, scopedMetadataKey=transaction_key)
+		database = self._seed_observation_fork(transaction=transaction)
+		orphaned_item = create_metadata_item(scoped_metadata_key=row_key, value='6F6C64')
+		database.upsert_metadata(create_expected_metadata_row(
+			orphaned_item, 100, bytes.fromhex('11' * 32), 'account', None, 'old',
+			scoped_metadata_key=row_key, value_hex='6F6C64'))
+		row_item = create_metadata_item(scoped_metadata_key=row_key)
+		transaction_item = create_metadata_item(scoped_metadata_key=transaction_key, composite_hash='22' * 32)
+		row_path = metadata_path(0, scoped_metadata_key=row_key)
+		transaction_key_path = metadata_path(0, scoped_metadata_key=transaction_key)
+		connector = self._create_observation_fork_connector(metadata_by_query={
+			row_path: {'data': [row_item]}, transaction_key_path: {'data': [transaction_item]}
+		})
+		current_source = database.get_metadata_keys_updated_from_height(100)
+		transaction_source = database.get_confirmed_metadata_keys_since(100)
+
+		# Act:
+		block_heights, sync_state = self._sync_with_connector(connector)
+
+		# Assert:
+		self.assertEqual([row_key], [key['scoped_metadata_key'] for key in current_source])
+		self.assertEqual([transaction_key], [key['scoped_metadata_key'] for key in transaction_source])
+		self.assertEqual(transaction_source, database.get_confirmed_metadata_keys_since(100))
+		self.assertEqual([
+			create_expected_metadata_row(row_item, 104, bytes.fromhex('11' * 32), 'account', None, 'hello', scoped_metadata_key=row_key),
+			create_expected_metadata_row(
+				transaction_item, 104, bytes.fromhex('22' * 32), 'account', None, 'hello', scoped_metadata_key=transaction_key)
+		], fetch_metadata_rows(database))
+		self._assert_state_lookup_paths(connector, 'metadata?', [row_path, transaction_key_path])
+		self._assert_observation_fork_repaired(block_heights, sync_state)
+
+	def test_sync_block_headers_refreshes_namespaces_and_mosaics_observed_beyond_the_saved_batch(self):
+		# Arrange:
+		database = self._seed_observation_fork()
+		seed_namespace(database, create_namespace_item(end_height='120'), {NAMESPACE_ROOT_ID: 'root'}, 100)
+		namespace_item = create_namespace_item(end_height='118')
+		surviving_mosaic_id, absent_mosaic_id = '0000000000000001', '0000000000000002'
+		for mosaic_id in (surviving_mosaic_id, absent_mosaic_id):
+			database.upsert_mosaic(create_expected_mosaic_row(create_mosaic_item(mosaic_id=mosaic_id, supply='222'), 100))
+
+		mosaic_item = create_mosaic_item(mosaic_id=surviving_mosaic_id, supply='111')
+		connector = self._create_observation_fork_connector(
+			namespace_by_id={NAMESPACE_ROOT_ID: namespace_item},
+			namespace_names={NAMESPACE_ROOT_ID: 'root'},
+			mosaics_by_id={surviving_mosaic_id: mosaic_item, absent_mosaic_id: None})
+
+		# Act:
+		block_heights, sync_state = self._sync_with_connector(connector)
+
+		# Assert:
+		self.assertEqual(([
+			(
+				NAMESPACE_ROOT_ID, None, NAMESPACE_ROOT_ID, 'root', 'root', 1, 'root', BENEFICIARY_ADDRESS.lower(),
+				1, 118, 'none', None, None, namespace_item, 104
+			)
+		], [('namespace', NAMESPACE_ROOT_ID, 'root', 104)]), fetch_namespace_state(database.connection))
+		self.assertEqual([create_persisted_mosaic_state(create_expected_mosaic_row(mosaic_item, 104), [])], fetch_mosaic_state(database))
+		self._assert_namespace_requests(connector, [NAMESPACE_ROOT_ID], [{'namespaceIds': [NAMESPACE_ROOT_ID]}])
+		self.assertEqual(1, connector.paths.count('mosaics'))
+		self.assertEqual([{'mosaicIds': [surviving_mosaic_id, absent_mosaic_id]}], [
+			payload for path, payload in connector.post_requests if path == 'mosaics'
+		])
+		self._assert_state_lookup_paths(connector, 'mosaics/', [f'mosaics/{NATIVE_MOSAIC_ID}', f'mosaics/{absent_mosaic_id}'])
+		self._assert_observation_fork_repaired(block_heights, sync_state)
+
+	def test_sync_block_headers_refreshes_a_mosaic_from_a_surviving_inflation_receipt(self):
+		# Arrange:
+		database = self._seed_observation_fork()
+		receipt = create_amount_statement_item(100, 17)
+		database.upsert_receipts_for_height(100, create_receipt_rows(receipt), 17)
+		mosaic_item = create_mosaic_item(mosaic_id=NATIVE_MOSAIC_ID, supply='111')
+		connector = self._create_observation_fork_connector(mosaics_by_id={NATIVE_MOSAIC_ID: mosaic_item})
+
+		# Act:
+		block_heights, sync_state = self._sync_with_connector(connector)
+
+		# Assert:
+		self.assertEqual([create_persisted_mosaic_state(create_expected_mosaic_row(mosaic_item, 104), [])], fetch_mosaic_state(database))
+		self.assertEqual([(100, 'inflation', 'inflation', 100, 0, NATIVE_MOSAIC_ID, 17)], self._fetch_receipts(database))
+		self.assertEqual(1, connector.paths.count('mosaics'))
+		self.assertEqual([{'mosaicIds': [NATIVE_MOSAIC_ID]}], [
+			payload for path, payload in connector.post_requests if path == 'mosaics'
+		])
+		self._assert_observation_fork_repaired(block_heights, sync_state)
+
+	def test_sync_block_headers_refreshes_account_balance_and_multisig_from_a_surviving_transaction(self):
+		# Arrange:
+		database = self._seed_observation_fork(transaction=create_node_transaction(100))
+		address = bytes.fromhex(RECIPIENT_ADDRESS)
+		address_text = str(Address(address))
+		orphaned_account = create_account_item(RECIPIENT_ADDRESS, mosaics=[{'id': NATIVE_MOSAIC_ID, 'amount': '222'}])
+		account, mosaics = create_account_row(
+			orphaned_account, self.puller.symbol_facade.network, 100, NATIVE_MOSAIC_ID, NATIVE_MOSAIC_DIVISIBILITY)
+		database.upsert_account_current_state(account, mosaics)
+		database.upsert_multisig(address, {
+			'address': address, 'min_approval': 2, 'min_removal': 2,
+			'cosignatory_addresses': [bytes.fromhex(SIGNER_ADDRESS)], 'multisig_addresses': [], 'updated_at_height': 100
+		})
+		canonical_account = create_account_item(RECIPIENT_ADDRESS, mosaics=[{'id': NATIVE_MOSAIC_ID, 'amount': '111'}])
+		connector = self._create_observation_fork_connector(
+			account_by_address={address_text: canonical_account},
+			multisig_by_address={address_text: {'multisig': {
+				'minApproval': 1, 'minRemoval': 1, 'cosignatoryAddresses': [SIGNER_ADDRESS], 'multisigAddresses': []
+			}}})
+
+		# Act:
+		block_heights, sync_state = self._sync_with_connector(connector)
+
+		# Assert:
+		cursor = database.connection.cursor()
+		cursor.execute(
+			'SELECT accounts.raw_payload, accounts.last_seen_height, mosaics.mosaic_id, mosaics.amount, mosaics.updated_at_height,'
+			' multisig.min_approval, multisig.min_removal, multisig.cosignatory_addresses, multisig.multisig_addresses,'
+			' multisig.updated_at_height FROM symbol_accounts AS accounts'
+			' JOIN symbol_account_mosaics AS mosaics USING (address) JOIN symbol_multisig AS multisig USING (address)'
+			' WHERE accounts.address = %s', (address,))
+		self.assertEqual([
+			(canonical_account, 104, NATIVE_MOSAIC_ID, 111, 104, 1, 1, [bytes.fromhex(SIGNER_ADDRESS)], [], 104)
+		], [(*row[:7], [bytes(value) for value in row[7]], *row[8:]) for row in cursor.fetchall()])
+		beneficiary = self._beneficiary_address_text()
+		self.assertEqual(2, connector.paths.count('accounts'))
+		self.assertEqual([{'addresses': [beneficiary, address_text]}, {'addresses': [beneficiary]}], [
+			payload for path, payload in connector.post_requests if path == 'accounts'
+		])
+		self.assertEqual(1, connector.paths.count(f'account/{address_text}/multisig'))
+		self._assert_observation_fork_repaired(block_heights, sync_state)
+
+	def test_sync_block_headers_refreshes_and_deletes_hash_locks_observed_beyond_the_saved_batch(self):
+		# Arrange:
+		database = self._seed_observation_fork()
+		responses = {}
+		surviving_hash, absent_hash = 'AA' * 32, 'BB' * 32
+		for lock_hash in (surviving_hash, absent_hash):
+			hash_item = {'id': 'hash-lock', 'lock': {
+				'hash': lock_hash, 'ownerAddress': SIGNER_ADDRESS, 'mosaicId': NATIVE_MOSAIC_ID,
+				'amount': '17', 'endHeight': '150', 'status': 1
+			}}
+			database.upsert_hash_lock(create_hash_lock_row(hash_item, 100))
+			responses[f'lock/hash/{lock_hash}'] = {'id': 'hash-lock', 'lock': {**hash_item['lock'], 'status': 0}}
+
+		responses[f'lock/hash/{absent_hash}'] = {'code': 'ResourceNotFound', 'message': 'Hash lock not found'}
+		connector = self._create_observation_fork_connector(state_responses=responses)
+
+		# Act:
+		block_heights, sync_state = self._sync_with_connector(connector)
+
+		# Assert:
+		cursor = database.connection.cursor()
+		cursor.execute(
+			"SELECT encode(hash, 'hex'), encode(owner_address, 'hex'), mosaic_id, amount, end_height, status, raw_payload, updated_at_height"
+			' FROM symbol_hash_locks')
+		self.assertEqual([
+			(surviving_hash.lower(), SIGNER_ADDRESS.lower(), NATIVE_MOSAIC_ID, 17, 150, 'unused', responses[f'lock/hash/{surviving_hash}'], 104)
+		], cursor.fetchall())
+		self._assert_state_lookup_paths(connector, 'lock/', list(responses))
+		self._assert_observation_fork_repaired(block_heights, sync_state)
+
+	@staticmethod
+	def _seed_observed_secret_lock(database, secret, composite_hash):
+		owner_address = bytes.fromhex(SIGNER_ADDRESS)
+		secret_item = create_secret_lock_item(
+			owner_address=SIGNER_ADDRESS, recipient_address=RECIPIENT_ADDRESS, secret=secret,
+			hash_algorithm=LockHashAlgorithm.HASH_160.value, composite_hash=composite_hash)
+		key = create_secret_lock_search_key(owner_address, bytes.fromhex(RECIPIENT_ADDRESS), bytes.fromhex(secret), 'hash160')
+		database.replace_secret_locks(key, [create_secret_lock_row(secret_item, 100)])
+		return f'lock/secret?address={Address(owner_address)}&secret={secret}&pageSize=100&pageNumber=1'
+
+	def test_sync_block_headers_refreshes_and_deletes_secret_locks_observed_beyond_the_saved_batch(self):
+		# Arrange:
+		database = self._seed_observation_fork()
+		surviving_path = self._seed_observed_secret_lock(database, 'CC' * 32, 'EE' * 32)
+		absent_path = self._seed_observed_secret_lock(database, 'DD' * 32, 'FF' * 32)
+		canonical_item = create_secret_lock_item(
+			owner_address=SIGNER_ADDRESS, recipient_address=RECIPIENT_ADDRESS, secret='CC' * 32,
+			hash_algorithm=LockHashAlgorithm.HASH_160.value, composite_hash='EE' * 32, status=0)
+		responses = {surviving_path: {'data': [canonical_item]}, absent_path: {'data': []}}
+		connector = self._create_observation_fork_connector(state_responses=responses)
+
+		# Act:
+		block_heights, sync_state = self._sync_with_connector(connector)
+
+		# Assert:
+		cursor = database.connection.cursor()
+		cursor.execute(
+			"SELECT encode(composite_hash, 'hex'), encode(owner_address, 'hex'), encode(recipient_address, 'hex'), encode(secret, 'hex'),"
+			' hash_algorithm, mosaic_id, amount, end_height, status, raw_payload, updated_at_height FROM symbol_secret_locks')
+		self.assertEqual([(
+			'ee' * 32, SIGNER_ADDRESS.lower(), RECIPIENT_ADDRESS.lower(), 'cc' * 32,
+			'hash160', NATIVE_MOSAIC_ID, 1234, 5678, 'unused', canonical_item, 104
+		)], cursor.fetchall())
+		self._assert_state_lookup_paths(connector, 'lock/', list(responses))
+		self._assert_observation_fork_repaired(block_heights, sync_state)
+
+	def _assert_only_fork_candidates_are_refreshed(self, observation):
+		# Arrange:
+		database = self._seed_observation_fork(observation=observation)
+		surviving_address = bytes.fromhex(RECIPIENT_ADDRESS)
+		fork_address = bytes.fromhex(SIGNER_ADDRESS)
+		surviving_item = create_account_restriction_item(surviving_address)
+		surviving_row = create_expected_restriction_row(surviving_address, surviving_item, 100)
+		database.replace_account_restriction(surviving_address, surviving_row)
+		orphaned_item = create_account_restriction_item(fork_address, [{
+			'restrictionFlags': (AccountRestrictionFlags.ADDRESS | AccountRestrictionFlags.BLOCK).value,
+			'values': [RECIPIENT_ADDRESS]
+		}])
+		database.replace_account_restriction(fork_address, create_expected_restriction_row(fork_address, orphaned_item, 105))
+		canonical_item = create_account_restriction_item(fork_address)
+		connector = self._create_observation_fork_connector(
+			account_restrictions_by_address={str(Address(fork_address)): canonical_item})
+
+		# Act:
+		block_heights, sync_state = self._sync_with_connector(connector)
+
+		# Assert:
+		self.assertEqual([
+			create_expected_restriction_row(fork_address, canonical_item, 104), surviving_row
+		], fetch_account_restriction_rows(database))
+		beneficiary = self._beneficiary_address_text()
+		self.assertEqual([
+			'chain/info', 'network/properties', f'mosaics/{NATIVE_MOSAIC_ID}',
+			'blocks/99', 'blocks/100', 'blocks/101', 'blocks/102', 'blocks/103', 'blocks/104', 'blocks/105',
+			'accounts', f'account/{beneficiary}/multisig', account_restriction_path(fork_address), 'chain/info',
+			'blocks?pageSize=100&offset=104&orderBy=height', transaction_path(105, 105), statement_path(105, 105),
+			'accounts', f'account/{beneficiary}/multisig', 'chain/info'
+		], connector.paths)
+		self.assertEqual([{'addresses': [beneficiary]}, {'addresses': [beneficiary]}], [
+			payload for path, payload in connector.post_requests if path == 'accounts'
+		])
+		self._assert_observation_fork_repaired(block_heights, sync_state)
+
+	def test_sync_block_headers_keeps_fork_candidates_when_the_observation_was_already_finalized(self):
+		self._assert_only_fork_candidates_are_refreshed((100, 100, 110, 105))
+
+	def test_sync_block_headers_keeps_fork_candidates_and_requests_when_observations_are_empty(self):
+		self._assert_only_fork_candidates_are_refreshed(None)
+
+	def _assert_repair_observation_records_post_fetch_height(
+		self, node_height, expected_observed_height, expected_repair_floor, observation=(100, 100, 110, 99)
+	):
+		# Arrange:
+		database = self._seed_observation_fork(observation=observation)
+		database.record_sync_observation(105, 105, 110, 99)
+		connector = self._create_observation_fork_connector(finalized_height=101, chain_info_responses=[
+			create_chain_info(105, 101),
+			create_chain_info(node_height, 101),
+			create_chain_info(node_height, 101)
+		])
+
+		# Act:
+		block_heights, sync_state = self._sync_with_connector(connector)
+
+		# Assert:
+		self.assertEqual([
+			observation, (104, expected_repair_floor, expected_observed_height, 99), (105, 105, expected_observed_height, 101)
+		], fetch_sync_observations(database))
+		self.assertEqual(3, connector.paths.count('chain/info'))
+		self.assertEqual(101, sync_state['finalized_height'])
+		self._assert_observation_fork_repaired(block_heights, sync_state)
+
+	def test_sync_block_headers_records_the_repair_observation_with_its_source_floor_and_finalized_anchor(self):
+		self._assert_repair_observation_records_post_fetch_height(111, 111, 100)
+
+	def test_sync_block_headers_records_the_repair_height_as_floor_without_a_qualifying_source(self):
+		self._assert_repair_observation_records_post_fetch_height(111, 111, 104, observation=(100, 100, 104, 99))
+
+	def test_sync_block_headers_clamps_the_repair_observation_to_the_database_height_range(self):
+		self._assert_repair_observation_records_post_fetch_height((1 << 64) - 1, (1 << 63) - 1, 100)
+
+	def test_sync_block_headers_preserves_rollback_data_when_post_repair_chain_info_fails(self):
+		# Arrange:
+		database = self._seed_observation_fork()
+		database.record_sync_observation(105, 105, 110, 99)
+		address = bytes.fromhex(SIGNER_ADDRESS)
+		orphaned_item = create_account_restriction_item(address, [{
+			'restrictionFlags': (AccountRestrictionFlags.ADDRESS | AccountRestrictionFlags.BLOCK).value,
+			'values': [RECIPIENT_ADDRESS]
+		}])
+		database.replace_account_restriction(address, create_expected_restriction_row(address, orphaned_item, 100))
+		connector = self._create_observation_fork_connector(
+			account_restrictions_by_address={str(Address(address)): create_account_restriction_item(address)},
+			chain_info_responses=[create_chain_info(105, 99), RuntimeError('post-repair chain info failed')])
+		set_symbol_connector(self.puller, connector)
+		before = self._capture_preserved_state()
+
+		# Act:
+		with self.assertRaisesRegex(RuntimeError, '^post-repair chain info failed$'):
+			asyncio.run(self.puller.sync_block_headers())
+
+		# Assert:
+		self._assert_preserved_state(before, {**before.sync_state, 'status': 'unhealthy'})
+		path = account_restriction_path(address)
+		requests = [request for request in connector.paths if request in ('chain/info', path)]
+		self.assertEqual(['chain/info', path, 'chain/info'], requests)
+		self.assertEqual([], [request for request in connector.paths if request.startswith('blocks?pageSize=')])
+
+	def test_sync_block_headers_preserves_rollback_data_when_refresh_floor_read_fails(self):
+		# Arrange:
+		database = self._seed_observation_fork(observation=(105, 100, 110, 99))
+		address = bytes.fromhex(SIGNER_ADDRESS)
+		item = create_account_restriction_item(address)
+		database.replace_account_restriction(address, create_expected_restriction_row(address, item, 105))
+		connector = self._create_observation_fork_connector()
+		set_symbol_connector(self.puller, connector)
+		self.puller.symbol_db = FailingRollbackRefreshFloorDatabase(database)
+		before = self._capture_preserved_state()
+
+		# Act:
+		with self.assertRaisesRegex(RuntimeError, '^rollback refresh floor read failed$'):
+			asyncio.run(self.puller.sync_block_headers())
+
+		# Assert:
+		self._assert_preserved_state(before, {**before.sync_state, 'status': 'unhealthy'})
+		self.assertEqual([
+			'chain/info', 'network/properties', f'mosaics/{NATIVE_MOSAIC_ID}',
+			'blocks/99', 'blocks/100', 'blocks/101', 'blocks/102', 'blocks/103', 'blocks/104', 'blocks/105'
+		], connector.paths)

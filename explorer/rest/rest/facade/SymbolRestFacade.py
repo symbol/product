@@ -7,7 +7,13 @@ from zenlog import log
 from rest.db.SymbolDatabaseCommon import SymbolDataUnavailable
 from rest.facade.SymbolTransactionNodeBacking import SymbolNodeNotFound, SymbolNodeUnavailable
 from rest.facade.TtlCache import TtlCache
-from rest.model.common import STATISTICS_CACHE_MAX_ENTRIES, STATISTICS_CACHE_TTL_SECONDS
+from rest.model.common import (
+	STATISTICS_CACHE_MAX_ENTRIES,
+	STATISTICS_CACHE_TTL_SECONDS,
+	STATISTICS_RANGE_CACHE_MAX_ENTRIES,
+	TRANSACTION_STATISTICS_CHECKPOINT_CACHE_MAX_ENTRIES,
+	TRANSACTION_STATISTICS_CHECKPOINT_CACHE_TTL_SECONDS
+)
 from rest.model.format import format_timestamp
 from rest.model.symbol.Account import SymbolAccountListView, SymbolAccountStatisticsView, SymbolAccountView
 from rest.model.symbol.Block import SymbolBlockStatisticsView
@@ -31,7 +37,8 @@ ACCOUNT_STATISTICS_CACHE_MAX_ENTRIES = 2
 class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes,too-many-public-methods
 	"""Symbol Rest Facade."""
 
-	# The facade owns independent REST dependencies, account settings, both statistics caches and the account list verification cache.
+	# The facade owns the transaction head, finalized total and finalized range caches, the account statistics cache,
+	# and the account list verification cache.
 	def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
 		self, symbol_db, node_config, native_mosaic_info, network, account_refresh_max_age_seconds=None,
 		harvesting_active_window_days=None, harvesting_balance_range=None, node_backing=None):
@@ -59,6 +66,9 @@ class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes,too-many
 			TtlCache(account_refresh_max_age_seconds, ACCOUNT_LIST_VERIFICATION_CACHE_MAX_ENTRIES)
 			if account_refresh_max_age_seconds is not None else None)
 		self.statistics_cache = TtlCache(STATISTICS_CACHE_TTL_SECONDS, STATISTICS_CACHE_MAX_ENTRIES)
+		self.statistics_checkpoint_cache = TtlCache(
+			TRANSACTION_STATISTICS_CHECKPOINT_CACHE_TTL_SECONDS, TRANSACTION_STATISTICS_CHECKPOINT_CACHE_MAX_ENTRIES)
+		self.statistics_range_cache = TtlCache(TRANSACTION_STATISTICS_CHECKPOINT_CACHE_TTL_SECONDS, STATISTICS_RANGE_CACHE_MAX_ENTRIES)
 		self.account_statistics_cache = (
 			TtlCache(account_refresh_max_age_seconds, ACCOUNT_STATISTICS_CACHE_MAX_ENTRIES) if account_refresh_max_age_seconds is not None else None)
 		self.node_backing = node_backing
@@ -230,7 +240,7 @@ class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes,too-many
 	def get_transaction_statistics(self):
 		"""Gets Symbol transaction statistics."""
 
-		statistics = self.symbol_db.get_transaction_statistics(self.statistics_cache)
+		statistics = self.symbol_db.get_transaction_statistics(self.statistics_cache, checkpoint_cache=self.statistics_checkpoint_cache)
 		return {
 			'total': statistics.total,
 			'last30Days': statistics.last30_day,
@@ -241,7 +251,7 @@ class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes,too-many
 	def get_transaction_statistics_range(self, start_date, end_date, period_type):
 		"""Gets transaction totals for the requested calendar range."""
 
-		rows = self.symbol_db.get_transaction_statistics_range(start_date, end_date, period_type)
+		rows = self.symbol_db.get_transaction_statistics_range(start_date, end_date, period_type, cache=self.statistics_range_cache)
 		return {
 			'periodType': period_type.lower(),
 			'data': [{'period': row.period, 'totalTransactions': row.total_transactions} for row in rows]

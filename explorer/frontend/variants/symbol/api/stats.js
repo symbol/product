@@ -1,12 +1,26 @@
-// Symbol variant — stats API. Block and node statistics come from Explorer REST; the rest are static stubs.
-import { stubAccountStats, stubMarketData, stubTransactionChart, stubTransactionStats } from './fixtures';
+// Symbol account, block and node statistics come from Explorer REST.
+import { stubMarketData, stubTransactionChart, stubTransactionStats } from './fixtures';
 import { stubValue } from './stub';
+import { truncateDecimals } from '@/app/utils/common';
 import { createApiUrl, makeRequest } from '@/app/utils/server';
 
 /** @typedef {import('../types/Stats').BlockStatistics} BlockStatistics */
 /** @typedef {import('../types/Stats').NodeStatistics} NodeStatistics */
 
-export const fetchAccountStats = stubValue(stubAccountStats);
+export const fetchAccountStats = async () => {
+	const stats = await makeRequest(createApiUrl('account/statistics'));
+
+	return {
+		total: stats.total,
+		harvesting: stats.harvestedAccounts,
+		eligibleForHarvesting: stats.eligibleHarvestAccounts,
+		top10AccountsImportance: truncateDecimals(stats.top10AccountsImportance, 2),
+		harvestingAccountsPercentage: stats.harvestingAccountsPercentage,
+		importanceBreakdown: stats.importanceBreakdown,
+		harvestingAccountsChart: stats.harvestingAccountsChart
+	};
+};
+
 export const fetchTransactionChart = stubValue(stubTransactionChart);
 export const fetchTransactionStats = stubValue(stubTransactionStats);
 
