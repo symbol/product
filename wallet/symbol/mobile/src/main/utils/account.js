@@ -122,6 +122,19 @@ export const getAccountDisplayOptions = walletController => ({
 });
 
 /**
+ * Checks whether an account is a wallet account or an address book contact.
+ * @param {string} address - The account address to look up.
+ * @param {AccountResolveOptions} options - The options to search for the account.
+ * @returns {boolean} True if the account is a wallet account or an address book contact.
+ */
+export const isAccountInWalletOrAddressBook = (address, options) => {
+	const isWalletAccount = options.walletAccounts.some(account => account.address === address);
+	const isContact = Boolean(options.addressBook?.getContactByAddress(address));
+
+	return isWalletAccount || isContact;
+};
+
+/**
  * Checks whether a value is a valid public key for the given blockchain.
  * @param {string} value - The value to check.
  * @param {ChainName} chainName - The blockchain name (e.g., 'symbol', 'ethereum').

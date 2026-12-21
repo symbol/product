@@ -4,5 +4,6 @@ export * from './InputSourceAccount';
 export * from './MosaicCreatorActions';
 export * from './MosaicFlagList';
 export * from './MosaicPreviewCard';
+export * from './MosaicTransactionActions';
 export * from './SelectDivisibility';
 export * from './SupplyDeltaView';

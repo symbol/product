@@ -85,5 +85,10 @@ export const requiredConfigs = [
 		path: 'config/token-details-screen-config', 
 		exportName: 'tokenDetailsScreenConfig', 
 		typeName: 'TokenDetailsScreenConfig' 
+	},
+	{
+		path: 'config/transaction-details-screen-config',
+		exportName: 'transactionDetailsScreenConfig',
+		typeName: 'TransactionDetailsScreenConfig'
 	}
 ];
