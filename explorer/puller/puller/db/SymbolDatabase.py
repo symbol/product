@@ -265,8 +265,6 @@ ACCOUNT_REFRESH_INDEXES = [
 	'ON symbol_account_refresh_accounts(refresh_run_id, importance_percentage DESC, address)',
 	'CREATE INDEX IF NOT EXISTS idx_symbol_account_refresh_accounts_search_order '
 	'ON symbol_account_refresh_accounts(refresh_run_id, account_search_order ASC, address)',
-	'CREATE INDEX IF NOT EXISTS idx_symbol_account_refresh_accounts_address_text '
-	'ON symbol_account_refresh_accounts(refresh_run_id, address_text)',
 	'CREATE INDEX IF NOT EXISTS idx_symbol_account_refresh_accounts_address_height_desc '
 	'ON symbol_account_refresh_accounts(refresh_run_id, address_height DESC NULLS LAST, address)',
 	'CREATE INDEX IF NOT EXISTS idx_symbol_account_refresh_mosaics_mosaic_amount_desc '
@@ -528,12 +526,10 @@ SYMBOL_RECEIPT_INDEXES = [
 	'CREATE INDEX IF NOT EXISTS idx_symbol_receipts_height_type ON symbol_receipts(height DESC, receipt_type)',
 	'CREATE INDEX IF NOT EXISTS idx_symbol_receipts_type_height ON symbol_receipts(receipt_type, height DESC)',
 	'CREATE INDEX IF NOT EXISTS idx_symbol_receipts_group_height ON symbol_receipts(receipt_group, height DESC)',
-	'CREATE INDEX IF NOT EXISTS idx_symbol_receipts_target ON symbol_receipts(target_address)',
 	'CREATE INDEX IF NOT EXISTS idx_symbol_receipts_target_group_height ON symbol_receipts(target_address, receipt_group, height DESC)',
 	'CREATE INDEX IF NOT EXISTS idx_symbol_receipts_target_type_height ON symbol_receipts(target_address, receipt_type, height DESC)',
 	'CREATE INDEX IF NOT EXISTS idx_symbol_receipts_sender_group_height ON symbol_receipts(sender_address, receipt_group, height DESC)',
-	'CREATE INDEX IF NOT EXISTS idx_symbol_receipts_recipient_group_height ON symbol_receipts(recipient_address, receipt_group, height DESC)',
-	'CREATE INDEX IF NOT EXISTS idx_symbol_receipts_mosaic ON symbol_receipts(mosaic_id)'
+	'CREATE INDEX IF NOT EXISTS idx_symbol_receipts_recipient_group_height ON symbol_receipts(recipient_address, receipt_group, height DESC)'
 ]
 SYMBOL_NODE_DEFINITIONS = [
 	'list_order int PRIMARY KEY',
@@ -705,26 +701,15 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 			ON symbol_blocks(height) INCLUDE (timestamp, transactions_count, total_transactions_count)
 		''')
 		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_blocks_timestamp ON symbol_blocks(timestamp)')
-		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_blocks_signer_address ON symbol_blocks(signer_address)')
 		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_blocks_beneficiary_timestamp_cover
 			ON symbol_blocks(beneficiary_address, timestamp) INCLUDE (height)
 		''')
-		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_accounts_importance_desc ON symbol_accounts(importance DESC)')
-		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_accounts_address_height ON symbol_accounts(address_height)')
-		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_accounts_harvesting ON symbol_accounts(is_harvesting_active)')
-		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_accounts_eligible ON symbol_accounts(is_eligible_for_harvesting)')
 		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_account_mosaics_address ON symbol_account_mosaics(address)')
-		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_account_mosaics_mosaic ON symbol_account_mosaics(mosaic_id)')
 		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_transactions_height_all ON symbol_transactions(height)')
 		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_height_desc
 			ON symbol_transactions(height DESC, id DESC)
-			WHERE is_embedded = false
-		''')
-		_create_index(cursor, '''
-			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_list_sequence_desc
-			ON symbol_transactions(list_sequence DESC)
 			WHERE is_embedded = false
 		''')
 		_create_index(cursor, '''
@@ -740,7 +725,6 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_signer_height
 			ON symbol_transactions(signer_public_key, height DESC, id DESC)
 		''')
-		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_transactions_signer_address ON symbol_transactions(signer_address)')
 		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_top_level_signer_address_height
 			ON symbol_transactions(signer_address, height DESC, id DESC)
@@ -749,11 +733,6 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_recipient_height
 			ON symbol_transactions(recipient_address, height DESC, id DESC)
-		''')
-		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_transactions_timestamp ON symbol_transactions(timestamp)')
-		_create_index(cursor, '''
-			CREATE INDEX IF NOT EXISTS idx_symbol_transaction_mosaics_mosaic_height
-			ON symbol_transaction_mosaics(mosaic_id, height DESC, transaction_id)
 		''')
 		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transaction_mosaics_mosaic_role_list_order
