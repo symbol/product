@@ -1214,6 +1214,66 @@ class SymbolPullerAccountsTest(SymbolPullerTestBase):  # pylint: disable=too-man
 		run_id = self._assert_refresh_published(1)
 		self.assertEqual([(bytes.fromhex(_address_hex(0)), 0)], self._fetch_refresh_search_order(run_id))
 
+	def _assert_refresh_snapshot_importance_percentages(self, run_id, expected):
+		cursor = self.puller.symbol_db.connection.cursor()
+		cursor.execute('''
+			SELECT address, importance_percentage, xmin::text
+			FROM symbol_account_refresh_accounts
+			WHERE refresh_run_id = %s
+			ORDER BY account_search_order, address
+		''', (run_id,))
+		rows = cursor.fetchall()
+		self.assertEqual(expected, [(bytes(address), percentage) for address, percentage, _ in rows])
+
+		return {version for _, _, version in rows}
+
+	def test_refresh_accounts_passes_previous_total_to_snapshot_pages(self):
+		# Arrange:
+		account_pages = {
+			1: [create_account_item(_address_hex(index), f'id-{index}', importance='1') for index in range(100)],
+			2: [create_account_item(_address_hex(100), 'id-100', importance='100')]
+		}
+		first_connector = FakeConnector(101, {}, account_pages=account_pages)
+		set_symbol_connector(self.puller, first_connector)
+		asyncio.run(self.puller.refresh_accounts())
+		self._assert_refresh_published(2)
+		second_connector = FakeConnector(102, {}, account_pages=account_pages)
+		set_symbol_connector(self.puller, second_connector)
+
+		# Act:
+		asyncio.run(self.puller.refresh_accounts())
+
+		# Assert:
+		second_run_id = self._assert_refresh_published(2)
+		snapshot_versions = self._assert_refresh_snapshot_importance_percentages(second_run_id, [
+			*((bytes.fromhex(_address_hex(index)), Decimal('0.005')) for index in range(100)),
+			(bytes.fromhex(_address_hex(100)), Decimal('0.5'))
+		])
+		cursor = self.puller.symbol_db.connection.cursor()
+		# Rank rows carry the version a snapshot row would receive if finalize rewrote it.
+		cursor.execute('SELECT DISTINCT xmin::text FROM symbol_account_list_ranks WHERE refresh_run_id = %s', (second_run_id,))
+		rank_versions = {version for version, in cursor.fetchall()}
+		self.assertEqual(1, len(rank_versions))
+		self.assertTrue(snapshot_versions.isdisjoint(rank_versions))
+
+	def test_refresh_accounts_without_previous_run_finalizes_percentages(self):
+		# Arrange:
+		page = [
+			create_account_item(_address_hex(0), 'id-0', importance='100'),
+			create_account_item(_address_hex(1), 'id-1', importance='300')
+		]
+		connector = FakeConnector(10, {}, account_pages={1: page})
+		set_symbol_connector(self.puller, connector)
+
+		# Act:
+		asyncio.run(self.puller.refresh_accounts())
+
+		# Assert:
+		self._assert_refresh_snapshot_importance_percentages(self._assert_refresh_published(1), [
+			(bytes.fromhex(_address_hex(0)), Decimal('0.25')),
+			(bytes.fromhex(_address_hex(1)), Decimal('0.75'))
+		])
+
 	def _assert_refresh_published(self, expected_last_scanned_page):
 		state = self.puller.symbol_db.get_account_refresh_state()
 		run_id = state['last_successful_run_id']
