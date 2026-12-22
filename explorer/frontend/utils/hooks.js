@@ -293,21 +293,31 @@ export const useStorage = (key, initialValue, callback) => {
 	return [value, setter];
 };
 
-// Fetches user currency price and converts the amount.
+// Fetches user currency price and converts the amount. Returns null while the price is loading or unavailable.
 export const useUserCurrencyAmount = (fetchPrice, amount, currency, timestamp) => {
 	const [amountInUserCurrency, setAmountInUserCurrency] = useState(null);
 
 	useEffect(() => {
+		let isStale = false;
+
 		const fetchUserCurrencyAmount = async () => {
 			const price = await fetchPrice(timestamp || Date.now(), currency);
 
-			setAmountInUserCurrency(amount * price);
+			if (!isStale)
+				setAmountInUserCurrency(price === null ? null : amount * price);
 		};
 
-		if (amount)
+		if (amount) {
+			// Drop the previous amount, so it is not shown in the new currency while the price is loading.
+			setAmountInUserCurrency(null);
 			fetchUserCurrencyAmount();
-		else
+		} else {
 			setAmountInUserCurrency(0);
+		}
+
+		return () => {
+			isStale = true;
+		};
 	}, [fetchPrice, amount, currency, timestamp]);
 
 	return amountInUserCurrency;

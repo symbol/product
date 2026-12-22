@@ -53,7 +53,9 @@ const TransactionInfo = ({ transactionInfo }) => {
 	const { t } = useTranslation();
 	const [userCurrency] = useStorage(STORAGE_KEY.USER_CURRENCY, 'USD');
 	const amountInUserCurrency = useUserCurrencyAmount(fetchPriceByDate, transactionInfo.amount, userCurrency, transactionInfo.timestamp);
-	const amountInUserCurrencyText = numberToShortString(truncateDecimals(amountInUserCurrency, 2));
+	const amountInUserCurrencyText = amountInUserCurrency === null
+		? '-'
+		: `~${numberToShortString(truncateDecimals(amountInUserCurrency, 2))}`;
 	const { kind, localeKey } = getTransactionTypeInfo(transactionInfo.type);
 	const isTransfer = kind === TRANSACTION_KIND.TRANSFER;
 	const isAggregate = kind === TRANSACTION_KIND.AGGREGATE;
@@ -154,7 +156,7 @@ const TransactionInfo = ({ transactionInfo }) => {
 									<ValueMosaic isNative amount={transactionInfo.amount} />
 								</Field>
 								<Field title={t('field_amountInUserCurrency', { currency: userCurrency })}>
-									<div>~{amountInUserCurrencyText}</div>
+									<div>{amountInUserCurrencyText}</div>
 								</Field>
 							</div>
 						)}

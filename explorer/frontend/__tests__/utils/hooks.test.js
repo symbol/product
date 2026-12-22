@@ -545,6 +545,61 @@ describe('utils/hooks', () => {
 			// Act + Assert:
 			await runTest(amount, expectedValue, shouldFetchPrice);
 		});
+
+		it('returns null when the price is unavailable', async () => {
+			// Arrange:
+			const fetchPrice = jest.fn().mockResolvedValue(null);
+
+			// Act:
+			const { result } = renderHook(() => useUserCurrencyAmount(fetchPrice, 10, 'USD', 123456));
+			await act(async () => {});
+
+			// Assert:
+			expect(fetchPrice).toHaveBeenCalledTimes(1);
+			expect(result.current).toBeNull();
+		});
+
+		describe('currency change', () => {
+			const renderWithPendingPrices = () => {
+				const resolvePrice = {};
+				const fetchPrice = jest.fn().mockImplementation((_, currency) => new Promise(resolve => {
+					resolvePrice[currency] = resolve;
+				}));
+				const { result, rerender } = renderHook(
+					({ currency }) => useUserCurrencyAmount(fetchPrice, 10, currency, 123456),
+					{ initialProps: { currency: 'USD' } }
+				);
+
+				return { resolvePrice, result, rerender };
+			};
+
+			it('ignores the price of the previous currency when it arrives last', async () => {
+				// Arrange:
+				const { resolvePrice, result, rerender } = renderWithPendingPrices();
+				rerender({ currency: 'JPY' });
+
+				// Act:
+				await act(async () => resolvePrice.JPY(150));
+				await act(async () => resolvePrice.USD(0.85));
+
+				// Assert:
+				expect(result.current).toBe(1500);
+			});
+
+			it('returns null until the price of the new currency arrives', async () => {
+				// Arrange:
+				const { resolvePrice, result, rerender } = renderWithPendingPrices();
+				await act(async () => resolvePrice.USD(0.85));
+				const amountBeforeChange = result.current;
+
+				// Act:
+				rerender({ currency: 'JPY' });
+
+				// Assert:
+				expect(amountBeforeChange).toBe(8.5);
+				expect(result.current).toBeNull();
+			});
+		});
 	});
 
 	describe('useAsyncCall', () => {

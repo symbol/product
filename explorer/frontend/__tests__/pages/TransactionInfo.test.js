@@ -137,7 +137,12 @@ describe('TransactionInfo', () => {
 	});
 
 	describe('render', () => {
-		const renderPage = config => render(<TransactionInfo transactionInfo={config.transactionInfo} />);
+		const renderPage = config => {
+			if ('price' in config)
+				StatsService.fetchPriceByDate.mockResolvedValue(config.price);
+
+			return render(<TransactionInfo transactionInfo={config.transactionInfo} />);
+		};
 
 		describe('section: transaction', () => {
 			const transactionCases = [
@@ -200,6 +205,13 @@ describe('TransactionInfo', () => {
 						// The amount also renders in the body mosaic list and both account state change rows.
 						textOccurrences: { [transferConfirmedTransaction.amount]: 4 },
 						asyncTexts: [expectedUserCurrencyAmountText]
+					}
+				},
+				{
+					description: 'renders a placeholder for the amount in user currency when the price is unavailable',
+					config: { transactionInfo: transferConfirmedTransaction, price: null },
+					expected: {
+						texts: [amountInUserCurrencyFieldText, '-']
 					}
 				},
 				{

@@ -5,8 +5,13 @@ import { numberToShortString, numberToString, truncateDecimals } from '@/app/uti
 const ValueAccountBalance = ({ value, valueInUserCurrency, userCurrency }) => {
 	const userCurrencyText = userCurrency.toUpperCase();
 	const truncatedValueInUserCurrency = truncateDecimals(valueInUserCurrency, 2);
-	const valueInUserCurrencyText = `~${numberToShortString(truncatedValueInUserCurrency)} ${userCurrencyText}`;
-	const valueInUserCurrencyTitle = `${numberToString(truncatedValueInUserCurrency)} ${userCurrencyText}`;
+	const isValueInUserCurrencyAvailable = valueInUserCurrency !== null;
+	const valueInUserCurrencyText = isValueInUserCurrencyAvailable
+		? `~${numberToShortString(truncatedValueInUserCurrency)} ${userCurrencyText}`
+		: '-';
+	const valueInUserCurrencyTitle = isValueInUserCurrencyAvailable
+		? `${numberToString(truncatedValueInUserCurrency)} ${userCurrencyText}`
+		: undefined;
 
 	return (
 		<div className={styles.valueAccountBalance}>
