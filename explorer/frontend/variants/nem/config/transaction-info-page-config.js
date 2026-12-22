@@ -21,7 +21,7 @@ export const transactionInfoPageConfig = {
 	transactions: {
 		[TRANSACTION_TYPE.TRANSFER]: {
 			graphic: {
-				target: { name: 'recipient', renderer: 'account', localeKey: 'field_recipient' }
+				target: { name: 'recipientAddress', renderer: 'account', localeKey: 'field_recipient' }
 			},
 			bodyFields: [
 				{ name: 'mosaics', renderer: 'mosaicAmount' },
@@ -46,10 +46,10 @@ export const transactionInfoPageConfig = {
 		},
 		[TRANSACTION_TYPE.MULTISIG_ACCOUNT_MODIFICATION]: {
 			graphic: {
-				target: { name: 'sender', renderer: 'account', localeKey: 'field_targetAccount' }
+				target: { name: 'senderAddress', renderer: 'account', localeKey: 'field_targetAccount' }
 			},
 			bodyFields: [
-				{ name: 'minCosignatories', renderer: 'delta' },
+				{ name: 'minApprovalDelta', renderer: 'delta' },
 				{ name: 'addressAdditions', renderer: 'account' },
 				{ name: 'addressDeletions', renderer: 'account' }
 			]

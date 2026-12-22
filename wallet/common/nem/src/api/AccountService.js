@@ -6,6 +6,7 @@ import { NotFoundError, absoluteToRelativeAmount } from 'wallet-common-core';
 
 
 const extractAddressFromList = list => list?.map(info => info.address) || [];
+const extractMinApproval = (minCosignatories, cosignatories) => (minCosignatories === 0 ? cosignatories.length : minCosignatories);
 
 export class AccountService {
 	#api;
@@ -61,6 +62,7 @@ export class AccountService {
 		const cosignatories = extractAddressFromList(meta.cosignatories);
 		const multisigAddresses = extractAddressFromList(meta.cosignatoryOf);
 		const isMultisig = cosignatories.length > 0;
+		const minApproval = extractMinApproval(account.multisigInfo.minCosignatories, cosignatories);
 
 		return {
 			address: account.address,
@@ -71,7 +73,7 @@ export class AccountService {
 			isMultisig,
 			multisigAddresses,
 			cosignatories,
-			...(isMultisig ? { minApproval: account.multisigInfo.minCosignatories || 0 } : {})
+			...(isMultisig ? { minApproval } : {})
 		};
 	};
 
@@ -95,11 +97,12 @@ export class AccountService {
 	 */
 	fetchMultisigInfo = async (networkProperties, address) => {
 		const { account, meta } = await this.#fetchAccountData(networkProperties, address);
+		const cosignatories = extractAddressFromList(meta.cosignatories);
 
 		return {
-			cosignatories: extractAddressFromList(meta.cosignatories),
+			cosignatories,
 			multisigAddresses: extractAddressFromList(meta.cosignatoryOf),
-			minApproval: account.multisigInfo.minCosignatories
+			minApproval: extractMinApproval(account.multisigInfo.minCosignatories, cosignatories)
 		};
 	};
 }

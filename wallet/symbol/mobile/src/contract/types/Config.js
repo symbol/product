@@ -48,12 +48,6 @@
  */
 
 /**
- * FeeSelector config.
- * @typedef {object} FeeSelectorConfig
- * @property {boolean} isSelectable - When true the fee can be selected. When false - only display the fee value without selection feature.
- */
-
-/**
  * Option in a select-type filter config.
  * @typedef {object} FilterOptionConfig
  * @property {string} labelKey - Filter option locale key of the displayed text.

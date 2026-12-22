@@ -1,8 +1,10 @@
 import { 
+	calculateReservedFeeAmount,
 	createFee,
 	createTransactionFeeMultipliers,
 	createTransactionFeeTiers
 } from '../../src/utils/fee';
+import { networkCurrency } from '../__fixtures__/local/network';
 
 describe('utils/fee', () => {
 	describe('createTransactionFeeMultipliers', () => {
@@ -136,6 +138,24 @@ describe('utils/fee', () => {
 				}
 			};
 			expect(tiers).toStrictEqual(expected);
+		});
+	});
+
+	describe('calculateReservedFeeAmount', () => {
+		it('returns total fee of the transactions', () => {
+			// Arrange:
+			const feeMultiplier = { maxFeePerGas: '0.000000152', maxPriorityFeePerGas: '0.000000002' };
+			const fees = [
+				createFee(feeMultiplier, '21000', networkCurrency),
+				createFee(feeMultiplier, '50000', networkCurrency)
+			];
+			const expectedFeeAmount = '0.010792';
+
+			// Act:
+			const result = calculateReservedFeeAmount(fees);
+
+			// Assert:
+			expect(result).toBe(expectedFeeAmount);
 		});
 	});
 });

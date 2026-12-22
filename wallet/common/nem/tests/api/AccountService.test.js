@@ -84,16 +84,41 @@ describe('api/AccountService', () => {
 	});
 
 	describe('fetchMultisigInfo', () => {
-		it('fetches the cosignatories, multisig addresses and minimum approval', async () => {
-			// Arrange:
-			const requestMap = { [accountGetUrl(MULTISIG_ADDRESS)]: multisigAccountResponse };
+		const runFetchMultisigInfoTest = (description, config, expected) => {
+			it(description, async () => {
+				// Arrange:
+				const accountResponse = {
+					...multisigAccountResponse,
+					account: {
+						...multisigAccountResponse.account,
+						multisigInfo: { cosignatoriesCount: 2, minCosignatories: config.minCosignatories }
+					}
+				};
+				const requestMap = { [accountGetUrl(MULTISIG_ADDRESS)]: accountResponse };
+				const expectedMultisigInfo = { ...multisigInfo, minApproval: expected.minApproval };
 
-			// Act & Assert:
-			await runApiServiceTest({
-				requestMap,
-				call: api => api.account.fetchMultisigInfo(networkProperties, MULTISIG_ADDRESS),
-				expected: multisigInfo
+				// Act & Assert:
+				await runApiServiceTest({
+					requestMap,
+					call: api => api.account.fetchMultisigInfo(networkProperties, MULTISIG_ADDRESS),
+					expected: expectedMultisigInfo
+				});
 			});
-		});
+		};
+
+		const fetchMultisigInfoTests = [
+			{
+				description: 'fetches and formats multisig account info',
+				config: { minCosignatories: 1 },
+				expected: { minApproval: 1 }
+			},
+			{
+				description: 'fetches and formats multisig account info when minCosignatories is 0 (all)',
+				config: { minCosignatories: 0 },
+				expected: { minApproval: 2 }
+			}
+		];
+
+		fetchMultisigInfoTests.forEach(test => runFetchMultisigInfoTest(test.description, test.config, test.expected));
 	});
 });

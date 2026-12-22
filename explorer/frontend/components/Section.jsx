@@ -2,7 +2,7 @@ import Card from './Card';
 import styles from '@/app/styles/components/Section.module.scss';
 import { useState } from 'react';
 
-const Section = ({ children, title, tabs, className, cardClassName }) => {
+const Section = ({ children, title, tabs, className, cardClassName, isCardHidden }) => {
 	const [selectedTabIndex, setSelectedTabIndex] = useState(0);
 	const content = tabs ? tabs[selectedTabIndex].content : children;
 
@@ -22,7 +22,7 @@ const Section = ({ children, title, tabs, className, cardClassName }) => {
 					</div>
 				)}
 			</div>
-			<Card className={cardClassName}>{content}</Card>
+			{isCardHidden ? content : <Card className={cardClassName}>{content}</Card>}
 		</div>
 	);
 };

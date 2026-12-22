@@ -27,7 +27,12 @@ export const nativeNamespace = {
 					isSupplyMutable: false,
 					isTransferable: true,
 					isRestrictable: false,
-					isRevokable: false
+					isRevokable: false,
+					namespaceName: 'symbol.xym',
+					rootNamespaceName: 'symbol',
+					namespaceRegistrationHeight: 1,
+					description: null,
+					levy: null
 				}
 			]
 		}
@@ -62,7 +67,12 @@ export const namespaceWithMosaics = {
 					isSupplyMutable: false,
 					isTransferable: true,
 					isRestrictable: false,
-					isRevokable: false
+					isRevokable: false,
+					namespaceName: 'pasomi.ehehe',
+					rootNamespaceName: 'pasomi',
+					namespaceRegistrationHeight: 6367,
+					description: null,
+					levy: null
 				}
 			]
 		},
@@ -83,7 +93,12 @@ export const namespaceWithMosaics = {
 					isSupplyMutable: false,
 					isTransferable: true,
 					isRestrictable: false,
-					isRevokable: false
+					isRevokable: false,
+					namespaceName: 'pasomi.ufn',
+					rootNamespaceName: 'pasomi',
+					namespaceRegistrationHeight: 6374,
+					description: null,
+					levy: null
 				}
 			]
 		}

@@ -1,11 +1,18 @@
 import { knownTokens } from '@/app/config';
 import { safeOperationWithRelativeAmounts } from 'wallet-common-core';
+import { calculateReservedFeeAmount as calculateEthereumReservedFeeAmount } from 'wallet-common-ethereum/src/utils/fee';
+import { calculateReservedFeeAmount as calculateNemReservedFeeAmount } from 'wallet-common-nem/src/utils/fee';
+import { calculateReservedFeeAmount as calculateSymbolReservedFeeAmount } from 'wallet-common-symbol/src/utils/transaction';
 
 /** @typedef {import('@/app/types/Token').Token} Token */
 /** @typedef {import('@/app/types/Token').TokenDisplayData} TokenDisplayData */
 /** @typedef {import('@/app/types/Token').TokenExpiration} TokenExpiration */
+/** @typedef {import('@/app/types/Account').AccountInfo} AccountInfo */
+/** @typedef {import('@/app/types/Network').NetworkProperties} NetworkProperties */
 /** @typedef {import('@/app/types/Network').NetworkIdentifier} NetworkIdentifier */
 /** @typedef {import('@/app/types/Network').ChainName} ChainName */
+/** @typedef {import('@/app/types/Transaction').TransactionFeeTiers} TransactionFeeTiers */
+/** @typedef {import('@/app/types/Transaction').TransactionFeeTierLevel} TransactionFeeTierLevel */
 
 /**
  * Retrieves the known token entry from the known tokens configuration.
@@ -71,14 +78,37 @@ export const getTotalFeeAmount = (transactionFeeTiers, speed) => {
 };
 
 /**
+ * Calculates the expected total fee amount needed to complete the transaction operation. Might not be equal to the actual transaction fee.
+ * @param {ChainName} chainName - The name of the blockchain (e.g., 'symbol', 'ethereum').
+ * @param {TransactionFeeTiers[]} transactionFeeTiers - Array of transaction fee tiers.
+ * @param {TransactionFeeTierLevel} speed - The selected transaction speed.
+ * @param {NetworkProperties} networkProperties - The network properties.
+ * @param {AccountInfo} senderAccountInfo - The account info of the transaction sender.
+ * @returns {string} The fee amount to keep as a string.
+ */
+export const calculateReservedFeeAmount = (chainName, transactionFeeTiers, speed, networkProperties, senderAccountInfo) => {
+	const fees = transactionFeeTiers.map(feeTiers => feeTiers[speed]);
+
+	if (chainName === 'symbol')
+		return calculateSymbolReservedFeeAmount(fees);
+
+	if (chainName === 'ethereum')
+		return calculateEthereumReservedFeeAmount(fees);
+
+	if (chainName === 'nem')
+		return calculateNemReservedFeeAmount(fees, networkProperties, senderAccountInfo);
+
+	throw new Error(`Unsupported chain name: ${chainName}`);
+};
+
+/**
  * Calculates the available balance for a token after accounting for transaction fees.
  * @param {import('wallet-common-core/src/types/Token').Token} token - The token with amount (balance).
  * @param {string} nativeTokenId - The native currency token ID of the blockchain.
- * @param {import('wallet-common-core/src/types/Transaction').TransactionFeeTiers[]} transactionFeeTiers - Array of transaction fee tiers.
- * @param {import('wallet-common-core/src/types/Transaction').TransactionFeeTierLevel} speed - The selected transaction speed.
+ * @param {string} feeAmount - The fee amount to deduct from the balance.
  * @returns {string} The available balance as a string.
  */
-export const getAvailableBalance = (token, nativeTokenId, transactionFeeTiers, speed) => {
+export const getAvailableBalance = (token, nativeTokenId, feeAmount) => {
 	const isNativeCurrencyToken = token.id === nativeTokenId;
 	const tokenTotalBalance = token.amount || '0';
 
@@ -87,11 +117,10 @@ export const getAvailableBalance = (token, nativeTokenId, transactionFeeTiers, s
 		return tokenTotalBalance;
 
 	const divisibility = token.divisibility || 0;
-	const totalFee = getTotalFeeAmount(transactionFeeTiers, speed);
 
 	return safeOperationWithRelativeAmounts(
 		divisibility,
-		[tokenTotalBalance, totalFee],
+		[tokenTotalBalance, feeAmount],
 		(balance, fee) => (balance > fee ? balance - fee : 0n)
 	);
 };

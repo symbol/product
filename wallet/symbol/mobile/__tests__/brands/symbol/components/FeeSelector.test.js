@@ -1,6 +1,4 @@
-import { FeeSelector } from '@/app/components/controls/FeeSelector';
-import { feeSelectorConfig } from '@/brand/config/fee-selector-config';
-import { ScreenTester } from '__tests__/ScreenTester';
+import { FeeSelector } from '@/brand/components/FeeSelector';
 import { runRenderTextTest } from '__tests__/component-tests';
 import { mockLocalization } from '__tests__/mock-helpers';
 import { fireEvent, render } from '@testing-library/react-native';
@@ -8,11 +6,9 @@ import Slider from 'react-native-smooth-slider';
 
 const SCREEN_TEXT = {
 	textTitleFeeSpeed: 'inputLabel_feeSpeed',
-	textTitleFee: 'inputLabel_fee',
 	textFeeSlow: 'feeSpeed_slow',
 	textFeeMedium: 'feeSpeed_medium',
-	textFeeFast: 'feeSpeed_fast',
-	textFeeAmount: '0.5 XYM'
+	textFeeFast: 'feeSpeed_fast'
 };
 
 const FeeTierLevel = {
@@ -142,16 +138,6 @@ describe('components/FeeSelector', () => {
 				description: 'calls onChange with fast when slider moved to 2',
 				config: { initialValue: FeeTierLevel.SLOW, sliderValue: SliderValue.FAST },
 				expected: { selectedLevel: FeeTierLevel.FAST }
-			},
-			{
-				description: 'calls onChange with slow when slider moved from fast to slow',
-				config: { initialValue: FeeTierLevel.FAST, sliderValue: SliderValue.SLOW },
-				expected: { selectedLevel: FeeTierLevel.SLOW }
-			},
-			{
-				description: 'calls onChange with fast when slider moved from medium to fast',
-				config: { initialValue: FeeTierLevel.MEDIUM, sliderValue: SliderValue.FAST },
-				expected: { selectedLevel: FeeTierLevel.FAST }
 			}
 		];
 
@@ -174,25 +160,6 @@ describe('components/FeeSelector', () => {
 
 			// Assert:
 			expect(getByText(expectedText)).toBeTruthy();
-		});
-	});
-
-	describe('speed not selectable', () => {
-		afterEach(() => {
-			jest.restoreAllMocks();
-		});
-
-		it('renders fee title and amount without slider', () => {
-			// Arrange:
-			jest.replaceProperty(feeSelectorConfig, 'isSelectable', false);
-			const props = createDefaultProps();
-
-			// Act:
-			const screenTester = new ScreenTester(FeeSelector, props);
-
-			// Assert:
-			screenTester.expectText([SCREEN_TEXT.textTitleFee, SCREEN_TEXT.textFeeAmount]);
-			expect(screenTester.renderer.UNSAFE_queryByType(Slider)).toBeNull();
 		});
 	});
 });

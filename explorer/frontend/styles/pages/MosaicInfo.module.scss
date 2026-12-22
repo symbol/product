@@ -10,12 +10,16 @@
 	.firstSectionCard {
 		min-height: 33rem;
 		overflow: hidden;
-		word-wrap: break-word;
+		overflow-wrap: break-word;
 	}
 }
 
 .secondSectionCard {
 	min-height: 33rem;
+}
+
+.labels {
+	row-gap: $spacing-base;
 }
 
 @media #{$screen-mobile} {

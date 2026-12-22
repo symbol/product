@@ -24,11 +24,13 @@ export const networkInfo = {
 	epochAdjustment: 1427587585
 };
 
-export const createFee = amount => ({ 
+export const createFee = (amount, transactionFee = amount, innerTransactionFee = null) => ({ 
 	token: {
 		amount, 
 		divisibility: 6, 
 		id: 'nem.xem', 
 		name: 'XEM' 
-	}
+	},
+	transactionFee,
+	innerTransactionFee
 });

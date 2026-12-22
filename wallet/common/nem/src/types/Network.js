@@ -43,7 +43,10 @@
 
 /**
  * @typedef {object} TransactionFeeTier
- * @property {TransactionFeeToken} token - The fee token descriptor.
+ * @property {TransactionFeeToken} token - The total fee amount to pay for the transaction.
+ * @property {string} transactionFee - Transaction fee amount in relative units.
+ * @property {string|null} innerTransactionFee - Inner transaction fee amount (exists when transaction is multisig),
+ * or null when there is none. Relative units.
  */
 
 /**

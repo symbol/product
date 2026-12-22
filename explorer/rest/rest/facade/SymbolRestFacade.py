@@ -7,25 +7,38 @@ from zenlog import log
 from rest.db.SymbolDatabaseCommon import SymbolDataUnavailable
 from rest.facade.SymbolTransactionNodeBacking import SymbolNodeNotFound, SymbolNodeUnavailable
 from rest.facade.TtlCache import TtlCache
-from rest.model.common import STATISTICS_CACHE_MAX_ENTRIES, STATISTICS_CACHE_TTL_SECONDS
+from rest.model.common import (
+	STATISTICS_CACHE_MAX_ENTRIES,
+	STATISTICS_CACHE_TTL_SECONDS,
+	STATISTICS_RANGE_CACHE_MAX_ENTRIES,
+	TRANSACTION_STATISTICS_CHECKPOINT_CACHE_MAX_ENTRIES,
+	TRANSACTION_STATISTICS_CHECKPOINT_CACHE_TTL_SECONDS
+)
 from rest.model.format import format_timestamp
 from rest.model.symbol.Account import SymbolAccountListView, SymbolAccountStatisticsView, SymbolAccountView
 from rest.model.symbol.Block import SymbolBlockStatisticsView
+from rest.model.symbol.Harvest import SymbolHarvestView
 from rest.model.symbol.HarvestingBalanceRange import HarvestingBalanceRange
 from rest.model.symbol.Metadata import SymbolMetadataView
 from rest.model.symbol.MosaicRestriction import create_mosaic_restriction_dto
+from rest.model.symbol.Node import SymbolNodeView
 from rest.model.symbol.Receipt import SymbolReceiptView
 from rest.model.symbol.Transaction import SymbolTransactionDetailView
 from rest.model.symbol.TransactionView import SymbolTransactionView
 from rest.model.symbol.validation import SymbolDataInvalid
 
 DATABASE_UNAVAILABLE_MESSAGE = 'Symbol database is unavailable'
+ACCOUNT_LIST_VERIFICATION_CACHE_MAX_ENTRIES = 8
+# The current published run and the run it just replaced.
+ACCOUNT_STATISTICS_CACHE_MAX_ENTRIES = 2
 
 
-class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes
+# The Symbol route groups share one facade and its injected dependencies.
+class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes,too-many-public-methods
 	"""Symbol Rest Facade."""
 
-	# The facade owns independent REST dependencies, account settings and the statistics cache.
+	# The facade owns the transaction head, finalized total and finalized range caches, the account statistics cache,
+	# and the account list verification cache.
 	def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
 		self, symbol_db, node_config, native_mosaic_info, network, account_refresh_max_age_seconds=None,
 		harvesting_active_window_days=None, harvesting_balance_range=None, node_backing=None):
@@ -49,7 +62,15 @@ class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes
 		self.account_refresh_max_age_seconds = account_refresh_max_age_seconds
 		self.harvesting_active_window_days = harvesting_active_window_days
 		self.harvesting_balance_range = harvesting_balance_range
+		self.account_list_verification_cache = (
+			TtlCache(account_refresh_max_age_seconds, ACCOUNT_LIST_VERIFICATION_CACHE_MAX_ENTRIES)
+			if account_refresh_max_age_seconds is not None else None)
 		self.statistics_cache = TtlCache(STATISTICS_CACHE_TTL_SECONDS, STATISTICS_CACHE_MAX_ENTRIES)
+		self.statistics_checkpoint_cache = TtlCache(
+			TRANSACTION_STATISTICS_CHECKPOINT_CACHE_TTL_SECONDS, TRANSACTION_STATISTICS_CHECKPOINT_CACHE_MAX_ENTRIES)
+		self.statistics_range_cache = TtlCache(TRANSACTION_STATISTICS_CHECKPOINT_CACHE_TTL_SECONDS, STATISTICS_RANGE_CACHE_MAX_ENTRIES)
+		self.account_statistics_cache = (
+			TtlCache(account_refresh_max_age_seconds, ACCOUNT_STATISTICS_CACHE_MAX_ENTRIES) if account_refresh_max_age_seconds is not None else None)
 		self.node_backing = node_backing
 		self.symbol_connector = SymbolConnector(node_config.base_url)
 		self.symbol_connector.timeout_seconds = node_config.timeout_seconds
@@ -131,6 +152,16 @@ class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes
 		blocks = self.symbol_db.get_block_statistics()
 		return SymbolBlockStatisticsView(blocks).to_dict(self.native_mosaic_info)
 
+	def get_nodes(self):
+		"""Returns the ordered Symbol node snapshot as DTOs."""
+
+		return [SymbolNodeView(record).to_dict() for record in self.symbol_db.get_nodes()]
+
+	def get_node_statistics(self):
+		"""Returns the total number of nodes in the snapshot."""
+
+		return {'total': self.symbol_db.get_node_count()}
+
 	def try_get_related_metadata(self, query):
 		"""Returns a metadata page, or None when its parent is absent."""
 
@@ -209,7 +240,7 @@ class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes
 	def get_transaction_statistics(self):
 		"""Gets Symbol transaction statistics."""
 
-		statistics = self.symbol_db.get_transaction_statistics(self.statistics_cache)
+		statistics = self.symbol_db.get_transaction_statistics(self.statistics_cache, checkpoint_cache=self.statistics_checkpoint_cache)
 		return {
 			'total': statistics.total,
 			'last30Days': statistics.last30_day,
@@ -220,7 +251,7 @@ class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes
 	def get_transaction_statistics_range(self, start_date, end_date, period_type):
 		"""Gets transaction totals for the requested calendar range."""
 
-		rows = self.symbol_db.get_transaction_statistics_range(start_date, end_date, period_type)
+		rows = self.symbol_db.get_transaction_statistics_range(start_date, end_date, period_type, cache=self.statistics_range_cache)
 		return {
 			'periodType': period_type.lower(),
 			'data': [{'period': row.period, 'totalTransactions': row.total_transactions} for row in rows]
@@ -275,7 +306,8 @@ class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes
 			raise ValueError('Symbol harvesting active window is required')
 
 		accounts = self.symbol_db.get_account_list(
-			query, self.account_refresh_max_age_seconds, self.harvesting_active_window_days)
+			query, self.account_refresh_max_age_seconds, self.harvesting_active_window_days,
+			verification_cache=self.account_list_verification_cache)
 		return [SymbolAccountListView(account, self.network, self.native_mosaic_info).to_dict() for account in accounts]
 
 	def get_account_statistics(self):
@@ -291,13 +323,27 @@ class SymbolRestFacade:  # pylint: disable=too-many-instance-attributes
 			raise ValueError('Symbol harvesting balance range is required')
 
 		statistics = self.symbol_db.get_account_statistics(
-			self.account_refresh_max_age_seconds, self.harvesting_active_window_days, self.harvesting_balance_range)
+			self.account_refresh_max_age_seconds, self.harvesting_active_window_days, self.harvesting_balance_range,
+			cache=self.account_statistics_cache)
 		return SymbolAccountStatisticsView(statistics).to_dict()
 
-	async def get_unconfirmed_transactions(self):
-		"""Gets pending Symbol transactions."""
+	def get_account_harvests(self, query):
+		"""Gets the per-block harvest rewards received by a Symbol address."""
 
-		unconfirmed_transactions = await self.symbol_connector.get_unconfirmed_transactions()
-		transactions = self.symbol_db.get_unconfirmed_transactions(unconfirmed_transactions, self.network)
+		return [SymbolHarvestView(*record).to_dict(self.native_mosaic_info) for record in self.symbol_db.get_account_harvests(query)]
+
+	async def get_unconfirmed_transactions(self):
+		"""Gets unconfirmed Symbol transactions."""
+
+		return await self._get_pending_transactions(self.symbol_connector.get_unconfirmed_transactions)
+
+	async def get_partial_transactions(self):
+		"""Gets partial Symbol transactions (aggregate bonded, awaiting cosignatures)."""
+
+		return await self._get_pending_transactions(self.symbol_connector.get_partial_transactions)
+
+	async def _get_pending_transactions(self, get_node_transactions):
+		node_transactions = await get_node_transactions()
+		transactions = self.symbol_db.get_unconfirmed_transactions(node_transactions, self.network)
 
 		return [SymbolTransactionView(transaction).to_dict() for transaction in transactions]

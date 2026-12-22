@@ -34,6 +34,7 @@
 .imageTransactionType {
 	width: 30%;
 	height: 30%;
+	filter: brightness(0) invert(1);
 }
 
 .imageContainerTransactionType {
@@ -42,8 +43,7 @@
 	justify-content: center;
 	width: 100%;
 	height: 100%;
-	background-color: #fff;
-	filter: invert(1);
+	background-color: #000;
 }
 
 .accountImageContainer {

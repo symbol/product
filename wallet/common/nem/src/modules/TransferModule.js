@@ -8,7 +8,6 @@ import {
 } from '../constants';
 import {
 	addressFromPublicKey,
-	calculateTotalTransactionFee,
 	calculateTransactionFee,
 	createDeadline,
 	createTransactionFee,
@@ -92,6 +91,7 @@ export class TransferModule {
 			}
 		}
 
+		const deadlineHours = isMultisig ? MULTISIG_TRANSACTION_DEADLINE_HOURS : SINGLE_TRANSACTION_DEADLINE_HOURS;
 		const transferTransaction = {
 			type: TransactionType.TRANSFER,
 			signerPublicKey: senderPublicKey,
@@ -99,29 +99,24 @@ export class TransferModule {
 			recipientAddress,
 			tokens: tokens || [],
 			message: messagePayload,
-			fee: fee ?? createTransactionFee(networkProperties, '0'),
-			deadline: createDeadline(networkProperties.networkTime, SINGLE_TRANSACTION_DEADLINE_HOURS)
+			deadline: createDeadline(networkProperties.networkTime, deadlineHours)
 		};
 
 		if (isMultisig) {
-			// NEM serializes a fee on BOTH the multisig wrapper and the wrapped transaction, and the
-			// network charges the sum to the multisig account (NEM Technical Reference §4.3.3).
-			const innerFeeAmount = calculateTransactionFee(transferTransaction, networkProperties);
-			transferTransaction.fee = createTransactionFee(networkProperties, innerFeeAmount);
-
 			const outerTransaction = {
 				type: TransactionType.MULTISIG,
 				signerPublicKey: currentAccount.publicKey,
 				signerAddress: currentAccount.address,
 				innerTransaction: transferTransaction,
-				fee: createTransactionFee(networkProperties, '0'),
-				deadline: createDeadline(networkProperties.networkTime, MULTISIG_TRANSACTION_DEADLINE_HOURS)
+				innerTransactions: [transferTransaction],
+				fee: fee ?? createTransactionFee(networkProperties, '0', '0'),
+				deadline: createDeadline(networkProperties.networkTime, deadlineHours)
 			};
-			const wrapperFeeAmount = calculateTransactionFee(outerTransaction, networkProperties);
-			outerTransaction.fee = createTransactionFee(networkProperties, wrapperFeeAmount);
 
 			return new TransactionBundle([outerTransaction], { type: TransactionBundleType.MULTISIG_TRANSFER });
 		}
+
+		transferTransaction.fee = fee ?? createTransactionFee(networkProperties, '0');
 
 		return new TransactionBundle([transferTransaction], { type: TransactionBundleType.DEFAULT });
 	};
@@ -137,9 +132,12 @@ export class TransferModule {
 		const { networkProperties } = this.#walletController;
 
 		return transactionBundle.transactions.map(transaction => {
-			const feeAmount = calculateTotalTransactionFee(transaction, networkProperties);
+			const transactionFee = calculateTransactionFee(transaction, networkProperties);
+			const innerTransactionFee = transaction.type === TransactionType.MULTISIG
+				? calculateTransactionFee(transaction.innerTransaction, networkProperties)
+				: null;
 
-			return createTransactionFeeTiers(networkProperties, feeAmount);
+			return createTransactionFeeTiers(networkProperties, transactionFee, innerTransactionFee);
 		});
 	};
 

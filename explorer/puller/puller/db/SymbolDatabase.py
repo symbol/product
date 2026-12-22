@@ -1,4 +1,5 @@
 # pylint: disable=too-many-lines
+import re
 import threading
 import time
 from collections import namedtuple
@@ -8,11 +9,12 @@ from common.symbol.ReceiptTypes import RECEIPT_TYPE_LABELS
 from common.symbol.Transaction import MESSAGE_TYPE_LABELS
 from psycopg2 import Error as PsycopgError
 from psycopg2 import errorcodes
-from psycopg2.extras import Json
+from psycopg2.extras import Json, execute_values
 from symbolchain.sc import ReceiptType, TransactionType
 from zenlog import log
 
 from puller.model.symbol.Account import ACCOUNT_TYPE_VALUES
+from puller.model.symbol.AccountRestriction import ACCOUNT_RESTRICTION_TRANSACTION_TYPES
 from puller.model.symbol.Block import BLOCK_TYPE_VALUES
 from puller.model.symbol.Lock import LOCK_HASH_ALGORITHM_LABELS, LOCK_STATUS_LABELS, create_hash_lock_key, create_secret_lock_search_key
 from puller.model.symbol.Metadata import (
@@ -42,8 +44,8 @@ from .DatabaseConnection import DatabaseConnection
 RollbackRefreshEntries = namedtuple(
 	'RollbackRefreshEntries',
 	['namespace_entries', 'mosaic_entries', 'metadata_entries', 'hash_lock_entries', 'secret_lock_entries',
-		'mosaic_restriction_entries', 'account_entries'],
-	defaults=((), (), (), (), (), (), ()))
+		'mosaic_restriction_entries', 'account_entries', 'account_restriction_entries'],
+	defaults=((), (), (), (), (), (), (), ()))
 
 
 class AccountRetentionTimeLimit(Exception):
@@ -89,6 +91,7 @@ ACCOUNT_RETENTION_BATCH_SIZE = 5000
 ACCOUNT_RETENTION_MIN_BATCH_SIZE = 500
 ACCOUNT_RETENTION_MAX_BATCHES = 20
 SYMBOL_WORKFLOW_LOCK_KEY = (0x53594D42, 0x41434354)
+INDEX_DECLARATION_PATTERN = re.compile(r'\s*CREATE INDEX IF NOT EXISTS (?P<index_name>\w+)\s+ON (?P<table_name>\w+)\s*\(')
 ACCOUNT_REFRESH_STATE_COLUMNS = [
 	'last_successful_run_id',
 	'previous_successful_run_id',
@@ -116,6 +119,12 @@ SYMBOL_SYNC_STATE_DEFINITIONS = [
 	'dirty_state_from_height bigint',
 	'updated_at timestamp DEFAULT CURRENT_TIMESTAMP',
 	'CONSTRAINT symbol_sync_state_singleton CHECK (id = 1)'
+]
+SYMBOL_SYNC_OBSERVATION_DEFINITIONS = [
+	'persisted_height bigint PRIMARY KEY',
+	'refresh_from_height bigint NOT NULL',
+	'observed_chain_height bigint NOT NULL',
+	'observed_finalized_height bigint NOT NULL'
 ]
 SYMBOL_BLOCK_DEFINITIONS = [
 	'height bigint PRIMARY KEY',
@@ -394,6 +403,16 @@ SYMBOL_MOSAIC_RESTRICTION_INDEXES = [
 	'CREATE INDEX IF NOT EXISTS idx_symbol_mosaic_restrictions_updated_height '
 	'ON symbol_mosaic_restrictions(updated_at_height)'
 ]
+SYMBOL_ACCOUNT_RESTRICTION_DEFINITIONS = [
+	'address bytea PRIMARY KEY',
+	'restrictions jsonb NOT NULL',
+	'raw_payload jsonb NOT NULL',
+	'updated_at_height bigint NOT NULL'
+]
+SYMBOL_ACCOUNT_RESTRICTION_INDEXES = [
+	'CREATE INDEX IF NOT EXISTS idx_symbol_account_restrictions_updated_height '
+	'ON symbol_account_restrictions(updated_at_height)'
+]
 SYMBOL_HASH_LOCK_DEFINITIONS = [
 	'hash bytea PRIMARY KEY',
 	'owner_address bytea NOT NULL',
@@ -516,6 +535,22 @@ SYMBOL_RECEIPT_INDEXES = [
 	'CREATE INDEX IF NOT EXISTS idx_symbol_receipts_recipient_group_height ON symbol_receipts(recipient_address, receipt_group, height DESC)',
 	'CREATE INDEX IF NOT EXISTS idx_symbol_receipts_mosaic ON symbol_receipts(mosaic_id)'
 ]
+SYMBOL_NODE_DEFINITIONS = [
+	'list_order int PRIMARY KEY',
+	'main_public_key bytea NOT NULL',
+	'node_public_key bytea',
+	'endpoint varchar NOT NULL',
+	'name varchar NOT NULL',
+	'version varchar NOT NULL',
+	'height bigint NOT NULL',
+	'finalized_height bigint NOT NULL',
+	'balance numeric NOT NULL',
+	'roles smallint NOT NULL',
+	'is_healthy boolean',
+	'is_ssl_enabled boolean',
+	'rest_version varchar',
+	'synced_at timestamp NOT NULL'
+]
 
 
 def _create_enum_type(cursor, name, values):
@@ -535,6 +570,23 @@ def _create_enum_type(cursor, name, values):
 def _create_table(cursor, name, definitions, storage_parameters=None):
 	with_clause = f' WITH ({", ".join(storage_parameters)})' if storage_parameters else ''
 	cursor.execute(f'CREATE TABLE IF NOT EXISTS {name} ({", ".join(definitions)}){with_clause}')
+
+
+def _create_index(cursor, index_sql):
+	match = INDEX_DECLARATION_PATTERN.match(index_sql)
+	if not match:
+		raise ValueError(f'unsupported index declaration: {index_sql}')
+
+	# CREATE INDEX IF NOT EXISTS takes a SHARE lock before checking the name, which can cancel autovacuum.
+	cursor.execute('''
+		SELECT EXISTS (
+			SELECT 1 FROM pg_catalog.pg_class AS relation
+			JOIN pg_catalog.pg_class AS indexed_table ON indexed_table.oid = to_regclass(%s)
+			WHERE relation.relname = %s AND relation.relnamespace = indexed_table.relnamespace
+		)
+	''', (match['table_name'], match['index_name']))
+	if not cursor.fetchone()[0]:
+		cursor.execute(index_sql)
 
 
 class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-methods
@@ -585,7 +637,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 			return
 
 	def create_tables(self):  # pylint: disable=too-many-statements
-		"""Creates Symbol block synchronization tables."""
+		"""Creates Symbol puller tables."""
 
 		cursor = self.connection.cursor()
 		_create_enum_type(cursor, 'symbol_account_type', ACCOUNT_TYPE_VALUES)
@@ -606,6 +658,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 		_create_enum_type(cursor, 'symbol_lock_status', SYMBOL_LOCK_STATUS_VALUES)
 		_create_enum_type(cursor, 'symbol_lock_hash_algorithm', SYMBOL_LOCK_HASH_ALGORITHM_VALUES)
 		_create_table(cursor, 'symbol_sync_state', SYMBOL_SYNC_STATE_DEFINITIONS)
+		_create_table(cursor, 'symbol_sync_observations', SYMBOL_SYNC_OBSERVATION_DEFINITIONS)
 		_create_table(cursor, 'symbol_blocks', SYMBOL_BLOCK_DEFINITIONS, SYMBOL_BLOCK_STORAGE_PARAMETERS)
 		# These definitions initialize new tables; upgrade existing account refresh tables with
 		# puller.workflows.migrate_account_refresh before starting the new Puller.
@@ -618,100 +671,126 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 		_create_table(cursor, 'symbol_account_refresh_mosaics', SYMBOL_ACCOUNT_REFRESH_MOSAIC_DEFINITIONS)
 		_create_table(cursor, 'symbol_account_list_ranks', SYMBOL_ACCOUNT_LIST_RANK_DEFINITIONS)
 		for index_sql in ACCOUNT_REFRESH_STATE_INDEXES:
-			cursor.execute(index_sql)
+			_create_index(cursor, index_sql)
 		for index_sql in ACCOUNT_REFRESH_INDEXES:
-			cursor.execute(index_sql)
+			_create_index(cursor, index_sql)
 		_create_table(cursor, 'symbol_namespaces', SYMBOL_NAMESPACE_DEFINITIONS)
 		_create_table(cursor, 'symbol_alias_names', SYMBOL_ALIAS_NAME_DEFINITIONS)
 		for index_sql in SYMBOL_NAMESPACE_INDEXES:
-			cursor.execute(index_sql)
+			_create_index(cursor, index_sql)
 		_create_table(cursor, 'symbol_mosaics', SYMBOL_MOSAIC_DEFINITIONS)
 		for index_sql in SYMBOL_MOSAIC_INDEXES:
-			cursor.execute(index_sql)
+			_create_index(cursor, index_sql)
 		_create_table(cursor, 'symbol_metadata', SYMBOL_METADATA_DEFINITIONS)
 		for index_sql in SYMBOL_METADATA_INDEXES:
-			cursor.execute(index_sql)
+			_create_index(cursor, index_sql)
 		_create_table(cursor, 'symbol_mosaic_restrictions', SYMBOL_MOSAIC_RESTRICTION_DEFINITIONS)
 		for index_sql in SYMBOL_MOSAIC_RESTRICTION_INDEXES:
-			cursor.execute(index_sql)
+			_create_index(cursor, index_sql)
+		_create_table(cursor, 'symbol_account_restrictions', SYMBOL_ACCOUNT_RESTRICTION_DEFINITIONS)
+		for index_sql in SYMBOL_ACCOUNT_RESTRICTION_INDEXES:
+			_create_index(cursor, index_sql)
 		_create_table(cursor, 'symbol_hash_locks', SYMBOL_HASH_LOCK_DEFINITIONS)
 		_create_table(cursor, 'symbol_secret_locks', SYMBOL_SECRET_LOCK_DEFINITIONS)
 		for index_sql in SYMBOL_LOCK_INDEXES:
-			cursor.execute(index_sql)
+			_create_index(cursor, index_sql)
 		cursor.execute('CREATE SEQUENCE IF NOT EXISTS symbol_transaction_list_sequence_seq')
 		_create_table(cursor, 'symbol_transactions', SYMBOL_TRANSACTION_DEFINITIONS)
 		_create_table(cursor, 'symbol_transaction_mosaics', SYMBOL_TRANSACTION_MOSAIC_DEFINITIONS)
 		_create_table(cursor, 'symbol_transaction_addresses', SYMBOL_TRANSACTION_ADDRESS_DEFINITIONS)
 		_create_table(cursor, 'symbol_receipts', SYMBOL_RECEIPT_DEFINITIONS)
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_blocks_height_desc ON symbol_blocks(height DESC)')
-		cursor.execute('''
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_blocks_height_desc ON symbol_blocks(height DESC)')
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_blocks_tx_statistics_cover
 			ON symbol_blocks(height) INCLUDE (timestamp, transactions_count, total_transactions_count)
 		''')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_blocks_timestamp ON symbol_blocks(timestamp)')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_blocks_signer_address ON symbol_blocks(signer_address)')
-		cursor.execute('''
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_blocks_timestamp ON symbol_blocks(timestamp)')
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_blocks_signer_address ON symbol_blocks(signer_address)')
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_blocks_beneficiary_timestamp_cover
 			ON symbol_blocks(beneficiary_address, timestamp) INCLUDE (height)
 		''')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_accounts_importance_desc ON symbol_accounts(importance DESC)')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_accounts_address_height ON symbol_accounts(address_height)')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_accounts_harvesting ON symbol_accounts(is_harvesting_active)')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_accounts_eligible ON symbol_accounts(is_eligible_for_harvesting)')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_account_mosaics_address ON symbol_account_mosaics(address)')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_account_mosaics_mosaic ON symbol_account_mosaics(mosaic_id)')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_transactions_height_all ON symbol_transactions(height)')
-		cursor.execute('''
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_accounts_importance_desc ON symbol_accounts(importance DESC)')
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_accounts_address_height ON symbol_accounts(address_height)')
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_accounts_harvesting ON symbol_accounts(is_harvesting_active)')
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_accounts_eligible ON symbol_accounts(is_eligible_for_harvesting)')
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_account_mosaics_address ON symbol_account_mosaics(address)')
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_account_mosaics_mosaic ON symbol_account_mosaics(mosaic_id)')
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_transactions_height_all ON symbol_transactions(height)')
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_height_desc
 			ON symbol_transactions(height DESC, id DESC)
 			WHERE is_embedded = false
 		''')
-		cursor.execute('''
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_list_sequence_desc
 			ON symbol_transactions(list_sequence DESC)
 			WHERE is_embedded = false
 		''')
-		cursor.execute('''
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_type_height
 			ON symbol_transactions(type, height DESC, id DESC)
 		''')
-		cursor.execute('''
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_top_level_type_height
 			ON symbol_transactions(type, height DESC, id DESC)
 			WHERE is_embedded = false
 		''')
-		cursor.execute('''
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_signer_height
 			ON symbol_transactions(signer_public_key, height DESC, id DESC)
 		''')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_transactions_signer_address ON symbol_transactions(signer_address)')
-		cursor.execute('''
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_transactions_signer_address ON symbol_transactions(signer_address)')
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_top_level_signer_address_height
 			ON symbol_transactions(signer_address, height DESC, id DESC)
 			WHERE is_embedded = false
 		''')
-		cursor.execute('''
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transactions_recipient_height
 			ON symbol_transactions(recipient_address, height DESC, id DESC)
 		''')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_transactions_timestamp ON symbol_transactions(timestamp)')
-		cursor.execute('''
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_transactions_timestamp ON symbol_transactions(timestamp)')
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transaction_mosaics_mosaic_height
 			ON symbol_transaction_mosaics(mosaic_id, height DESC, transaction_id)
 		''')
-		cursor.execute('''
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transaction_mosaics_mosaic_role_list_order
 			ON symbol_transaction_mosaics(mosaic_id, role, height DESC, transaction_id DESC) INCLUDE (position)
 		''')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_transaction_mosaics_height ON symbol_transaction_mosaics(height)')
-		cursor.execute('''
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_transaction_mosaics_height ON symbol_transaction_mosaics(height)')
+		_create_index(cursor, '''
 			CREATE INDEX IF NOT EXISTS idx_symbol_transaction_addresses_address_list_order
 			ON symbol_transaction_addresses(address, height DESC, transaction_id DESC) INCLUDE (role)
 		''')
-		cursor.execute('CREATE INDEX IF NOT EXISTS idx_symbol_transaction_addresses_height ON symbol_transaction_addresses(height)')
+		_create_index(cursor, 'CREATE INDEX IF NOT EXISTS idx_symbol_transaction_addresses_height ON symbol_transaction_addresses(height)')
 		for index_sql in SYMBOL_RECEIPT_INDEXES:
-			cursor.execute(index_sql)
+			_create_index(cursor, index_sql)
+		_create_table(cursor, 'symbol_nodes', SYMBOL_NODE_DEFINITIONS)
 		self._commit()
+
+	def replace_nodes(self, node_rows):
+		"""Replaces the complete Symbol node snapshot in one transaction."""
+
+		with self._database_transaction() as cursor:
+			# Serialize replacements while allowing readers to see the previous snapshot until commit.
+			cursor.execute('LOCK TABLE symbol_nodes IN EXCLUSIVE MODE')
+			cursor.execute('DELETE FROM symbol_nodes')
+			execute_values(
+				cursor,
+				'''
+				INSERT INTO symbol_nodes (
+					list_order, main_public_key, node_public_key, endpoint, name, version, height, finalized_height,
+					balance, roles, is_healthy, is_ssl_enabled, rest_version, synced_at
+				) VALUES %s
+				''',
+				node_rows,
+				template='''(
+					%(list_order)s, %(main_public_key)s, %(node_public_key)s, %(endpoint)s, %(name)s, %(version)s,
+					%(height)s, %(finalized_height)s, %(balance)s, %(roles)s, %(is_healthy)s, %(is_ssl_enabled)s,
+					%(rest_version)s, %(synced_at)s
+				)''')
 
 	def check_connection(self):
 		"""Checks whether the configured Symbol database is reachable and initialized."""
@@ -734,10 +813,46 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 			self._execute_upsert_sync_state(cursor, sync_state)
 
 	def checkpoint_sync_state(self, sync_state):
-		"""Publishes one fully written Symbol batch and clears its dirty marker atomically."""
+		"""Atomically publishes a batch, clears its dirty marker and prunes finalized observations."""
 
 		with self._database_transaction() as cursor:
 			self._execute_upsert_sync_state(cursor, sync_state)
+			if sync_state['finalized_height'] is not None:
+				cursor.execute('DELETE FROM symbol_sync_observations WHERE observed_chain_height <= %s', (sync_state['finalized_height'],))
+
+	def record_sync_observation(self, persisted_height, refresh_from_height, observed_chain_height, observed_finalized_height):
+		"""Records the local evidence floor and the range of unfinalized node state observed at a persisted height."""
+
+		with self._database_transaction() as cursor:
+			self._execute_record_sync_observation(
+				cursor, persisted_height, refresh_from_height, observed_chain_height, observed_finalized_height)
+
+	@staticmethod
+	def _execute_record_sync_observation(cursor, persisted_height, refresh_from_height, observed_chain_height, observed_finalized_height):
+		cursor.execute(
+			'''
+			INSERT INTO symbol_sync_observations (persisted_height, refresh_from_height, observed_chain_height, observed_finalized_height)
+			VALUES (%s, %s, %s, %s)
+			ON CONFLICT (persisted_height) DO UPDATE SET
+				refresh_from_height = LEAST(symbol_sync_observations.refresh_from_height, EXCLUDED.refresh_from_height),
+				observed_chain_height = GREATEST(symbol_sync_observations.observed_chain_height, EXCLUDED.observed_chain_height),
+				observed_finalized_height = LEAST(symbol_sync_observations.observed_finalized_height, EXCLUDED.observed_finalized_height)
+			''',
+			(persisted_height, refresh_from_height, observed_chain_height, observed_finalized_height))
+
+	def get_rollback_refresh_floor(self, fork_height):
+		"""Gets the earliest local evidence height of any key fetched while the node was at or above the fork."""
+
+		with self._database_transaction() as cursor:
+			cursor.execute(
+				'''
+				SELECT MIN(refresh_from_height) FROM symbol_sync_observations
+				WHERE refresh_from_height < %s AND observed_chain_height >= %s AND observed_finalized_height < %s
+				''',
+				(fork_height, fork_height, fork_height))
+			floor = cursor.fetchone()[0]
+
+		return fork_height if floor is None else floor
 
 	def mark_sync_write_intent(self, height):
 		"""Persists the earliest height whose batch may start a local write."""
@@ -818,6 +933,18 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 			result = cursor.fetchone()
 
 		return dict(zip(ACCOUNT_REFRESH_STATE_COLUMNS, result)) if result else None
+
+	def get_last_successful_refresh_total_importance(self):  # pylint: disable=invalid-name
+		"""Gets the total for the next refresh's provisional percentages, or None if no successful snapshot exists."""
+
+		with self._database_transaction() as cursor:
+			cursor.execute('''
+				SELECT SUM(snapshot.importance)
+				FROM symbol_account_refresh_accounts snapshot
+				JOIN symbol_account_refresh_state state ON state.last_successful_run_id = snapshot.refresh_run_id
+				WHERE state.id = 1
+			''')
+			return cursor.fetchone()[0]
 
 	@contextmanager
 	def _database_transaction(self):
@@ -1140,6 +1267,11 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 	def _execute_mosaic_restriction_entries(cursor, mosaic_restriction_entries):
 		for entry in mosaic_restriction_entries:
 			SymbolDatabase._execute_replace_mosaic_restrictions(cursor, entry['key'], entry['rows'])
+
+	@staticmethod
+	def _execute_account_restriction_entries(cursor, entries):
+		for entry in entries:
+			SymbolDatabase._execute_replace_account_restriction(cursor, entry['address'], entry['row'])
 
 	@staticmethod
 	def _execute_refresh_mosaic_alias_names(cursor, mosaic_ids):
@@ -1491,6 +1623,60 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 		if entry_type is MosaicRestrictionEntryType.GLOBAL:
 			resolved_target = None
 		return create_mosaic_restriction_key(entry_type, mosaic_id, resolved_target)
+
+	def replace_account_restriction(self, address, row):
+		"""Replaces one account's current restrictions. A None row deletes its state."""
+
+		with self._database_transaction() as cursor:
+			self._execute_replace_account_restriction(cursor, address, row)
+
+	@staticmethod
+	def _execute_replace_account_restriction(cursor, address, row):
+		cursor.execute('DELETE FROM symbol_account_restrictions WHERE address = %s', (address,))
+		if row is None:
+			return
+
+		cursor.execute(
+			'''
+			INSERT INTO symbol_account_restrictions (address, restrictions, raw_payload, updated_at_height)
+			VALUES (%(address)s, %(restrictions)s, %(raw_payload)s, %(updated_at_height)s)
+			''',
+			{**row, 'restrictions': Json(row['restrictions']), 'raw_payload': Json(row['raw_payload'])})
+
+	def get_account_restriction_addresses_updated_from_height(self, height):  # pylint: disable=invalid-name
+		"""Gets restricted account addresses whose current state was observed at or after a height."""
+
+		cursor = self.connection.cursor()
+		cursor.execute(
+			'''
+			SELECT address
+			FROM symbol_account_restrictions
+			WHERE updated_at_height >= %s
+			ORDER BY updated_at_height, address
+			''',
+			(height,))
+
+		return [bytes(row[0]) for row in cursor.fetchall()]
+
+	def get_confirmed_account_restriction_addresses_since(self, height):  # pylint: disable=invalid-name
+		"""Gets distinct account restriction signers from persisted transactions at or after a height."""
+
+		# Separate type predicates used idx_symbol_transactions_type_height on the live databases.
+		# An = ANY predicate chose the height-desc index and scanned the whole table (2026-12-11).
+		parameters = tuple(value for transaction_type in ACCOUNT_RESTRICTION_TRANSACTION_TYPES for value in (transaction_type, height))
+		cursor = self.connection.cursor()
+		cursor.execute(
+			'''
+			SELECT signer_address FROM symbol_transactions WHERE type = %s AND height >= %s
+			UNION
+			SELECT signer_address FROM symbol_transactions WHERE type = %s AND height >= %s
+			UNION
+			SELECT signer_address FROM symbol_transactions WHERE type = %s AND height >= %s
+			ORDER BY signer_address
+			''',
+			parameters)
+
+		return [bytes(row[0]) for row in cursor.fetchall()]
 
 	def upsert_hash_lock(self, hash_lock_row):
 		"""Upserts one Hash Lock current-state row by its aggregate bonded hash."""
@@ -1868,10 +2054,17 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 		account_row,
 		mosaic_rows,
 		snapshot_height,
-		snapshot_at
+		snapshot_at,
+		provisional_total_importance
 	):
+		importance_percentage_expression = '%(importance_percentage)s'
+		if provisional_total_importance is not None:
+			importance_percentage_expression = (
+				'CASE WHEN %(provisional_total)s::numeric = 0 THEN 0 '
+				'ELSE %(importance)s::numeric / %(provisional_total)s::numeric END')
+
 		cursor.execute(
-			'''
+			f'''
 			INSERT INTO symbol_account_refresh_accounts (
 				refresh_run_id,
 				address,
@@ -1893,7 +2086,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 				%(public_key)s,
 				%(account_type)s,
 				%(importance)s,
-				%(importance_percentage)s,
+				{importance_percentage_expression},
 				%(snapshot_height)s,
 				%(snapshot_at)s,
 				%(address_height)s
@@ -1914,7 +2107,8 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 				'refresh_run_id': refresh_run_id,
 				'account_search_order': account_search_order,
 				'snapshot_height': snapshot_height,
-				'snapshot_at': snapshot_at
+				'snapshot_at': snapshot_at,
+				'provisional_total': provisional_total_importance
 			})
 		cursor.execute(
 			'''
@@ -1949,7 +2143,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 					'snapshot_at': snapshot_at
 				})
 
-	def upsert_account_refresh_page(self, account_entries, last_scanned_page):
+	def upsert_account_refresh_page(self, account_entries, last_scanned_page, provisional_total_importance=None):
 		"""Upserts one account refresh page's current-state rows, snapshot rows, and diagnostic cursor in one transaction."""
 
 		with self._database_transaction() as cursor:
@@ -1966,7 +2160,8 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 					entry['account_row'],
 					entry['mosaic_rows'],
 					entry['snapshot_height'],
-					entry['snapshot_at'])
+					entry['snapshot_at'],
+					provisional_total_importance)
 			self._execute_upsert_account_refresh_state(cursor, {'last_scanned_page': last_scanned_page})
 
 	def finalize_account_refresh(self, refresh_run_id, native_mosaic_id, completed_height, completed_at):
@@ -1990,6 +2185,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 			if missing_height_count:
 				raise RuntimeError('Symbol account refresh has missing address heights')
 
+			# Pages use the previous run's total for provisional percentages. Only write changed percentages here.
 			cursor.execute(
 				'''
 				UPDATE symbol_account_refresh_accounts
@@ -1998,8 +2194,12 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 					ELSE importance::numeric / %s::numeric
 				END
 				WHERE refresh_run_id = %s
+					AND importance_percentage IS DISTINCT FROM CASE
+						WHEN %s = 0 THEN 0
+						ELSE importance::numeric / %s::numeric
+					END
 				''',
-				(total_importance, total_importance, refresh_run_id))
+				(total_importance, total_importance, refresh_run_id, total_importance, total_importance))
 
 			cursor.execute('DELETE FROM symbol_account_list_ranks WHERE refresh_run_id = %s', (refresh_run_id,))
 			cursor.execute(
@@ -2073,6 +2273,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 				FROM symbol_account_refresh_accounts snapshot
 				WHERE symbol_accounts.address = snapshot.address
 					AND snapshot.refresh_run_id = %s
+					AND symbol_accounts.importance_percentage IS DISTINCT FROM snapshot.importance_percentage
 				''',
 				(refresh_run_id,))
 			cursor.execute('''
@@ -2298,11 +2499,14 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 			self._delete_rollback_affected_rows_from_height(cursor, height)
 			self._stale_mark_account_refresh_state_if_needed(cursor, height)
 
-	def repair_rollback_from_height(self, height, sync_state, refresh_entries):
+	def repair_rollback_from_height(self, height, sync_state, refresh_entries, observation=None):
 		"""Repairs rollbacked chain and refreshed current state in one transaction."""
 
 		with self._database_transaction() as cursor:
 			self._delete_rollback_affected_rows_from_height(cursor, height)
+			if observation is not None:
+				self._execute_record_sync_observation(cursor, *observation)
+
 			self._stale_mark_account_refresh_state_if_needed(cursor, height)
 			self._execute_namespace_entries(cursor, refresh_entries.namespace_entries)
 			self._execute_mosaic_entries(cursor, refresh_entries.mosaic_entries)
@@ -2310,11 +2514,13 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 			self._execute_hash_lock_entries(cursor, refresh_entries.hash_lock_entries)
 			self._execute_secret_lock_entries(cursor, refresh_entries.secret_lock_entries)
 			self._execute_mosaic_restriction_entries(cursor, refresh_entries.mosaic_restriction_entries)
+			self._execute_account_restriction_entries(cursor, refresh_entries.account_restriction_entries)
 			self._execute_rollback_account_entries(cursor, refresh_entries.account_entries)
 			self._execute_upsert_sync_state(cursor, sync_state)
 
 	@staticmethod
 	def _delete_rollback_affected_rows_from_height(cursor, height):
+		cursor.execute('DELETE FROM symbol_sync_observations WHERE persisted_height >= %s', (height,))
 		cursor.execute('DELETE FROM symbol_transaction_mosaics WHERE height >= %s', (height,))
 		cursor.execute('DELETE FROM symbol_transaction_addresses WHERE height >= %s', (height,))
 		cursor.execute('DELETE FROM symbol_transactions WHERE height >= %s', (height,))
@@ -2323,6 +2529,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 		cursor.execute('DELETE FROM symbol_hash_locks WHERE updated_at_height >= %s', (height,))
 		cursor.execute('DELETE FROM symbol_secret_locks WHERE updated_at_height >= %s', (height,))
 		cursor.execute('DELETE FROM symbol_mosaic_restrictions WHERE updated_at_height >= %s', (height,))
+		cursor.execute('DELETE FROM symbol_account_restrictions WHERE updated_at_height >= %s', (height,))
 
 	@staticmethod
 	def _execute_rollback_account_entries(cursor, entries):
@@ -2455,7 +2662,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 		return cursor.fetchone()[0]
 
 	def upsert_receipts_for_height(self, height, receipts, block_reward):
-		"""Replaces receipts for a height and updates its block reward atomically."""
+		"""Atomically replaces receipts for a height and sets its block reward when it differs."""
 
 		with self._database_transaction() as cursor:
 			cursor.execute('DELETE FROM symbol_receipts WHERE height = %s', (height,))
@@ -2494,9 +2701,12 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 					)
 					''',
 					{**receipt, 'raw_payload': Json(receipt['raw_payload'])})
+
+			# The Puller writes the reward with the block row, so only update when the stored reward differs.
 			cursor.execute(
-				'UPDATE symbol_blocks SET block_reward = %s, updated_at = CURRENT_TIMESTAMP WHERE height = %s',
-				(block_reward, height))
+				'UPDATE symbol_blocks SET block_reward = %s, updated_at = CURRENT_TIMESTAMP '
+				'WHERE height = %s AND block_reward IS DISTINCT FROM %s',
+				(block_reward, height, block_reward))
 
 	@staticmethod
 	def _stale_mark_account_refresh_state_if_needed(cursor, fork_height):
@@ -2514,6 +2724,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 
 		with self._database_transaction() as cursor:
 			for block in blocks:
+				# A missing reward is stored as NULL because receipts have not been synced.
 				cursor.execute(
 					'''
 					INSERT INTO symbol_blocks (
@@ -2545,6 +2756,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 						harvesting_eligible_accounts_count,
 						total_voting_balance,
 						previous_importance_block_hash,
+						block_reward,
 						raw_payload,
 						updated_at
 					)
@@ -2577,6 +2789,7 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 						%(harvesting_eligible_accounts_count)s,
 						%(total_voting_balance)s,
 						%(previous_importance_block_hash)s,
+						%(block_reward)s,
 						%(raw_payload)s,
 						CURRENT_TIMESTAMP
 					)
@@ -2608,7 +2821,8 @@ class SymbolDatabase(DatabaseConnection):  # pylint: disable=too-many-public-met
 						harvesting_eligible_accounts_count = EXCLUDED.harvesting_eligible_accounts_count,
 						total_voting_balance = EXCLUDED.total_voting_balance,
 						previous_importance_block_hash = EXCLUDED.previous_importance_block_hash,
+						block_reward = EXCLUDED.block_reward,
 						raw_payload = EXCLUDED.raw_payload,
 						updated_at = CURRENT_TIMESTAMP
 					''',
-					block)
+					{**block, 'block_reward': block.get('block_reward')})
