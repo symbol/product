@@ -1,6 +1,7 @@
 import { fetchPriceByDate } from '@/app/api/stats';
 import { fetchTransactionInfo } from '@/app/api/transactions';
 import Avatar from '@/app/components/Avatar';
+import Card from '@/app/components/Card';
 import Field from '@/app/components/Field';
 import FieldTimestamp from '@/app/components/FieldTimestamp';
 import Section from '@/app/components/Section';
@@ -17,7 +18,14 @@ import ValueTransactionType from '@/app/components/ValueTransactionType';
 import { STORAGE_KEY, TRANSACTION_GROUP, TRANSACTION_KIND } from '@/app/constants';
 import { UNKNOWN_TRANSACTION_BODY_CONFIG } from '@/app/lib/transaction/common-transaction-body';
 import styles from '@/app/styles/pages/TransactionInfo.module.scss';
-import { nullableValueToText, numberToShortString, truncateDecimals, useStorage, useUserCurrencyAmount } from '@/app/utils';
+import {
+	createAccountStateChange,
+	nullableValueToText,
+	numberToShortString,
+	truncateDecimals,
+	useStorage,
+	useUserCurrencyAmount
+} from '@/app/utils';
 import { transactionInfoPageConfig } from '@/variant/config/transaction-info-page-config';
 import { getTransactionTypeInfo } from '@/variant/transaction/transaction-types';
 import Head from 'next/head';
@@ -52,6 +60,7 @@ const TransactionInfo = ({ transactionInfo }) => {
 	const isAccountStateChangeSectionShown = isTransfer || isAggregate;
 	const isSignaturesSectionShown = isAggregate;
 	const isFeesBreakdownSectionShown = isAggregate && transactionInfoPageConfig.isFeesBreakdownSectionVisible;
+	const accountStateChange = createAccountStateChange(transactionInfo.body);
 
 	const accountStateTableColumns = [
 		{
@@ -91,7 +100,7 @@ const TransactionInfo = ({ transactionInfo }) => {
 	];
 	const signaturesTableColumns = [
 		{
-			key: 'signer',
+			key: 'signerAddress',
 			size: '29rem',
 			renderValue: value => <ValueAccount address={value} size="md" />
 		},
@@ -160,7 +169,7 @@ const TransactionInfo = ({ transactionInfo }) => {
 							<ValueCopy value={transactionInfo.hash} />
 						</Field>
 						<Field title={t('field_signer')}>
-							<ValueAccount address={transactionInfo.signer} size="sm" />
+							<ValueAccount address={transactionInfo.signerAddress} size="sm" />
 						</Field>
 						<Field title={t('field_transaction_block')} description={t('field_transaction_block_description')}>
 							<ValueBlockHeight value={nullableValueToText(transactionInfo.height)} />
@@ -173,31 +182,31 @@ const TransactionInfo = ({ transactionInfo }) => {
 					</div>
 				</Section>
 			</div>
-			<Section title={t('section_transactionBody')}>
+			<Section title={t('section_transactionBody')} isCardHidden>
 				<div className={styles.transactionBody}>
 					{transactionInfo.body.map((transaction, index) => {
 						const { graphic, bodyFields } = transactionInfoPageConfig.transactions[transaction.type]
 							?? UNKNOWN_TRANSACTION_BODY_CONFIG;
 
 						return (
-							<div className="layout-flex-row-mobile-col" key={index}>
+							<Card className="layout-flex-row-mobile-col" key={index}>
 								<TransactionGraphic transaction={transaction} target={graphic.target} />
 								<Separator />
 								<TransactionBodyFields transaction={transaction} fields={bodyFields} />
-							</div>
+							</Card>
 						);
 					})}
 				</div>
 			</Section>
 			{isAccountStateChangeSectionShown && (
 				<Section title={t('section_accountStateChange')}>
-					<Table data={transactionInfo.accountStateChange} columns={accountStateTableColumns} isLastPage />
+					<Table data={accountStateChange} columns={accountStateTableColumns} isLastPage />
 				</Section>
 			)}
 			{isSignaturesSectionShown && (
 				<Section title={t('section_signatures')}>
 					<Table
-						data={transactionInfo.signatures}
+						data={transactionInfo.cosignatures}
 						columns={signaturesTableColumns}
 						isLastPage
 						isColumnsStacked

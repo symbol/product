@@ -1,4 +1,4 @@
-import { error404Response } from '../test-utils/api';
+import { runTestCases } from '../test-utils/page';
 import {
 	createApiUrl,
 	createCursorURL,
@@ -16,52 +16,53 @@ afterEach(() => {
 
 describe('utils/server', () => {
 	describe('createTryFetchInfoFunction', () => {
-		it('returns result of fetch function', async () => {
-			// Arrange:
-			const fetchFunction = jest.fn().mockResolvedValue(45);
-			const functionArguments = ['a', 1, null, () => {}];
-			const expectedResult = 45;
-			const wrappedFetchFunction = createTryFetchInfoFunction(fetchFunction);
+		const runCreateTryFetchInfoFunctionTest = (description, config, expected) => {
+			it(description, async () => {
+				// Arrange:
+				const functionArguments = ['a', 1, null, () => {}];
+				const fetchFunction = jest.fn();
 
-			// Act:
-			const result = await wrappedFetchFunction(...functionArguments);
+				if (config.errorStatus)
+					fetchFunction.mockRejectedValue({ response: { data: { status: config.errorStatus } } });
+				else
+					fetchFunction.mockResolvedValue(config.result);
 
-			// Assert:
-			expect(result).toBe(expectedResult);
-			expect(fetchFunction).toHaveBeenCalledWith(...functionArguments);
-		});
+				const wrappedFetchFunction = createTryFetchInfoFunction(fetchFunction);
 
-		it('returns null if function throws error with 404 status', async () => {
-			// Arrange:
-			const fetchFunction = jest.fn().mockRejectedValue(error404Response);
-			const expectedResult = null;
-			const wrappedFetchFunction = createTryFetchInfoFunction(fetchFunction);
+				// Act:
+				const outcome = await wrappedFetchFunction(...functionArguments)
+					.then(result => ({ result }), error => ({ errorStatus: error.response.data.status }));
 
-			// Act:
-			const result = await wrappedFetchFunction();
+				// Assert:
+				expect(outcome).toStrictEqual(expected);
+				expect(fetchFunction).toHaveBeenCalledWith(...functionArguments);
+			});
+		};
 
-			// Assert:
-			expect(result).toBe(expectedResult);
-		});
+		const createTryFetchInfoFunctionCases = [
+			{
+				description: 'returns the result of the fetch function',
+				config: { result: 45 },
+				expected: { result: 45 }
+			},
+			{
+				description: 'returns null when the fetch function throws a 404 error',
+				config: { errorStatus: 404 },
+				expected: { result: null }
+			},
+			{
+				description: 'returns null when the fetch function throws a 400 error',
+				config: { errorStatus: 400 },
+				expected: { result: null }
+			},
+			{
+				description: 'throws the error when the fetch function throws another error',
+				config: { errorStatus: 502 },
+				expected: { errorStatus: 502 }
+			}
+		];
 
-		it('throws error if function throws error with no 404 status', async () => {
-			// Arrange:
-			const error = {
-				response: {
-					data: {
-						status: 502
-					}
-				}
-			};
-			const fetchFunction = jest.fn().mockRejectedValue(error);
-			const wrappedFetchFunction = createTryFetchInfoFunction(fetchFunction);
-
-			// Act:
-			const promise = wrappedFetchFunction();
-
-			// Assert:
-			return expect(promise).rejects.toBe(error);
-		});
+		runTestCases(runCreateTryFetchInfoFunctionTest, createTryFetchInfoFunctionCases);
 	});
 
 	describe('createPage', () => {
@@ -195,25 +196,53 @@ describe('utils/server', () => {
 	});
 
 	describe('createSearchURL', () => {
-		it('returns search URL from search criteria', () => {
-			// Arrange:
-			const baseURL = 'http://foo.bar';
-			const searchCriteria = {
-				pageNumber: 3,
-				pageSize: 100,
-				filter: {
-					address: 'foo',
-					direction: 'incoming'
-				}
-			};
-			const expectedResult = 'http://foo.bar?limit=100&offset=200&address=foo&direction=incoming';
+		const baseURL = 'http://foo.bar';
 
-			// Act:
-			const result = createSearchURL(baseURL, searchCriteria);
+		const runCreateSearchURLTest = (description, config, expected) => {
+			it(description, () => {
+				// Act:
+				const result = createSearchURL(baseURL, config.searchCriteria);
 
-			// Assert:
-			expect(result).toBe(expectedResult);
-		});
+				// Assert:
+				expect(result).toBe(expected.result);
+			});
+		};
+
+		const createSearchURLCases = [
+			{
+				description: 'returns the search URL with the limit, the offset and the filters',
+				config: {
+					searchCriteria: {
+						pageNumber: 3,
+						pageSize: 100,
+						filter: {
+							address: 'foo',
+							direction: 'incoming'
+						}
+					}
+				},
+				expected: { result: `${baseURL}?limit=100&offset=200&address=foo&direction=incoming` }
+			},
+			{
+				description: 'returns the search URL without the filters that have no value',
+				config: {
+					searchCriteria: {
+						pageNumber: 3,
+						pageSize: 100,
+						filter: {
+							address: 'foo',
+							from: undefined,
+							to: null,
+							mosaic: '',
+							isLatest: false
+						}
+					}
+				},
+				expected: { result: `${baseURL}?limit=100&offset=200&address=foo&isLatest=false` }
+			}
+		];
+
+		runTestCases(runCreateSearchURLTest, createSearchURLCases);
 	});
 
 	describe('createCursorURL', () => {

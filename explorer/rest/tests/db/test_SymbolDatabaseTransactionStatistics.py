@@ -630,3 +630,257 @@ class SymbolDatabaseTransactionStatisticsCacheTest(TestCase):
 
 				self.assertEqual((10, 10, 10, 1.0), database.get_transaction_statistics(cache))
 				self.assertEqual(1, cache.load_count)
+
+
+def _create_checkpoint_summary_blocks():
+	"""Seeds seven blocks spread across both summary windows."""
+
+	start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+	return [
+		_create_statistics_block(height, start + timedelta(days=days, hours=height), height, height * 10)
+		for height, days in enumerate((0, 7, 10, 12, 36, 40, 40), start=1)
+	]
+
+
+class SymbolDatabaseTransactionStatisticsCheckpointTest(TestCase):
+	def test_statistics_window_bounds_ignore_unpublished_blocks(self):
+		"""An earlier timestamp above the published head cannot set either window's lower bound."""
+
+		# Arrange:
+		head_timestamp = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+		blocks = [
+			_create_statistics_block(1, head_timestamp - timedelta(hours=2), 1, 10),
+			_create_statistics_block(2, head_timestamp - timedelta(hours=1), 2, 20),
+			_create_statistics_block(3, head_timestamp, 3, 30),
+			_create_statistics_block(4, head_timestamp - timedelta(hours=3), 99, 999)
+		]
+		sync_state = create_symbol_sync_state(last_synced_height=3, finalized_height=2)
+		with symbol_test_database(sync_state, blocks) as (db_config, _):
+			with SymbolDatabase(db_config) as database:
+				# Act:
+				result = database.get_transaction_statistics(checkpoint_interval=2)
+
+		# Assert:
+		self.assertEqual((60, 60, 60, 2.0), result)
+
+	def test_statistics_with_checkpoint_match_full_aggregation(self):
+		"""A finalized prefix and the live tail produce the complete summary."""
+
+		# Arrange:
+		blocks = _create_checkpoint_summary_blocks()
+		sync_state = create_symbol_sync_state(last_synced_height=7, finalized_height=5)
+		checkpoint_cache = CountingStatisticsCache()
+		with symbol_test_database(sync_state, blocks) as (db_config, _):
+			with SymbolDatabase(db_config) as database:
+				expected = database.get_transaction_statistics(cache=None, checkpoint_cache=None, checkpoint_interval=10**9)
+
+				# Act:
+				result = database.get_transaction_statistics(checkpoint_cache=checkpoint_cache, checkpoint_interval=2)
+
+		# Assert:
+		self.assertEqual(expected, result)
+
+	def test_statistics_reuse_cached_prefix_for_same_checkpoint(self):
+		"""An unchanged checkpoint hash reuses its previously loaded prefix."""
+
+		self._assert_can_read_updated_statistics(finalized_height=5, updated_height=1, should_replace_checkpoint=False, expected_total=280)
+
+	def test_statistics_reload_prefix_when_checkpoint_block_hash_changes(self):
+		"""Replacing the checkpoint hash reloads its prefix at the same height."""
+
+		self._assert_can_read_updated_statistics(finalized_height=5, updated_height=1, should_replace_checkpoint=True, expected_total=380)
+
+	def test_statistics_checkpoint_never_exceeds_finalized_height(self):
+		"""A partial finalized interval leaves block three in the live tail."""
+
+		self._assert_can_read_updated_statistics(finalized_height=3, updated_height=3, should_replace_checkpoint=False, expected_total=380)
+
+	def _assert_can_read_updated_statistics(self, finalized_height, updated_height, should_replace_checkpoint, expected_total):
+		# Arrange:
+		blocks = _create_checkpoint_summary_blocks()
+		sync_state = create_symbol_sync_state(last_synced_height=7, finalized_height=finalized_height)
+		checkpoint_cache = CountingStatisticsCache()
+		with symbol_test_database(sync_state, blocks) as (db_config, writer):
+			with SymbolDatabase(db_config) as database:
+				database.get_transaction_statistics(checkpoint_cache=checkpoint_cache, checkpoint_interval=2)
+				with writer.connection.cursor() as cursor:
+					cursor.execute(
+						'UPDATE symbol_blocks SET total_transactions_count = total_transactions_count + %s WHERE height = %s',
+						(100, updated_height))
+					if should_replace_checkpoint:
+						cursor.execute('UPDATE symbol_blocks SET hash = %s WHERE height = %s', (bytes([99]) * 32, 4))
+
+				writer.connection.commit()
+
+				# Act:
+				result = database.get_transaction_statistics(checkpoint_cache=checkpoint_cache, checkpoint_interval=2)
+
+		# Assert:
+		self.assertEqual(expected_total, result.total)
+
+	def test_statistics_without_finalized_height_read_all_blocks_live(self):
+		"""Without a finalized height, the complete result comes from live rows."""
+
+		# Arrange:
+		blocks = _create_checkpoint_summary_blocks()
+		sync_state = create_symbol_sync_state(last_synced_height=7, finalized_height=None)
+		checkpoint_cache = CountingStatisticsCache()
+		with symbol_test_database(sync_state, blocks) as (db_config, _):
+			with SymbolDatabase(db_config) as database:
+				expected = database.get_transaction_statistics(checkpoint_interval=10**9)
+
+				# Act:
+				result = database.get_transaction_statistics(checkpoint_cache=checkpoint_cache, checkpoint_interval=2)
+
+		# Assert:
+		self.assertEqual(expected, result)
+		self.assertEqual(0, checkpoint_cache.load_count)
+
+	def test_statistics_reject_missing_checkpoint_block(self):
+		"""A present head does not hide a missing finalized checkpoint block."""
+
+		# Arrange:
+		blocks = [block for block in _create_checkpoint_summary_blocks() if block['height'] != 4]
+		sync_state = create_symbol_sync_state(last_synced_height=7, finalized_height=5)
+		with symbol_test_database(sync_state, blocks) as (db_config, _):
+			with SymbolDatabase(db_config) as database:
+				# Act + Assert:
+				with self.assertRaisesRegex(SymbolDataUnavailable, '^Symbol transaction statistics are unavailable$'):
+					database.get_transaction_statistics(checkpoint_interval=2)
+
+
+def _create_checkpoint_day_range_blocks():
+	"""Seeds two blocks per day for five days, with height six on day three."""
+
+	start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+	return [
+		_create_statistics_block(index + 1, start + timedelta(days=index // 2, hours=index % 2), index + 1, (index + 1) * 10)
+		for index in range(10)
+	]
+
+
+class SymbolDatabaseTransactionRangeCheckpointTest(TestCase):
+	def test_day_range_with_checkpoint_matches_full_aggregation(self):
+		"""The entire checkpoint day stays in a single bucket in the live result."""
+
+		self._assert_can_read_checkpoint_range((date(2026, 1, 1), date(2026, 1, 5), 'DAY'), 1)
+
+	def test_month_range_with_checkpoint_matches_full_aggregation(self):
+		"""The entire checkpoint month stays in a single bucket in the live result."""
+
+		# Arrange:
+		blocks = [
+			_create_statistics_block(height, datetime(2026, month, day, tzinfo=timezone.utc), height, height * 10)
+			for height, (month, day) in enumerate(((1, 1), (1, 11), (2, 1), (2, 11), (3, 1), (3, 11)), start=1)
+		]
+		sync_state = create_symbol_sync_state(last_synced_height=6, finalized_height=5)
+		query = (date(2026, 1, 1), date(2026, 3, 31), 'MONTH')
+		with symbol_test_database(sync_state, blocks) as (db_config, _):
+			with SymbolDatabase(db_config) as database:
+				expected = database.get_transaction_statistics_range(*query, checkpoint_interval=10**9)
+
+				# Act:
+				result = database.get_transaction_statistics_range(*query, checkpoint_interval=2)
+
+		# Assert:
+		self.assertEqual(expected, result)
+
+	def test_range_reuses_cached_closed_part_and_reads_open_part_live(self):
+		"""Closed days come from the cache while later days reflect live changes."""
+
+		# Arrange:
+		blocks = _create_checkpoint_day_range_blocks()
+		sync_state = create_symbol_sync_state(last_synced_height=10, finalized_height=7)
+		query = (date(2026, 1, 1), date(2026, 1, 5), 'DAY')
+		cache = CountingStatisticsCache()
+		with symbol_test_database(sync_state, blocks) as (db_config, writer):
+			with SymbolDatabase(db_config) as database:
+				database.get_transaction_statistics_range(*query, cache=cache, checkpoint_interval=3)
+				with writer.connection.cursor() as cursor:
+					cursor.execute('UPDATE symbol_blocks SET transactions_count = transactions_count + %s WHERE height IN (%s, %s)', (100, 1, 6))
+				writer.connection.commit()
+
+				# Act:
+				result = database.get_transaction_statistics_range(*query, cache=cache, checkpoint_interval=3)
+
+		# Assert:
+		self.assertEqual([('2026-01-01', 3), ('2026-01-02', 7), ('2026-01-03', 111), ('2026-01-04', 15), ('2026-01-05', 19)], result)
+
+	def test_range_entirely_before_cutoff_is_closed_only(self):
+		"""A range ending before the cutoff loads exactly one closed part."""
+
+		self._assert_can_read_checkpoint_range((date(2026, 1, 1), date(2026, 1, 1), 'DAY'), 1)
+
+	def test_range_starting_after_cutoff_is_open_only(self):
+		"""A range starting after the cutoff is read without loading the cache."""
+
+		self._assert_can_read_checkpoint_range((date(2026, 1, 4), date(2026, 1, 5), 'DAY'), 0)
+
+	def _assert_can_read_checkpoint_range(self, query, expected_load_count):
+		# Arrange:
+		blocks = _create_checkpoint_day_range_blocks()
+		sync_state = create_symbol_sync_state(last_synced_height=10, finalized_height=7)
+		cache = CountingStatisticsCache()
+		with symbol_test_database(sync_state, blocks) as (db_config, _):
+			with SymbolDatabase(db_config) as database:
+				expected = database.get_transaction_statistics_range(*query, checkpoint_interval=10**9)
+
+				# Act:
+				result = database.get_transaction_statistics_range(*query, cache=cache, checkpoint_interval=3)
+
+		# Assert:
+		self.assertEqual(expected, result)
+		self.assertEqual(expected_load_count, cache.load_count)
+
+	def test_range_closed_part_respects_checkpoint_hash(self):
+		"""Replacing the checkpoint hash reloads closed buckets at the same height."""
+
+		# Arrange:
+		blocks = _create_checkpoint_day_range_blocks()
+		sync_state = create_symbol_sync_state(last_synced_height=10, finalized_height=7)
+		query = (date(2026, 1, 1), date(2026, 1, 1), 'DAY')
+		cache = CountingStatisticsCache()
+		with symbol_test_database(sync_state, blocks) as (db_config, writer):
+			with SymbolDatabase(db_config) as database:
+				database.get_transaction_statistics_range(*query, cache=cache, checkpoint_interval=3)
+				with writer.connection.cursor() as cursor:
+					cursor.execute('UPDATE symbol_blocks SET transactions_count = transactions_count + %s WHERE height = %s', (100, 1))
+					cursor.execute('UPDATE symbol_blocks SET hash = %s WHERE height = %s', (bytes([99]) * 32, 6))
+				writer.connection.commit()
+
+				# Act:
+				result = database.get_transaction_statistics_range(*query, cache=cache, checkpoint_interval=3)
+
+		# Assert:
+		self.assertEqual([('2026-01-01', 103)], result)
+
+	def test_range_end_date_9999_12_31_matches_head_date(self):
+		"""A far future end date includes the same rows as the published day."""
+
+		# Arrange:
+		blocks = _create_checkpoint_day_range_blocks()
+		sync_state = create_symbol_sync_state(last_synced_height=9, finalized_height=7)
+		with symbol_test_database(sync_state, blocks) as (db_config, _):
+			with SymbolDatabase(db_config) as database:
+				start_date = date(2026, 1, 1)
+				expected = database.get_transaction_statistics_range(start_date, date(2026, 1, 5), 'DAY', checkpoint_interval=3)
+
+				# Act:
+				result = database.get_transaction_statistics_range(start_date, date(9999, 12, 31), 'DAY', checkpoint_interval=3)
+
+		# Assert:
+		self.assertEqual(expected, result)
+
+	def test_range_starting_after_head_date_is_empty(self):
+		"""A later range stays empty even if an unpublished block falls within it."""
+
+		# Arrange:
+		blocks = _create_checkpoint_day_range_blocks()
+		sync_state = create_symbol_sync_state(last_synced_height=8, finalized_height=7)
+		with symbol_test_database(sync_state, blocks) as (db_config, _):
+			with SymbolDatabase(db_config) as database:
+				# Act:
+				result = database.get_transaction_statistics_range(date(2026, 1, 5), date(2026, 1, 6), 'DAY', checkpoint_interval=3)
+
+		# Assert:
+		self.assertEqual([], result)
