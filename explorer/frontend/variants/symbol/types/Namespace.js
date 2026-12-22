@@ -1,5 +1,5 @@
 /**
- * @typedef {object} NamespaceInfo
+ * @typedef {object} NamespaceListItem
  * @property {string} name - The full namespace name.
  * @property {string} id - The namespace id.
  * @property {string} creator - The namespace owner address.
@@ -18,7 +18,7 @@
  */
 
 /**
- * @typedef {NamespaceInfo & {subNamespaces: string[], namespaceMosaics: NamespaceMosaicGroup[]}} NamespaceDetail
+ * @typedef {NamespaceListItem & {subNamespaces: string[], namespaceMosaics: NamespaceMosaicGroup[]}} NamespaceInfo
  * @property {string[]} subNamespaces - The full names of descendant namespaces.
  * @property {NamespaceMosaicGroup[]} namespaceMosaics - The mosaics grouped by their linked namespace.
  */

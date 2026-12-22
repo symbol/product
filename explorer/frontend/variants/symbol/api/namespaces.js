@@ -8,12 +8,12 @@ import {
 	makeRequest
 } from '@/app/utils/server';
 
-/** @typedef {import('../types/Namespace').NamespaceDetail} NamespaceDetail */
 /** @typedef {import('../types/Namespace').NamespaceInfo} NamespaceInfo */
+/** @typedef {import('../types/Namespace').NamespaceListItem} NamespaceListItem */
 
 /**
  * @typedef {object} Page
- * @property {NamespaceInfo[]} data - The namespace list items.
+ * @property {NamespaceListItem[]} data - The namespace list items.
  * @property {number} pageNumber - The page number.
  */
 
@@ -27,26 +27,26 @@ export const fetchNamespacePage = async searchParams => {
 	const url = createSearchURL(createApiUrl('namespaces'), searchCriteria);
 	const namespaces = await makeRequest(url);
 
-	return createPage(namespaces, searchCriteria.pageNumber, namespaceInfoFromDTO);
+	return createPage(namespaces, searchCriteria.pageNumber, namespaceListItemFromDTO);
 };
 
 /**
- * Fetches Symbol namespace detail from Explorer REST.
+ * Fetches Symbol namespace info from Explorer REST.
  * @param {string} id - The namespace ID or name.
- * @returns {Promise<NamespaceDetail|null>} The namespace detail.
+ * @returns {Promise<NamespaceInfo|null>} The namespace info.
  */
 export const fetchNamespaceInfo = createTryFetchInfoFunction(async id => {
 	const namespace = await makeRequest(createApiUrl(`namespace/${id}`));
 
-	return namespaceDetailFromDTO(namespace);
+	return namespaceInfoFromDTO(namespace);
 });
 
 /**
- * Maps the namespace info from the DTO.
+ * Maps the namespace list item from the DTO.
  * @param {object} data - Raw data from the response.
- * @returns {NamespaceInfo} The mapped namespace info.
+ * @returns {NamespaceListItem} The mapped namespace list item.
  */
-const namespaceInfoFromDTO = data => ({
+const namespaceListItemFromDTO = data => ({
 	name: data.namespaceName,
 	id: data.id,
 	creator: data.owner,
@@ -58,12 +58,12 @@ const namespaceInfoFromDTO = data => ({
 });
 
 /**
- * Maps the namespace detail from the DTO.
+ * Maps the namespace info from the DTO.
  * @param {object} data - Raw data from the response.
- * @returns {NamespaceDetail} The mapped namespace detail.
+ * @returns {NamespaceInfo} The mapped namespace info.
  */
-const namespaceDetailFromDTO = data => ({
-	...namespaceInfoFromDTO(data),
+const namespaceInfoFromDTO = data => ({
+	...namespaceListItemFromDTO(data),
 	// The shared page renders sub-namespace names as text.
 	subNamespaces: data.subNamespaces.map(subNamespace => subNamespace.namespaceName),
 	namespaceMosaics: data.namespaceMosaics.map(group => ({
