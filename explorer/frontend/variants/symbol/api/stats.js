@@ -1,17 +1,30 @@
-// Symbol variant — stats API. Block and transaction statistics come from Explorer REST.
-import { stubAccountStats, stubMarketData, stubNodes } from './fixtures';
+// Symbol account, block, node and transaction statistics come from Explorer REST.
+import { stubMarketData } from './fixtures';
 import { stubValue } from './stub';
 import { TRANSACTION_CHART_TYPE } from '@/app/constants';
-import { formatTransactionsPerBlock, transactionChartFilterToType } from '@/app/utils/common';
+import { formatTransactionsPerBlock, transactionChartFilterToType, truncateDecimals } from '@/app/utils/common';
 import { createApiUrl, createCursorURL, createSearchCriteria, makeRequest } from '@/app/utils/server';
 
 /** @typedef {import('../types/Stats').BlockStatistics} BlockStatistics */
+/** @typedef {import('../types/Stats').NodeStatistics} NodeStatistics */
 /** @typedef {import('../types/Stats').TransactionChart} TransactionChart */
 /** @typedef {import('../types/Stats').TransactionStatistics} TransactionStatistics */
 
 const TRANSACTION_CHART_BLOCK_COUNT = 240;
 
-export const fetchAccountStats = stubValue(stubAccountStats);
+export const fetchAccountStats = async () => {
+	const stats = await makeRequest(createApiUrl('account/statistics'));
+
+	return {
+		total: stats.total,
+		harvesting: stats.harvestedAccounts,
+		eligibleForHarvesting: stats.eligibleHarvestAccounts,
+		top10AccountsImportance: truncateDecimals(stats.top10AccountsImportance, 2),
+		harvestingAccountsPercentage: stats.harvestingAccountsPercentage,
+		importanceBreakdown: stats.importanceBreakdown,
+		harvestingAccountsChart: stats.harvestingAccountsChart
+	};
+};
 
 /**
  * Fetches the transaction chart.
@@ -64,7 +77,16 @@ export const fetchBlockStats = async () => {
 	return blockStatisticsFromDTO(blockStatisticsDTO);
 };
 
-export const fetchNodeStats = () => Promise.resolve({ total: stubNodes.length, supernodes: 2 });
+/**
+ * Fetches the node statistics.
+ * @returns {Promise<NodeStatistics>} The node statistics.
+ */
+export const fetchNodeStats = async () => {
+	const nodeStatisticsDTO = await makeRequest(createApiUrl('node/statistics'));
+
+	return nodeStatisticsFromDTO(nodeStatisticsDTO);
+};
+
 export const fetchMarketData = stubValue(stubMarketData);
 export const fetchPriceByDate = () => Promise.resolve(0.031);
 
@@ -100,4 +122,14 @@ const transactionStatisticsFromDTO = data => ({
 	total: data.total,
 	last30Days: data.last30Days,
 	last24Hours: data.last24Hours
+});
+
+/**
+ * Maps the node statistics from the DTO.
+ * @param {object} data - Raw data from the response.
+ * @returns {NodeStatistics} The mapped node statistics.
+ */
+const nodeStatisticsFromDTO = data => ({
+	total: data.total,
+	supernodes: null
 });

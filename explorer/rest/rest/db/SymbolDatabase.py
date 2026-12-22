@@ -2,15 +2,18 @@
 import re
 from collections import namedtuple
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from enum import Enum
 
 from common.symbol.NativeMosaic import normalize_mosaic_id
+from symbolchain.sc import AccountRestrictionFlags
 from symbolchain.symbol.IdGenerator import is_mosaic_alias
 from symbolchain.symbol.Network import Address
 from zenlog import log
 
+from rest.model.common import TRANSACTION_STATISTICS_CHECKPOINT_INTERVAL
 from rest.model.symbol.Block import BLOCK_STATISTICS_WINDOW, SymbolBlockView
+from rest.model.symbol.format import MOSAIC_ID_PATTERN
 from rest.model.symbol.Mosaic import SymbolMosaicView
 from rest.model.symbol.MosaicRestriction import MosaicRestrictionEntryType
 from rest.model.symbol.Namespace import SymbolNamespaceView
@@ -114,7 +117,9 @@ SYNC_STATE_COLUMNS = [
 	'updated_at'
 ]
 TRANSACTION_STATISTICS_WINDOW = 240
-TransactionStatisticsHead = namedtuple('TransactionStatisticsHead', ['height', 'timestamp', 'block_hash', 'published_hash', 'updated_at'])
+TransactionStatisticsHead = namedtuple(
+	'TransactionStatisticsHead', ['height', 'timestamp', 'block_hash', 'published_hash', 'updated_at', 'finalized_height'])
+TransactionStatisticsCheckpoint = namedtuple('TransactionStatisticsCheckpoint', ['height', 'block_hash', 'timestamp'])
 MetadataQuery = namedtuple('MetadataQuery', ['kind', 'target', 'metadata_type', 'limit', 'offset'])
 METADATA_PARENT_QUERIES = {
 	'account': ('symbol_accounts', 'address', 'last_seen_height'),
@@ -176,7 +181,8 @@ AccountRecord = namedtuple(
 	'AccountRecord',
 	['address', 'public_key', 'account_type', 'address_height', 'importance_percentage', 'linked_public_key',
 		'node_public_key', 'vrf_public_key', 'voting_public_keys', 'activity_buckets', 'finalized_epoch', 'alias_names',
-		'mosaics', 'multisig'], defaults=(None,))
+		'mosaics', 'multisig', 'restriction'], defaults=(None, None))
+AccountRestrictionRecord = namedtuple('AccountRestrictionRecord', ['rules', 'mosaic_alias_names'])
 AccountListQuery = namedtuple(
 	'AccountListQuery', ['sort_field', 'mosaic_id', 'limit', 'offset', 'is_harvesting'], defaults=(False,))
 AccountListRecord = namedtuple(
@@ -195,10 +201,41 @@ AccountListEnrichment = namedtuple(
 AccountStatisticsRecord = namedtuple(
 	'AccountStatisticsRecord',
 	['total', 'harvesting', 'eligible_for_harvesting', 'harvesting_eligible', 'total_importance', 'top_accounts'])
+AccountSnapshotStatisticsRecord = namedtuple(
+	'AccountSnapshotStatisticsRecord', ['total', 'eligible_for_harvesting', 'total_importance', 'top_accounts'])
 
 
 def _address(value):
 	return str(Address(bytes(value)))
+
+
+def _restriction_mosaic_ids(rules):
+	if not isinstance(rules, list):
+		return set()
+
+	mosaic_ids = set()
+	for rule in rules:
+		if not isinstance(rule, dict):
+			continue
+
+		flags = rule.get('restrictionFlags')
+		if isinstance(flags, bool) or not isinstance(flags, int):
+			continue
+
+		if flags & ~AccountRestrictionFlags.BLOCK.value != AccountRestrictionFlags.MOSAIC_ID.value:
+			continue
+
+		values = rule.get('values')
+		if not isinstance(values, list):
+			continue
+
+		for value in values:
+			if isinstance(value, str):
+				mosaic_id = value.upper()
+				if MOSAIC_ID_PATTERN.fullmatch(mosaic_id):
+					mosaic_ids.add(mosaic_id)
+
+	return mosaic_ids
 
 
 def _is_generic_page_range_unavailable(sync_state):
@@ -405,55 +442,83 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 
 				return self._create_transaction_view_records(cursor, transaction_rows, sync_state)
 
-	def get_transaction_statistics(self, cache=None):
+	def get_transaction_statistics(self, cache=None, checkpoint_cache=None, checkpoint_interval=TRANSACTION_STATISTICS_CHECKPOINT_INTERVAL):
 		"""Gets statistics, validating publication before cache lookup in the aggregation snapshot."""
 
 		with self._read_snapshot() as cursor:
 			head = self._fetch_transaction_statistics_head(cursor)
 			if cache is None:
-				return self._fetch_transaction_statistics(cursor, head)
+				return self._fetch_transaction_statistics(cursor, head, checkpoint_cache, checkpoint_interval)
 
 			# The key and loader share this snapshot: a concurrent publication cannot label old totals with a new head.
-			return cache.get_or_load(head, lambda: self._fetch_transaction_statistics(cursor, head))
+			return cache.get_or_load(head, lambda: self._fetch_transaction_statistics(cursor, head, checkpoint_cache, checkpoint_interval))
 
-	@staticmethod
-	def _fetch_transaction_statistics(cursor, head):
+	def _fetch_transaction_statistics(self, cursor, head, checkpoint_cache, checkpoint_interval):
 		"""Aggregates totals and the latest block average independently within the published bounds."""
 
+		checkpoint = self._fetch_transaction_statistics_checkpoint(cursor, head, checkpoint_interval)
+		prefix_height = 0
+		prefix_total = 0
+		if checkpoint is not None:
+			prefix_height = checkpoint.height
+			if checkpoint_cache is None:
+				prefix_total = self._fetch_transaction_total_through(cursor, prefix_height)
+			else:
+				prefix_total = checkpoint_cache.get_or_load(
+					('total', prefix_height, checkpoint.block_hash), lambda: self._fetch_transaction_total_through(cursor, prefix_height))
+
+		# Block timestamps increase with height, so the first block by timestamp bounds each height range.
+		# The timestamp predicates still define each window.
 		cursor.execute(
 			'''
-			WITH bounded_blocks AS NOT MATERIALIZED (
-				SELECT blocks.height, blocks.timestamp AS block_timestamp,
-					blocks.transactions_count, blocks.total_transactions_count
-				FROM symbol_blocks AS blocks
-				WHERE blocks.height <= %s
-			), totals AS (
-				SELECT
-					COALESCE(SUM(total_transactions_count), 0)::bigint AS total,
-					COALESCE(SUM(total_transactions_count) FILTER (
-						WHERE block_timestamp > %s::timestamp - %s
-							AND block_timestamp <= %s), 0)::bigint AS last30_day,
-					COALESCE(SUM(total_transactions_count) FILTER (
-						WHERE block_timestamp > %s::timestamp - %s
-							AND block_timestamp <= %s), 0)::bigint AS last24_hours
-				FROM bounded_blocks
-			), avg_latest AS (
-				SELECT COALESCE(AVG(transactions_count)::double precision, 0.0) AS average_per_block
-				FROM (
-					SELECT transactions_count
-					FROM bounded_blocks
-					ORDER BY height DESC
-					LIMIT %s
-				) AS latest_blocks
-			)
-			SELECT totals.total, totals.last30_day, totals.last24_hours, avg_latest.average_per_block
-			FROM totals, avg_latest
+			SELECT
+				(SELECT COALESCE(SUM(total_transactions_count), 0)::bigint
+					FROM symbol_blocks WHERE height > %(prefix_height)s AND height <= %(height)s) AS tail_total,
+				(SELECT COALESCE(SUM(total_transactions_count), 0)::bigint
+					FROM symbol_blocks
+					WHERE height >= (
+							SELECT height FROM symbol_blocks
+							WHERE timestamp > %(timestamp)s::timestamp - %(days30)s
+								AND height <= %(height)s
+							ORDER BY timestamp LIMIT 1)
+						AND height <= %(height)s
+						AND timestamp > %(timestamp)s::timestamp - %(days30)s
+						AND timestamp <= %(timestamp)s) AS last30_day,
+				(SELECT COALESCE(SUM(total_transactions_count), 0)::bigint
+					FROM symbol_blocks
+					WHERE height >= (
+							SELECT height FROM symbol_blocks
+							WHERE timestamp > %(timestamp)s::timestamp - %(hours24)s
+								AND height <= %(height)s
+							ORDER BY timestamp LIMIT 1)
+						AND height <= %(height)s
+						AND timestamp > %(timestamp)s::timestamp - %(hours24)s
+						AND timestamp <= %(timestamp)s) AS last24_hours,
+				(SELECT COALESCE(AVG(transactions_count)::double precision, 0.0)
+					FROM (SELECT transactions_count FROM symbol_blocks WHERE height <= %(height)s
+						ORDER BY height DESC LIMIT %(window)s) AS latest_blocks) AS average_per_block
 			''',
-			(head.height, head.timestamp, timedelta(days=30), head.timestamp,
-				head.timestamp, timedelta(hours=24), head.timestamp, TRANSACTION_STATISTICS_WINDOW))
-		return TransactionStatisticsRecord(*cursor.fetchone())
+			{
+				'prefix_height': prefix_height,
+				'height': head.height,
+				'timestamp': head.timestamp,
+				'days30': timedelta(days=30),
+				'hours24': timedelta(hours=24),
+				'window': TRANSACTION_STATISTICS_WINDOW
+			})
+		tail_total, last30_day, last24_hours, average_per_block = cursor.fetchone()
+		return TransactionStatisticsRecord(prefix_total + tail_total, last30_day, last24_hours, average_per_block)
 
-	def get_transaction_statistics_range(self, start_date, end_date, period_type):
+	@staticmethod
+	def _fetch_transaction_total_through(cursor, height):
+		"""Sums transaction counts including embedded transactions through the given height."""
+
+		cursor.execute('SELECT COALESCE(SUM(total_transactions_count), 0)::bigint FROM symbol_blocks WHERE height <= %s', (height,))
+		return cursor.fetchone()[0]
+
+	# Keep the snapshot, checkpoint and bucket boundaries explicit while loading both parts.
+	def get_transaction_statistics_range(  # pylint: disable=too-many-locals
+		self, start_date, end_date, period_type, cache=None, checkpoint_interval=TRANSACTION_STATISTICS_CHECKPOINT_INTERVAL):
 		"""Aggregates existing blocks in the requested period and published snapshot."""
 
 		if period_type not in ('DAY', 'MONTH'):
@@ -462,20 +527,73 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 		period_format = 'YYYY-MM-DD' if period_type == 'DAY' else 'YYYY-MM'
 		with self._read_snapshot() as cursor:
 			head = self._fetch_transaction_statistics_head(cursor)
-			cursor.execute(
-				"""
-				SELECT to_char(date_trunc(%s, blocks.timestamp), %s),
-					SUM(blocks.transactions_count)::bigint
-				FROM symbol_blocks AS blocks
-				WHERE blocks.height <= %s
-					AND blocks.timestamp >= %s::date
-					AND blocks.timestamp < %s::date + INTERVAL '1 day'
-					AND blocks.timestamp <= %s
-				GROUP BY 1
-				ORDER BY 1
-				""",
-				(period_type, period_format, head.height, start_date, end_date, head.timestamp))
-			return [TransactionRangeRecord(*row) for row in cursor.fetchall()]
+			checkpoint = self._fetch_transaction_statistics_checkpoint(cursor, head, checkpoint_interval)
+			range_start = datetime.combine(start_date, time.min)
+			effective_end_date = min(end_date, head.timestamp.date())
+			range_end = datetime.combine(effective_end_date + timedelta(days=1), time.min)
+			if range_start >= range_end:
+				return []
+
+			cutoff = None
+			if checkpoint is not None:
+				bucket_date = checkpoint.timestamp.date()
+				if period_type == 'MONTH':
+					bucket_date = bucket_date.replace(day=1)
+
+				cutoff = max(range_start, min(datetime.combine(bucket_date, time.min), range_end))
+
+			closed_rows = []
+			if cutoff is not None and cutoff > range_start:
+				def load_closed_rows():
+					return self._fetch_transaction_range_rows(
+						cursor, period_type, period_format, range_start, cutoff, checkpoint.height, checkpoint.timestamp)
+
+				if cache is None:
+					closed_rows = load_closed_rows()
+				else:
+					closed_rows = cache.get_or_load(
+						('range', period_type, range_start, cutoff, checkpoint.height, checkpoint.block_hash), load_closed_rows)
+
+			open_rows = []
+			open_start = cutoff or range_start
+			if open_start < range_end:
+				open_rows = self._fetch_transaction_range_rows(
+					cursor, period_type, period_format, open_start, range_end, head.height, head.timestamp)
+
+			return closed_rows + open_rows
+
+	# The bucket format, requested range and publication bounds are separate inputs to the query.
+	@staticmethod
+	def _fetch_transaction_range_rows(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+		cursor, period_type, period_format, from_timestamp, to_timestamp, max_height, max_timestamp):
+		"""Groups top-level transaction counts by UTC day or month within the published bounds."""
+
+		cursor.execute(
+			'''
+			SELECT to_char(date_trunc(%(period_type)s, timestamp), %(period_format)s),
+				SUM(transactions_count)::bigint
+			FROM symbol_blocks
+			WHERE height >= COALESCE((
+					SELECT height FROM symbol_blocks
+					WHERE timestamp >= %(from_timestamp)s
+						AND height <= %(max_height)s
+					ORDER BY timestamp LIMIT 1), %(max_height)s + 1)
+				AND height <= %(max_height)s
+				AND timestamp >= %(from_timestamp)s
+				AND timestamp < %(to_timestamp)s
+				AND timestamp <= %(max_timestamp)s
+			GROUP BY 1
+			ORDER BY 1
+			''',
+			{
+				'period_type': period_type,
+				'period_format': period_format,
+				'from_timestamp': from_timestamp,
+				'to_timestamp': to_timestamp,
+				'max_height': max_height,
+				'max_timestamp': max_timestamp
+			})
+		return [TransactionRangeRecord(*row) for row in cursor.fetchall()]
 
 	@contextmanager
 	def _read_snapshot(self):
@@ -570,7 +688,26 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 		return TransactionStatisticsHead(
 			last_synced_height, result[0], bytes(result[1]),
 			bytes(sync_state['last_synced_block_hash']) if sync_state['last_synced_block_hash'] is not None else None,
-			sync_state['updated_at'])
+			sync_state['updated_at'], sync_state['finalized_height'])
+
+	@staticmethod
+	def _fetch_transaction_statistics_checkpoint(cursor, head, interval):
+		"""Returns the latest finalized checkpoint within the published head, or None before the first checkpoint."""
+
+		if head.finalized_height is None:
+			return None
+
+		checkpoint_height = (min(head.finalized_height, head.height) // interval) * interval
+		if checkpoint_height < 1:
+			return None
+
+		cursor.execute('SELECT hash, timestamp FROM symbol_blocks WHERE height = %s', (checkpoint_height,))
+		row = cursor.fetchone()
+		if row is None:
+			raise SymbolDataUnavailable('Symbol transaction statistics are unavailable')
+
+		block_hash, timestamp = row
+		return TransactionStatisticsCheckpoint(checkpoint_height, bytes(block_hash), timestamp)
 
 	def try_get_account(self, address=None, public_key=None):
 		"""Gets one current-state Symbol account and its detail relations."""
@@ -629,7 +766,8 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 				return [AccountHarvestRecord(*row) for row in cursor.fetchall()]
 
 	# Named snapshot and enrichment values keep transaction ownership explicit in one method.
-	def get_account_list(self, query, max_age_seconds, harvesting_active_window_days):  # pylint: disable=too-many-locals
+	def get_account_list(  # pylint: disable=too-many-locals
+		self, query, max_age_seconds, harvesting_active_window_days, verification_cache=None):
 		"""Gets a snapshot-backed Symbol account list and current display relations."""
 
 		if self.native_mosaic_info is None:
@@ -646,12 +784,12 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 				now = now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc)
 				run_id = self._assert_account_refresh_readable(refresh_state, max_age_seconds, now)
 				scope = self._account_list_scope(query)
-				# Validate the whole required scope even when the requested page is empty.
+				# Verify the whole required scope on a cache miss, even when the requested page is empty.
 				if scope is not None:
-					self._assert_account_list_ranks(cursor, run_id, scope)
+					self._verify_once(verification_cache, (run_id, scope), lambda: self._assert_account_list_ranks(cursor, run_id, scope))
 
 				if query.sort_field == AccountSortField.HEIGHT:
-					self._assert_account_list_height_population(cursor, run_id)
+					self._verify_once(verification_cache, (run_id, 'HEIGHT'), lambda: self._assert_account_list_height_population(cursor, run_id))
 
 				page_members = self._fetch_account_list_page(
 					cursor, run_id, query, AccountListPageContext(
@@ -671,7 +809,7 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 					query.mosaic_id or self.native_mosaic_info.id, page_addresses, account_rows, mosaic_rows,
 					AccountListEnrichment((namespaces, mosaic_aliases), harvesting_by_address, multisig_rows))
 
-	def get_account_statistics(self, max_age_seconds, harvesting_active_window_days, harvesting_balance_range):
+	def get_account_statistics(self, max_age_seconds, harvesting_active_window_days, harvesting_balance_range, cache=None):
 		"""Gets account statistics from one successful refresh run and read snapshot."""
 
 		with self.connection() as connection:
@@ -687,50 +825,82 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 				cutoff = now - timedelta(days=harvesting_active_window_days)
 				cutoff = cutoff.replace(tzinfo=None)
 
-				cursor.execute(
-					'''WITH snapshot AS (
-						SELECT address, address_text, importance_percentage
-						FROM symbol_account_refresh_accounts
-						WHERE refresh_run_id = %s
-					), active_beneficiaries AS MATERIALIZED (
-						SELECT DISTINCT beneficiary_address
-						FROM symbol_blocks
-						WHERE timestamp >= %s
-							AND height <= %s
-					), classified AS (
-						SELECT snapshot.address, snapshot.importance_percentage,
-							active.beneficiary_address IS NOT NULL AS is_active,
-							COALESCE(harvesting_mosaics.amount, 0) >= %s
-								AND COALESCE(harvesting_mosaics.amount, 0) <= %s AS is_eligible
-						FROM snapshot
-						LEFT JOIN active_beneficiaries AS active
-							ON active.beneficiary_address = snapshot.address
-						LEFT JOIN symbol_account_refresh_mosaics AS harvesting_mosaics
-							ON harvesting_mosaics.refresh_run_id = %s
-							AND harvesting_mosaics.address = snapshot.address
-							AND harvesting_mosaics.mosaic_id = %s
-					), statistics AS (
-					SELECT COUNT(*) AS total,
-						COUNT(*) FILTER (WHERE is_active) AS harvesting,
-						COUNT(*) FILTER (WHERE is_eligible) AS eligible_for_harvesting,
-						COUNT(*) FILTER (WHERE is_active AND is_eligible) AS harvesting_eligible,
-						COALESCE(SUM(importance_percentage), 0) AS total_importance
-					FROM classified
-					)
-					SELECT statistics.*, top_accounts.importance_percentage, top_accounts.address_text
-					FROM statistics
-					LEFT JOIN LATERAL (
-						SELECT importance_percentage, address_text, address
-						FROM snapshot
-						ORDER BY importance_percentage DESC, address ASC
-						LIMIT 10
-					) AS top_accounts ON TRUE
-					ORDER BY top_accounts.importance_percentage DESC, top_accounts.address ASC''',
-					(run_id, cutoff, sync_state['last_synced_height'], harvesting_balance_range.minimum_balance,
-						harvesting_balance_range.maximum_balance, run_id, self.native_mosaic_info.id))
-				rows = cursor.fetchall()
-				top_accounts = tuple((row[5], row[6]) for row in rows if row[6] is not None)
-				return AccountStatisticsRecord(*rows[0][:5], top_accounts)
+				if cache is None:
+					snapshot = self._fetch_account_snapshot_statistics(cursor, run_id, harvesting_balance_range)
+				else:
+					# The run ID comes from this read snapshot. Published rows are immutable, so reuse the aggregate
+					# while the run is current and readable.
+					snapshot = cache.get_or_load(
+						(run_id, harvesting_balance_range),
+						lambda: self._fetch_account_snapshot_statistics(cursor, run_id, harvesting_balance_range))
+
+				harvesting, harvesting_eligible = self._fetch_account_harvesting_counts(
+					cursor, run_id, cutoff, sync_state['last_synced_height'], harvesting_balance_range)
+				return AccountStatisticsRecord(
+					snapshot.total, harvesting, snapshot.eligible_for_harvesting, harvesting_eligible, snapshot.total_importance,
+					snapshot.top_accounts)
+
+	def _fetch_account_snapshot_statistics(self, cursor, run_id, harvesting_balance_range):
+		cursor.execute(
+			'''
+			WITH snapshot AS (
+				SELECT address, address_text, importance_percentage
+				FROM symbol_account_refresh_accounts
+				WHERE refresh_run_id = %s
+			), classified AS (
+				SELECT snapshot.importance_percentage,
+					COALESCE(harvesting_mosaics.amount, 0) >= %s
+						AND COALESCE(harvesting_mosaics.amount, 0) <= %s AS is_eligible
+				FROM snapshot
+				LEFT JOIN symbol_account_refresh_mosaics AS harvesting_mosaics
+					ON harvesting_mosaics.refresh_run_id = %s
+					AND harvesting_mosaics.address = snapshot.address
+					AND harvesting_mosaics.mosaic_id = %s
+			), statistics AS (
+				SELECT COUNT(*) AS total,
+					COUNT(*) FILTER (WHERE is_eligible) AS eligible_for_harvesting,
+					COALESCE(SUM(importance_percentage), 0) AS total_importance
+				FROM classified
+			)
+			SELECT statistics.*, top_accounts.importance_percentage, top_accounts.address_text
+			FROM statistics
+			LEFT JOIN LATERAL (
+				SELECT importance_percentage, address_text, address
+				FROM snapshot
+				ORDER BY importance_percentage DESC, address ASC
+				LIMIT 10
+			) AS top_accounts ON TRUE
+			ORDER BY top_accounts.importance_percentage DESC, top_accounts.address ASC
+			''',
+			(run_id, harvesting_balance_range.minimum_balance, harvesting_balance_range.maximum_balance, run_id, self.native_mosaic_info.id))
+		rows = cursor.fetchall()
+		top_accounts = tuple((row[3], row[4]) for row in rows if row[4] is not None)
+		return AccountSnapshotStatisticsRecord(*rows[0][:3], top_accounts)
+
+	def _fetch_account_harvesting_counts(self, cursor, run_id, cutoff, last_synced_height, harvesting_balance_range):
+		cursor.execute(
+			'''
+			WITH active_beneficiaries AS MATERIALIZED (
+				SELECT DISTINCT beneficiary_address
+				FROM symbol_blocks
+				WHERE timestamp >= %s
+					AND height <= %s
+			)
+			SELECT COUNT(*),
+				COUNT(*) FILTER (WHERE COALESCE(harvesting_mosaics.amount, 0) >= %s
+					AND COALESCE(harvesting_mosaics.amount, 0) <= %s)
+			FROM active_beneficiaries AS active
+			JOIN symbol_account_refresh_accounts AS accounts
+				ON accounts.refresh_run_id = %s
+				AND accounts.address = active.beneficiary_address
+			LEFT JOIN symbol_account_refresh_mosaics AS harvesting_mosaics
+				ON harvesting_mosaics.refresh_run_id = %s
+				AND harvesting_mosaics.address = accounts.address
+				AND harvesting_mosaics.mosaic_id = %s
+			''',
+			(cutoff, last_synced_height, harvesting_balance_range.minimum_balance, harvesting_balance_range.maximum_balance, run_id, run_id,
+				self.native_mosaic_info.id))
+		return tuple(cursor.fetchone())
 
 	@staticmethod
 	def _fetch_account_refresh_state(cursor):
@@ -768,6 +938,17 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 
 		# Custom balances read the same-run snapshot directly; custom ranks are not required.
 		return None
+
+	@staticmethod
+	def _verify_once(verification_cache, key, verify):
+		"""Runs a published-run check, remembering only checks that passed."""
+
+		# Published ranks and heights are immutable: Puller completes them before publishing the run in one transaction.
+		if verification_cache is None:
+			verify()
+			return
+
+		verification_cache.get_or_load(key, lambda: verify() or True)
 
 	@staticmethod
 	def _assert_account_list_height_population(cursor, run_id):
@@ -814,41 +995,70 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 	def _fetch_account_list_page(self, cursor, run_id, query, page_context):
 		cutoff = page_context.now - timedelta(days=page_context.harvesting_active_window_days)
 		cutoff = cutoff.replace(tzinfo=None) if cutoff.tzinfo is not None else cutoff
-		harvesting_expression = '''EXISTS (
-			SELECT 1 FROM symbol_blocks AS blocks
-			WHERE blocks.beneficiary_address = accounts.address
-			AND blocks.timestamp >= %s
-			AND blocks.height <= %s)'''
-		harvesting_filter = f' AND {harvesting_expression}' if query.is_harvesting else ''
 		harvesting_parameters = (cutoff, page_context.last_synced_height)
-		filter_parameters = harvesting_parameters if query.is_harvesting else ()
 
 		if query.sort_field == AccountSortField.BALANCE and query.mosaic_id and query.mosaic_id != self.native_mosaic_info.id:
-			query_text = f'''SELECT accounts.address, {harvesting_expression} AS is_harvesting_active
-				FROM symbol_account_refresh_mosaics AS mosaics
+			page_columns = 'mosaics.address, mosaics.amount'
+			source = '''FROM symbol_account_refresh_mosaics AS mosaics
 				JOIN symbol_account_refresh_accounts AS accounts
-					ON accounts.refresh_run_id = mosaics.refresh_run_id AND accounts.address = mosaics.address
-				WHERE mosaics.refresh_run_id = %s AND mosaics.mosaic_id = %s{harvesting_filter}
-				ORDER BY mosaics.amount DESC, mosaics.address ASC LIMIT %s OFFSET %s'''
-			parameters = (*harvesting_parameters, run_id, query.mosaic_id, *filter_parameters, query.limit, query.offset)
+					ON accounts.refresh_run_id = mosaics.refresh_run_id AND accounts.address = mosaics.address'''
+			predicate = 'mosaics.refresh_run_id = %s AND mosaics.mosaic_id = %s'
+			order_by = 'mosaics.amount DESC, mosaics.address ASC'
+			page_order_by = 'page.amount DESC, page.address ASC'
+			parameters = (run_id, query.mosaic_id)
 		elif query.sort_field == AccountSortField.HEIGHT:
-			query_text = f'''SELECT accounts.address, {harvesting_expression} AS is_harvesting_active
-				FROM symbol_account_refresh_accounts AS accounts
-				WHERE accounts.refresh_run_id = %s{harvesting_filter}
-				ORDER BY accounts.address_height DESC NULLS LAST, accounts.address ASC
-				LIMIT %s OFFSET %s'''
-			parameters = (*harvesting_parameters, run_id, *filter_parameters, query.limit, query.offset)
+			page_columns = 'accounts.address, accounts.address_height'
+			source = 'FROM symbol_account_refresh_accounts AS accounts'
+			predicate = 'accounts.refresh_run_id = %s'
+			order_by = 'accounts.address_height DESC NULLS LAST, accounts.address ASC'
+			page_order_by = 'page.address_height DESC NULLS LAST, page.address ASC'
+			parameters = (run_id,)
 		else:
 			scope = query.sort_field.value if query.sort_field != AccountSortField.BALANCE else f'BALANCE:{query.mosaic_id}'
-			query_text = f'''SELECT ranks.address, {harvesting_expression} AS is_harvesting_active
-				FROM symbol_account_list_ranks AS ranks
+			page_columns = 'ranks.address, ranks.rank'
+			source = '''FROM symbol_account_list_ranks AS ranks
 				JOIN symbol_account_refresh_accounts AS accounts
-					ON accounts.refresh_run_id = ranks.refresh_run_id AND accounts.address = ranks.address
-				WHERE ranks.refresh_run_id = %s AND ranks.rank_scope = %s{harvesting_filter}
-				ORDER BY ranks.rank LIMIT %s OFFSET %s'''
-			parameters = (*harvesting_parameters, run_id, scope, *filter_parameters, query.limit, query.offset)
+					ON accounts.refresh_run_id = ranks.refresh_run_id AND accounts.address = ranks.address'''
+			predicate = 'ranks.refresh_run_id = %s AND ranks.rank_scope = %s'
+			order_by = 'ranks.rank'
+			page_order_by = 'page.rank'
+			parameters = (run_id, scope)
 
-		cursor.execute(query_text, parameters)
+		if query.is_harvesting:
+			cursor.execute(
+				f'''SELECT accounts.address, TRUE AS is_harvesting_active
+				{source}
+				WHERE {predicate}
+					AND EXISTS (
+						SELECT 1 FROM symbol_blocks AS blocks
+						WHERE blocks.beneficiary_address = accounts.address
+							AND blocks.timestamp >= %s
+							AND blocks.height <= %s
+					)
+				ORDER BY {order_by}
+				LIMIT %s OFFSET %s''',
+				(*parameters, *harvesting_parameters, query.limit, query.offset))
+		else:
+			cursor.execute(
+				f'''SELECT page.address, harvest.is_active IS NOT NULL AS is_harvesting_active
+				FROM (
+					SELECT {page_columns}
+					{source}
+					WHERE {predicate}
+					ORDER BY {order_by}
+					LIMIT %s OFFSET %s
+				) AS page
+				LEFT JOIN LATERAL (
+					SELECT TRUE AS is_active
+					FROM symbol_blocks AS blocks
+					WHERE blocks.beneficiary_address = page.address
+						AND blocks.timestamp >= %s
+						AND blocks.height <= %s
+					LIMIT 1
+				) AS harvest ON TRUE
+				ORDER BY {page_order_by}''',
+				(*parameters, query.limit, query.offset, *harvesting_parameters))
+
 		return [(bytes(row[0]), bool(row[1])) for row in cursor.fetchall()]
 
 	@staticmethod
@@ -966,11 +1176,19 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 			ORDER BY account_mosaics.mosaic_id ASC''',
 			(address,))
 		mosaic_rows = cursor.fetchall()
-		mosaic_ids = tuple(row[0] for row in mosaic_rows)
+
+		# In this snapshot, try_get_account rejects the dirty marker that the Puller sets before writing and clears at checkpoint.
+		# The same guard rejects the repairing status that the Puller commits with rollback repairs.
+		cursor.execute('SELECT restrictions FROM symbol_account_restrictions WHERE address = %s', (address,))
+		restriction_row = cursor.fetchone()
+		restriction_mosaic_ids = _restriction_mosaic_ids(restriction_row[0]) if restriction_row else set()
 		account_aliases_by_id, alias_names_by_mosaic = cls._fetch_alias_names(
-			cursor, (address_text,), mosaic_ids)
+			cursor, (address_text,), tuple(restriction_mosaic_ids | {row[0] for row in mosaic_rows}))
 		mosaics = tuple(MosaicRecord(
 			row[0], row[1], row[2], row[3], row[4], tuple(alias_names_by_mosaic[row[0]])) for row in mosaic_rows)
+		restriction = AccountRestrictionRecord(
+			restriction_row[0], {mosaic_id: tuple(alias_names_by_mosaic[mosaic_id]) for mosaic_id in restriction_mosaic_ids}
+		) if restriction_row else None
 
 		return AccountRecord(
 			address,
@@ -986,7 +1204,8 @@ class SymbolDatabase(SymbolTransactionDetailMixin, DatabaseConnectionPool):  # p
 			finalized_epoch,
 			tuple(account_aliases_by_id[address_text]),
 			mosaics,
-			multisig)
+			multisig,
+			restriction)
 
 	@staticmethod
 	def _resolve_transfer_mosaic_id(cursor, query, sync_state):

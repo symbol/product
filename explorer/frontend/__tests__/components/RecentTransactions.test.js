@@ -16,7 +16,7 @@ jest.mock('next/router', () => ({
 describe('components/RecentTransactions', () => {
 	const blockTime = 30;
 	const baseTransaction = {
-		signer: 'NBTESTADDRESS',
+		senderAddress: 'NBTESTADDRESS',
 		hash: 'transaction-hash',
 		timestamp: 123456,
 		amount: 1000

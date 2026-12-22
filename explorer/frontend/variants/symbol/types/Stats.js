@@ -25,4 +25,10 @@
  * @property {number} last24Hours - The number of transactions in the last 24 hours, including embedded transactions.
  */
 
+/**
+ * @typedef {object} NodeStatistics
+ * @property {number} total - The number of nodes in the explorer's node list.
+ * @property {null} supernodes - Always null: the Symbol variant has no supernode count source.
+ */
+
 export {};

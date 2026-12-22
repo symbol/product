@@ -1,11 +1,15 @@
+# pylint: disable=too-many-lines  # Keep the account DTO contract tests together.
+
 import sys
 from decimal import Decimal
 from unittest import TestCase
 
 from common.symbol.NativeMosaic import NativeMosaicInfo
+from symbolchain.sc import AccountRestrictionFlags as RestrictionFlags
+from symbolchain.sc import TransactionType
 from symbolchain.symbol.Network import Network
 
-from rest.db.SymbolDatabase import AccountListRecord, AccountRecord, MosaicRecord, MultisigRecord
+from rest.db.SymbolDatabase import AccountListRecord, AccountRecord, AccountRestrictionRecord, MosaicRecord, MultisigRecord
 from rest.model.symbol.Account import SymbolAccountListView, SymbolAccountView
 from rest.model.symbol.validation import SymbolDataInvalid
 
@@ -104,6 +108,7 @@ class SymbolAccountViewTest(TestCase):
 			'harvestedFees': None,
 			'minCosignatories': 0,
 			'minRemoval': None,
+			'restrictions': [],
 			'remoteAddress': None
 		}, result)
 		self.assertIs(type(result['isMultisig']), bool)
@@ -453,6 +458,189 @@ class SymbolAccountViewTest(TestCase):
 					Network.TESTNET,
 					NATIVE_MOSAIC_INFO).to_dict()
 				self.assertEqual(expected_status, result['votingKeys'][0]['status'])
+
+
+class SymbolAccountRestrictionsViewTest(TestCase):
+	def test_to_dict_formats_restriction_addresses_on_the_view_network(self):
+		# Arrange:
+		cases = (
+			(Network.TESTNET, ACCOUNT_ADDRESS, OTHER_ADDRESS, 'TCEUGLPCMO5Y72EEISSNUKGTMCN5RO4PVYMK5FI'),
+			(Network.MAINNET, MAINNET_ACCOUNT_ADDRESS, MAINNET_ACCOUNT_ADDRESS, 'ND6TLAMJMDD3DC3S6SNFLGH2T5YSUNKNWO7UY5Y')
+		)
+		for network, account_address, restricted_address, expected_address in cases:
+			with self.subTest(network=network.name):
+				flags = (RestrictionFlags.ADDRESS | RestrictionFlags.BLOCK).value
+				restriction = AccountRestrictionRecord([{'restrictionFlags': flags, 'values': [restricted_address.hex()]}], {})
+				view = SymbolAccountView(create_account(address=account_address, mosaics=(), restriction=restriction), network, NATIVE_MOSAIC_INFO)
+
+				# Act:
+				result = view.to_dict()
+
+				# Assert:
+				self.assertEqual([{
+					'restrictionFlags': 32769,
+					'restrictionType': 'Block Incoming Address',
+					'valueType': 'address',
+					'direction': 'incoming',
+					'permission': 'block',
+					'values': [expected_address]
+				}], result['restrictions'])
+
+	def test_to_dict_formats_restriction_mosaics_with_first_alias_or_id(self):
+		# Arrange:
+		restriction = AccountRestrictionRecord(
+			[{'restrictionFlags': RestrictionFlags.MOSAIC_ID.value, 'values': ['72c0212e67a08bce', '1234567890abcdef']}],
+			{'72C0212E67A08BCE': ('alpha.mosaic', 'zeta.mosaic')})
+		view = SymbolAccountView(create_account(restriction=restriction), Network.TESTNET, NATIVE_MOSAIC_INFO)
+
+		# Act:
+		result = view.to_dict()
+
+		# Assert:
+		self.assertEqual([{
+			'restrictionFlags': 2,
+			'restrictionType': 'Allow Incoming Mosaic',
+			'valueType': 'mosaic',
+			'direction': 'incoming',
+			'permission': 'allow',
+			'values': [
+				{'id': '72C0212E67A08BCE', 'name': 'alpha.mosaic'},
+				{'id': '1234567890ABCDEF', 'name': '1234567890ABCDEF'}
+			]
+		}], result['restrictions'])
+
+	def test_to_dict_formats_restriction_operations_as_transaction_type_names(self):
+		# Arrange:
+		flags = (RestrictionFlags.TRANSACTION_TYPE | RestrictionFlags.OUTGOING).value
+		restriction = AccountRestrictionRecord([{'restrictionFlags': flags, 'values': [TransactionType.TRANSFER.value]}], {})
+		view = SymbolAccountView(create_account(restriction=restriction), Network.TESTNET, NATIVE_MOSAIC_INFO)
+
+		# Act:
+		result = view.to_dict()
+
+		# Assert:
+		self.assertEqual([{
+			'restrictionFlags': 16388,
+			'restrictionType': 'Allow Outgoing Operation',
+			'valueType': 'operation',
+			'direction': 'outgoing',
+			'permission': 'allow',
+			'values': ['TRANSFER']
+		}], result['restrictions'])
+
+	def test_to_dict_preserves_restriction_rule_and_value_order(self):
+		# Arrange:
+		flags = (RestrictionFlags.TRANSACTION_TYPE | RestrictionFlags.OUTGOING).value
+		restriction = AccountRestrictionRecord([
+			{'restrictionFlags': flags, 'values': [TransactionType.TRANSFER.value, TransactionType.ACCOUNT_KEY_LINK.value]},
+			{'restrictionFlags': RestrictionFlags.MOSAIC_ID.value, 'values': ['72c0212e67a08bce', '1234567890abcdef']}
+		], {})
+		view = SymbolAccountView(create_account(restriction=restriction), Network.TESTNET, NATIVE_MOSAIC_INFO)
+
+		# Act:
+		result = view.to_dict()
+
+		# Assert:
+		self.assertEqual([
+			(16388, ['TRANSFER', 'ACCOUNT_KEY_LINK']),
+			(2, [{'id': '72C0212E67A08BCE', 'name': '72C0212E67A08BCE'}, {'id': '1234567890ABCDEF', 'name': '1234567890ABCDEF'}])
+		], [(rule['restrictionFlags'], rule['values']) for rule in result['restrictions']])
+
+	def test_to_dict_classifies_all_account_state_restriction_flags(self):
+		# Arrange:
+		address = OTHER_ADDRESS.hex()
+		mosaic = NATIVE_MOSAIC_INFO.id
+		operation = TransactionType.TRANSFER.value
+		cases = (
+			(1, address, ('Allow Incoming Address', 'address', 'incoming', 'allow')),
+			(2, mosaic, ('Allow Incoming Mosaic', 'mosaic', 'incoming', 'allow')),
+			(16385, address, ('Allow Outgoing Address', 'address', 'outgoing', 'allow')),
+			(16388, operation, ('Allow Outgoing Operation', 'operation', 'outgoing', 'allow')),
+			(32769, address, ('Block Incoming Address', 'address', 'incoming', 'block')),
+			(32770, mosaic, ('Block Incoming Mosaic', 'mosaic', 'incoming', 'block')),
+			(49153, address, ('Block Outgoing Address', 'address', 'outgoing', 'block')),
+			(49156, operation, ('Block Outgoing Operation', 'operation', 'outgoing', 'block'))
+		)
+		for flags, value, expected in cases:
+			with self.subTest(flags=flags):
+				restriction = AccountRestrictionRecord([{'restrictionFlags': flags, 'values': [value]}], {})
+				view = SymbolAccountView(create_account(restriction=restriction), Network.TESTNET, NATIVE_MOSAIC_INFO)
+
+				# Act:
+				result = view.to_dict()
+
+				# Assert:
+				rule, = result['restrictions']
+				self.assertEqual(expected, (rule['restrictionType'], rule['valueType'], rule['direction'], rule['permission']))
+
+	def _assert_invalid_restrictions(self, rules, message):
+		# Arrange:
+		restriction = AccountRestrictionRecord(rules, {})
+		view = SymbolAccountView(create_account(restriction=restriction), Network.TESTNET, NATIVE_MOSAIC_INFO)
+
+		# Act:
+		with self.assertRaises(SymbolDataInvalid) as context:
+			view.to_dict()
+
+		# Assert:
+		self.assertEqual(message, str(context.exception))
+
+	def test_to_dict_rejects_restrictions_that_are_not_an_array(self):
+		self._assert_invalid_restrictions({}, 'account_restrictions.restrictions: value is not an array')
+
+	def test_to_dict_rejects_a_restriction_rule_that_is_not_an_object(self):
+		self._assert_invalid_restrictions([[]], 'account_restrictions.restrictions[0]: value is not an object')
+
+	def test_to_dict_rejects_a_restriction_without_flags(self):
+		self._assert_invalid_restrictions(
+			[{'values': [OTHER_ADDRESS.hex()]}], 'account_restrictions.restrictions[0].restrictionFlags: invalid flags')
+
+	def test_to_dict_rejects_boolean_restriction_flags(self):
+		self._assert_invalid_restrictions(
+			[{'restrictionFlags': True, 'values': [OTHER_ADDRESS.hex()]}], 'account_restrictions.restrictions[0].restrictionFlags: invalid flags')
+
+	def test_to_dict_rejects_unsupported_restriction_flag_combinations(self):
+		for flags, value in ((3, OTHER_ADDRESS.hex()), (16386, NATIVE_MOSAIC_INFO.id)):
+			with self.subTest(flags=flags):
+				self._assert_invalid_restrictions(
+					[{'restrictionFlags': flags, 'values': [value]}], 'account_restrictions.restrictions[0].restrictionFlags: invalid flags')
+
+	def test_to_dict_rejects_restriction_values_that_are_not_an_array(self):
+		self._assert_invalid_restrictions(
+			[{'restrictionFlags': RestrictionFlags.ADDRESS.value, 'values': OTHER_ADDRESS.hex()}],
+			'account_restrictions.restrictions[0].values: value is not an array')
+
+	def test_to_dict_rejects_wrong_length_restriction_addresses(self):
+		self._assert_invalid_restrictions(
+			[{'restrictionFlags': RestrictionFlags.ADDRESS.value, 'values': [OTHER_ADDRESS[:-1].hex()]}],
+			'account_restrictions.restrictions[0].values[0]: invalid address')
+
+	def test_to_dict_rejects_non_hex_restriction_addresses(self):
+		self._assert_invalid_restrictions(
+			[{'restrictionFlags': RestrictionFlags.ADDRESS.value, 'values': ['Z' * 48]}],
+			'account_restrictions.restrictions[0].values[0]: invalid address')
+
+	def test_to_dict_rejects_restriction_addresses_on_the_other_network(self):
+		self._assert_invalid_restrictions(
+			[{'restrictionFlags': RestrictionFlags.ADDRESS.value, 'values': [MAINNET_ACCOUNT_ADDRESS.hex()]}],
+			'account_restrictions.restrictions[0].values[0]: invalid address')
+
+	def test_to_dict_rejects_invalid_restriction_mosaic_ids(self):
+		self._assert_invalid_restrictions(
+			[{'restrictionFlags': RestrictionFlags.MOSAIC_ID.value, 'values': ['72c0212e67a08bcZ']}],
+			'account_restrictions.restrictions[0].values[0]: invalid mosaic id')
+
+	def test_to_dict_rejects_non_integer_restriction_operations(self):
+		flags = (RestrictionFlags.TRANSACTION_TYPE | RestrictionFlags.OUTGOING).value
+		for value in (True, str(TransactionType.TRANSFER.value)):
+			with self.subTest(value=value):
+				self._assert_invalid_restrictions(
+					[{'restrictionFlags': flags, 'values': [value]}], 'account_restrictions.restrictions[0].values[0]: invalid transaction type')
+
+	def test_to_dict_rejects_unknown_restriction_operations(self):
+		flags = (RestrictionFlags.TRANSACTION_TYPE | RestrictionFlags.OUTGOING).value
+		self._assert_invalid_restrictions(
+			[{'restrictionFlags': flags, 'values': [0]}], 'account_restrictions.restrictions[0].values[0]: invalid transaction type')
 
 
 class SymbolAccountViewMultisigTest(TestCase):

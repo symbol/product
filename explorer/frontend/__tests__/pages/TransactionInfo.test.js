@@ -69,7 +69,7 @@ const SCREEN_TEXT = {
 	tableFieldAddress: 'table_field_address',
 	tableFieldAction: 'table_field_action',
 	tableFieldMosaic: 'table_field_mosaic',
-	tableFieldSigner: 'table_field_signer',
+	tableFieldSignerAddress: 'table_field_signerAddress',
 	tableFieldSignature: 'table_field_signature'
 };
 
@@ -91,11 +91,11 @@ const unknownTypeConfirmedTransaction = {
 
 // NEM specific constants
 
-const nemCosignerSignature = multisigConfirmedTransaction.signatures[0];
+const nemCosignerSignature = multisigConfirmedTransaction.cosignatures[0];
 
 // Symbol specific constants
 
-const symbolCosignerSignature = aggregateBondedConfirmedTransaction.signatures[0];
+const symbolCosignerSignature = aggregateBondedConfirmedTransaction.cosignatures[0];
 
 // Tests
 
@@ -163,7 +163,7 @@ describe('TransactionInfo', () => {
 						// The body repeats the type, and the signer also renders as the sender in the body and the state change rows.
 						textOccurrences: {
 							[SCREEN_TEXT.typeTransfer]: 2,
-							[transferConfirmedTransaction.signer]: 3
+							[transferConfirmedTransaction.signerAddress]: 3
 						}
 					}
 				},
@@ -232,7 +232,7 @@ describe('TransactionInfo', () => {
 							transferConfirmedTransaction.body[0].message.text
 						],
 						// The account state change table repeats the recipient address.
-						textOccurrences: { [transferConfirmedTransaction.recipient]: 2 }
+						textOccurrences: { [transferConfirmedTransaction.body[0].recipientAddress]: 2 }
 					}
 				},
 				{
@@ -245,7 +245,7 @@ describe('TransactionInfo', () => {
 						],
 						hiddenTexts: [
 							SCREEN_TEXT.fieldRecipient,
-							unknownTypeConfirmedTransaction.recipient,
+							unknownTypeConfirmedTransaction.body[0].recipientAddress,
 							SCREEN_TEXT.fieldMosaics,
 							SCREEN_TEXT.fieldMessage,
 							unknownTypeConfirmedTransaction.body[0].message.text
@@ -313,9 +313,9 @@ describe('TransactionInfo', () => {
 					expected: {
 						texts: [
 							SCREEN_TEXT.sectionSignatures,
-							SCREEN_TEXT.tableFieldSigner,
+							SCREEN_TEXT.tableFieldSignerAddress,
 							SCREEN_TEXT.tableFieldSignature,
-							nemCosignerSignature.signer,
+							nemCosignerSignature.signerAddress,
 							nemCosignerSignature.signature
 						]
 					}
@@ -327,9 +327,9 @@ describe('TransactionInfo', () => {
 					expected: {
 						texts: [
 							SCREEN_TEXT.sectionSignatures,
-							SCREEN_TEXT.tableFieldSigner,
+							SCREEN_TEXT.tableFieldSignerAddress,
 							SCREEN_TEXT.tableFieldSignature,
-							symbolCosignerSignature.signer,
+							symbolCosignerSignature.signerAddress,
 							symbolCosignerSignature.signature
 						]
 					}
@@ -340,7 +340,7 @@ describe('TransactionInfo', () => {
 					expected: {
 						hiddenTexts: [
 							SCREEN_TEXT.sectionSignatures,
-							SCREEN_TEXT.tableFieldSigner
+							SCREEN_TEXT.tableFieldSignerAddress
 						]
 					}
 				}

@@ -29,7 +29,7 @@ const TransactionGraphic = ({ transaction, target }) => {
 				<div>{t('field_sender')}</div>
 				{!!target && <div>{t(target.localeKey)}</div>}
 			</div>
-			<ValueAccount className={styles.source} address={transaction.sender} size="md" position="left" />
+			<ValueAccount className={styles.source} address={transaction.senderAddress} size="md" position="left" />
 			<CustomImage src={createAssetURL('/images/transaction-arrow.svg')} className={styles.arrow} alt="Transaction direction" />
 			<ValueTransactionType hideIcon className={styles.transactionType} value={transaction.type} />
 			{!!target && targetRenderers[target.renderer](transaction[target.name], t)}

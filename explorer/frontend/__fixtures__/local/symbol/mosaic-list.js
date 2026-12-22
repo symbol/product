@@ -12,7 +12,12 @@ export const mosaicList = [
 		isSupplyMutable: false,
 		isTransferable: true,
 		isRestrictable: false,
-		isRevokable: false
+		isRevokable: false,
+		namespaceName: 'symbol.xym',
+		rootNamespaceName: 'symbol',
+		namespaceRegistrationHeight: 1,
+		description: null,
+		levy: null
 	},
 	{
 		id: '50158CBDDAC0E894',
@@ -27,7 +32,12 @@ export const mosaicList = [
 		isSupplyMutable: true,
 		isTransferable: true,
 		isRestrictable: false,
-		isRevokable: false
+		isRevokable: false,
+		namespaceName: 'warashibe.coin',
+		rootNamespaceName: 'warashibe',
+		namespaceRegistrationHeight: 3907394,
+		description: null,
+		levy: null
 	},
 	{
 		id: '62007F75DE655D23',
@@ -42,7 +52,12 @@ export const mosaicList = [
 		isSupplyMutable: false,
 		isTransferable: true,
 		isRestrictable: false,
-		isRevokable: false
+		isRevokable: false,
+		namespaceName: null,
+		rootNamespaceName: null,
+		namespaceRegistrationHeight: 3895495,
+		description: null,
+		levy: null
 	},
 	{
 		id: '6B039CC866D12174',
@@ -57,6 +72,11 @@ export const mosaicList = [
 		isSupplyMutable: false,
 		isTransferable: true,
 		isRestrictable: true,
-		isRevokable: false
+		isRevokable: false,
+		namespaceName: null,
+		rootNamespaceName: null,
+		namespaceRegistrationHeight: 3911984,
+		description: null,
+		levy: null
 	}
 ];

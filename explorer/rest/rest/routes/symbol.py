@@ -39,6 +39,7 @@ from rest.routes.symbol_query import (
 )
 
 BLOCK_LIST_QUERY_PARAMETERS = frozenset(['limit', 'fromHeight', 'sort'])
+BLOCK_LIST_MAX_LIMIT = 250  # Matches NEM MAX_PAGE_LIMIT so a 240-block chart needs one request.
 BLOCK_STATISTICS_QUERY_PARAMETERS = frozenset()
 NODE_QUERY_PARAMETERS = frozenset()
 MOSAIC_QUERY_PARAMETERS = frozenset(['limit', 'offset', 'sort'])
@@ -184,8 +185,9 @@ def setup_symbol_routes(app, symbol_api_facade):
 			from_height_arg = request.args.get('fromHeight')
 			from_height = int(from_height_arg) if from_height_arg is not None else None
 			sort = request.args.get('sort', 'DESC').upper()
-			if limit < 1 or limit > 100:
-				raise ValueError('Limit must be between 1 and 100')
+			if limit < 1 or limit > BLOCK_LIST_MAX_LIMIT:
+				raise ValueError(f'Limit must be between 1 and {BLOCK_LIST_MAX_LIMIT}')
+
 			if from_height is not None and from_height < 1:
 				raise ValueError('fromHeight must be greater than or equal to 1')
 			if sort not in ['ASC', 'DESC']:
@@ -599,7 +601,7 @@ def _setup_symbol_transactions_route(app, symbol_api_facade, run_symbol_query):
 		return jsonify(result)
 
 	_setup_symbol_transaction_detail_route(app, symbol_api_facade)
-	_setup_symbol_unconfirmed_transaction_route(app, symbol_api_facade)
+	_setup_symbol_pending_transaction_routes(app, symbol_api_facade)
 
 
 def _setup_symbol_transaction_detail_route(app, symbol_api_facade):
@@ -621,17 +623,28 @@ def _setup_symbol_transaction_detail_route(app, symbol_api_facade):
 		return jsonify(result)
 
 
-def _setup_symbol_unconfirmed_transaction_route(app, symbol_api_facade):
-	@app.route('/api/symbol/transactions/unconfirmed')
-	async def api_get_symbol_unconfirmed():
+def _setup_symbol_pending_transaction_routes(app, symbol_api_facade):
+	"""Registers the Node-backed unconfirmed and partial transaction lists."""
+
+	async def get_pending_transactions(get_transactions, error_message):
 		validate_allowed_query_parameters(frozenset())
 		try:
-			result = await symbol_api_facade.get_unconfirmed_transactions()
+			result = await get_transactions()
 		except NodeException:
-			log.error('Failed to get Symbol unconfirmed transactions')
+			log.error(error_message)
 			return _service_unavailable('Symbol node data is unavailable')
 
 		return jsonify(result)
+
+	@app.route('/api/symbol/transactions/unconfirmed')
+	async def api_get_symbol_unconfirmed():
+		return await get_pending_transactions(
+			symbol_api_facade.get_unconfirmed_transactions, 'Failed to get Symbol unconfirmed transactions')
+
+	@app.route('/api/symbol/transactions/partial')
+	async def api_get_symbol_partial():
+		return await get_pending_transactions(
+			symbol_api_facade.get_partial_transactions, 'Failed to get Symbol partial transactions')
 
 
 def _setup_symbol_transaction_statistics_routes(app, symbol_api_facade, run_symbol_query):
