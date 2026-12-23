@@ -15,11 +15,14 @@ jest.mock('@/app/lib/platform/PlatformUtils', () => ({
 	}
 }));
 
-jest.mock('@/app/screens/account/hooks', () => ({
+jest.mock('@/app/hooks/useAccountBalances', () => ({
 	useAccountBalances: jest.fn(() => ({
 		accountBalances: {},
 		refetch: jest.fn()
-	})),
+	}))
+}));
+
+jest.mock('@/app/hooks/useAccountMultisigStates', () => ({
 	useAccountMultisigStates: jest.fn(() => ({
 		accountMultisigStates: {}
 	}))
@@ -144,7 +147,7 @@ const mockWalletControllerConfigured = (overrides = {}) => {
 };
 
 const mockAccountBalances = (balances = MOCK_BALANCES) => {
-	const { useAccountBalances } = require('@/app/screens/account/hooks');
+	const { useAccountBalances } = require('@/app/hooks');
 	useAccountBalances.mockReturnValue({
 		accountBalances: balances,
 		refetch: jest.fn()
@@ -152,7 +155,7 @@ const mockAccountBalances = (balances = MOCK_BALANCES) => {
 };
 
 const mockAccountMultisigStates = (multisigStates = MULTISIG_STATES_NONE) => {
-	const { useAccountMultisigStates } = require('@/app/screens/account/hooks');
+	const { useAccountMultisigStates } = require('@/app/hooks');
 	useAccountMultisigStates.mockReturnValue({
 		accountMultisigStates: multisigStates
 	});
@@ -348,7 +351,7 @@ describe('screens/account/AccountList', () => {
 
 			it('resolves multisig states with the wallet controller', () => {
 				// Arrange:
-				const { useAccountMultisigStates } = require('@/app/screens/account/hooks');
+				const { useAccountMultisigStates } = require('@/app/hooks');
 				const walletControllerMock = mockWalletControllerConfigured();
 
 				// Act:

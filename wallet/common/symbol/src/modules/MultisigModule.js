@@ -4,7 +4,6 @@ import { PersistentStorageRepository, cloneNetworkObjectMap, createNetworkMap } 
 
 /** @typedef {import('../api').Api} Api */
 /** @typedef {import('../types/Account').PublicAccount} PublicAccount */
-/** @typedef {import('../types/Account').PrivateAccount} PrivateAccount */
 /** @typedef {import('../types/Account').AccountInfo} AccountInfo */
 /** @typedef {import('../types/Transaction').Transaction} Transaction */
 /** @typedef {import('wallet-common-core').TransactionBundle} TransactionBundle */
@@ -130,22 +129,43 @@ export class MultisigModule {
 	};
 
 	/**
-	 * Creates a multisig account modification transaction for converting account into multisig or
-	 * for modifying an existing multisig account.
-	 * When creating a new multisig account, make sure multisigAccount has a private key.
-	 * The signature of this account is required to convert it into a multisig account.
-	 * When modifying an existing multisig account, the multisigAccount can be a public account
-	 * and not contain the private key, as the transaction will be only signed by
-	 * the current account and other cosignatories of the multisig account.
+	 * Creates a multisig account modification transaction for converting a wallet account into multisig.
+	 * The transaction is signed by the account being converted.
 	 * @param {object} options - The transaction options.
-	 * @param {PublicAccount|PrivateAccount} options.multisigAccount - The multisig account to modify.
+	 * @param {PublicAccount} options.multisigAccount - The account to convert into multisig.
+	 * @param {string[]} options.cosignatories - List of cosignatories to add.
+	 * @param {number} options.minApproval - The minimum approvals required for transactions.
+	 * @param {number} options.minRemoval - The minimum approvals required for cosignatory removal.
+	 * @returns {TransactionBundle} The transaction bundle containing hash lock and aggregate bonded transactions.
+	 */
+	createConversionTransaction = options => {
+		const { multisigAccount, cosignatories, minApproval, minRemoval } = options;
+
+		const multisigModificationTransaction = {
+			type: TransactionType.MULTISIG_ACCOUNT_MODIFICATION,
+			signerPublicKey: multisigAccount.publicKey,
+			signerAddress: multisigAccount.address,
+			minApprovalDelta: minApproval,
+			minRemovalDelta: minRemoval,
+			addressAdditions: cosignatories,
+			addressDeletions: []
+		};
+
+		return this.#createAggregateBondedBundle(multisigModificationTransaction, multisigAccount);
+	};
+
+	/**
+	 * Creates a multisig account modification transaction for modifying an existing multisig account.
+	 * The transaction is wrapped in an aggregate bonded transaction signed by the current account.
+	 * @param {object} options - The transaction options.
+	 * @param {PublicAccount} options.multisigAccount - The multisig account to modify.
 	 * @param {string[]} options.addressAdditions - List of cosignatories to add.
 	 * @param {string[]} options.addressDeletions - List of cosignatories to remove.
 	 * @param {number} options.minApprovalDelta - The change in minimum approvals required for transactions.
 	 * @param {number} options.minRemovalDelta - The change in minimum approvals required for cosignatory removal.
 	 * @returns {TransactionBundle} The transaction bundle containing hash lock and aggregate bonded transactions.
 	 */
-	createTransaction = options => {
+	createModificationTransaction = options => {
 		const { multisigAccount, addressAdditions, addressDeletions, minApprovalDelta, minRemovalDelta } = options;
 
 		const multisigModificationTransaction = {
@@ -158,7 +178,7 @@ export class MultisigModule {
 			addressDeletions
 		};
 
-		return this.#createAggregateBondedBundle(multisigModificationTransaction, multisigAccount.privateKey);
+		return this.#createAggregateBondedBundle(multisigModificationTransaction, this.#walletController.currentAccount);
 	};
 
 	/**
@@ -205,20 +225,16 @@ export class MultisigModule {
 	/**
 	 * Creates an aggregate bonded transaction bundle with hash lock.
 	 * @param {Transaction} innerTransaction - The inner transaction.
-	 * @param {string} [multisigAccountPrivateKey] - Optional private key of the multisig account.
-	 * If provided, will be used to cosign the aggregate bonded transaction.
+	 * @param {PublicAccount} signerAccount - The account that signs the hash lock and aggregate bonded transactions.
 	 * @returns {TransactionBundle} The transaction bundle.
 	 */
-	#createAggregateBondedBundle = (innerTransaction, multisigAccountPrivateKey) => {
-		const { currentAccount, networkProperties } = this.#walletController;
+	#createAggregateBondedBundle = (innerTransaction, signerAccount) => {
+		const { networkProperties } = this.#walletController;
 
 		return createMultisigAggregateBundle([innerTransaction], {
-			currentAccount,
+			currentAccount: signerAccount,
 			networkProperties,
-			metadata: {
-				type: TransactionBundleType.MULTISIG_ACCOUNT_MODIFICATION,
-				cosignaturePrivateKeys: multisigAccountPrivateKey ? [multisigAccountPrivateKey] : []
-			}
+			metadata: { type: TransactionBundleType.MULTISIG_ACCOUNT_MODIFICATION }
 		});
 	};
 

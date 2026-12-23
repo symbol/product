@@ -60,6 +60,7 @@ describe('utils/localization', () => {
 			error_failed_decrypt_message_not_related: 'errorMessage_decryptMessageNotRelated',
 			error_harvesting_account_no_activity: 'errorMessage_harvestingAccountNoActivity',
 			error_harvesting_no_keys_to_unlink: 'errorMessage_harvestingNoKeysToUnlink',
+			error_multisig_cosignatory_public_key_unknown: 'errorMessage_multisigCosignatoryPublicKeyUnknown',
 			error_transfer_encrypted_message_no_recipient_public_key: 'errorMessage_transferNoRecipientPublicKey',
 			error_transfer_unknown_recipient: 'errorMessage_transferUnknownRecipient',
 			error_unknown_account_name: 'errorMessage_unknownAccountName'

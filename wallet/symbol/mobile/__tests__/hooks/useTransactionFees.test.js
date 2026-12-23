@@ -1,4 +1,6 @@
 import { useTransactionFees } from '@/app/hooks/useTransactionFees';
+import { AccountInfoFixtureBuilder } from '__fixtures__/local/AccountInfoFixtureBuilder';
+import { NetworkPropertiesFixtureBuilder } from '__fixtures__/local/NetworkPropertiesFixtureBuilder';
 import { TransactionFeeFixtureBuilder } from '__fixtures__/local/TransactionFeeFixtureBuilder';
 import { HookTester } from '__tests__/HookTester';
 import { runHookContractTest } from '__tests__/hook-tests';
@@ -6,9 +8,24 @@ import { act } from '@testing-library/react-native';
 
 // Constants
 
+const CHAIN_NAME = 'symbol';
+const NETWORK_IDENTIFIER = 'testnet';
 const CALCULATION_INTERVAL = 1000;
+const TRANSACTION_FEE_TIER_LEVEL = 'medium';
 
 // Fixtures
+
+const senderAccountInfo = AccountInfoFixtureBuilder
+	.createWithAccount(CHAIN_NAME, NETWORK_IDENTIFIER, 0)
+	.build();
+
+const otherSenderAccountInfo = AccountInfoFixtureBuilder
+	.createWithAccount(CHAIN_NAME, NETWORK_IDENTIFIER, 1)
+	.build();
+
+const networkProperties = NetworkPropertiesFixtureBuilder
+	.createWithType(CHAIN_NAME, NETWORK_IDENTIFIER)
+	.build();
 
 const feeTiers = [
 	TransactionFeeFixtureBuilder
@@ -22,7 +39,7 @@ const updatedFeeTiers = [
 		.build()
 ];
 
-const transactionBundle = { transactions: [{ type: 'transfer' }] };
+const transactionBundle = { transactions: [{ type: 'transfer', signerAddress: senderAccountInfo.address }] };
 
 const calculationError = new Error('Node is unreachable');
 
@@ -38,7 +55,11 @@ const createWalletControllerStub = (calculationResults = [feeTiers, updatedFeeTi
 			calculateTransactionFees.mockResolvedValueOnce(result);
 	});
 
-	return { modules: { transfer: { calculateTransactionFees } } };
+	return {
+		chainName: CHAIN_NAME,
+		networkProperties,
+		modules: { transfer: { calculateTransactionFees } }
+	};
 };
 
 // Hook Helpers
@@ -64,6 +85,7 @@ describe('hooks/useTransactionFees', () => {
 		props: [createHookParams()],
 		contract: {
 			data: 'object',
+			reservedAmounts: 'object',
 			isReady: 'boolean'
 		}
 	});
@@ -72,7 +94,7 @@ describe('hooks/useTransactionFees', () => {
 		it('returns no fees and is not ready before the first calculation', () => {
 			// Arrange:
 			const params = createHookParams();
-			const expectedResult = { data: null, isReady: false };
+			const expectedResult = { data: null, reservedAmounts: null, isReady: false };
 
 			// Act:
 			const hookTester = new HookTester(useTransactionFees, [params]);
@@ -87,7 +109,7 @@ describe('hooks/useTransactionFees', () => {
 			// Arrange:
 			const params = createHookParams();
 			const { calculateTransactionFees } = params.walletController.modules.transfer;
-			const expectedResult = { data: feeTiers, isReady: true };
+			const expectedResult = { data: feeTiers, reservedAmounts: null, isReady: true };
 
 			// Act:
 			const hookTester = new HookTester(useTransactionFees, [params]);
@@ -98,6 +120,54 @@ describe('hooks/useTransactionFees', () => {
 			expect(calculateTransactionFees).toHaveBeenCalledTimes(1);
 			expect(calculateTransactionFees).toHaveBeenCalledWith(transactionBundle);
 			hookTester.expectResult(expectedResult);
+		});
+	});
+
+	describe('reserved amounts', () => {
+		it('returns the reserved amounts for the fee tier level', async () => {
+			// Arrange:
+			const params = createHookParams({
+				transactionFeeTierLevel: TRANSACTION_FEE_TIER_LEVEL,
+				senderAccountInfo
+			});
+			const expectedResult = {
+				data: feeTiers,
+				reservedAmounts: { [senderAccountInfo.address]: '0.2' },
+				isReady: true
+			};
+
+			// Act:
+			const hookTester = new HookTester(useTransactionFees, [params]);
+			await hookTester.waitForTimer(CALCULATION_INTERVAL); // fee calculation
+
+			// Assert:
+			hookTester.expectResult(expectedResult);
+		});
+
+		it('returns no amounts after the sender is changed until the new fees are calculated', async () => {
+			// Arrange:
+			const params = createHookParams({
+				transactionFeeTierLevel: TRANSACTION_FEE_TIER_LEVEL,
+				senderAccountInfo: otherSenderAccountInfo
+			});
+			const expectedResultBeforeCalculation = { data: feeTiers, reservedAmounts: null, isReady: true };
+			const expectedResultAfterCalculation = {
+				data: updatedFeeTiers,
+				reservedAmounts: { [senderAccountInfo.address]: '0.5' },
+				isReady: true
+			};
+			const hookTester = new HookTester(useTransactionFees, [params]);
+			await hookTester.waitForTimer(CALCULATION_INTERVAL); // fee calculation for the first sender
+
+			// Act:
+			hookTester.updateProps([{ ...params, senderAccountInfo }]);
+			const resultBeforeCalculation = hookTester.currentResult;
+			await hookTester.waitForTimer(CALCULATION_INTERVAL); // fee calculation for the new sender
+			const resultAfterCalculation = hookTester.currentResult;
+
+			// Assert:
+			expect(resultBeforeCalculation).toStrictEqual(expectedResultBeforeCalculation);
+			expect(resultAfterCalculation).toStrictEqual(expectedResultAfterCalculation);
 		});
 	});
 
@@ -125,18 +195,39 @@ describe('hooks/useTransactionFees', () => {
 		const dependencyChangeTests = [
 			{
 				description: 'is not ready and does not calculate before the interval passes',
-				config: { timeBeforeChanges: 400, dependencyChanges: [['20']], timeAfterChanges: 500 },
-				expected: { result: { data: feeTiers, isReady: false }, calculationCount: 1 }
+				config: {
+					timeBeforeChanges: 400,
+					dependencyChanges: [['20']],
+					timeAfterChanges: 500
+				},
+				expected: {
+					result: { data: feeTiers, reservedAmounts: null, isReady: false },
+					calculationCount: 1
+				}
 			},
 			{
 				description: 'calculates once for several changes within the interval',
-				config: { timeBeforeChanges: 400, dependencyChanges: [['20'], ['30']], timeAfterChanges: 700 },
-				expected: { result: { data: updatedFeeTiers, isReady: true }, calculationCount: 2 }
+				config: {
+					timeBeforeChanges: 400,
+					dependencyChanges: [['20'], ['30']],
+					timeAfterChanges: 700
+				},
+				expected: {
+					result: { data: updatedFeeTiers, reservedAmounts: null, isReady: true },
+					calculationCount: 2
+				}
 			},
 			{
 				description: 'calculates at once when the interval has already passed',
-				config: { timeBeforeChanges: 1500, dependencyChanges: [['20']], timeAfterChanges: 100 },
-				expected: { result: { data: updatedFeeTiers, isReady: true }, calculationCount: 2 }
+				config: {
+					timeBeforeChanges: 1500,
+					dependencyChanges: [['20']],
+					timeAfterChanges: 100
+				},
+				expected: {
+					result: { data: updatedFeeTiers, reservedAmounts: null, isReady: true },
+					calculationCount: 2
+				}
 			}
 		];
 
@@ -151,7 +242,7 @@ describe('hooks/useTransactionFees', () => {
 				resolveCalculation = resolve;
 			});
 			const params = createHookParams({ walletController: createWalletControllerStub([pendingCalculation]) });
-			const expectedResult = { data: feeTiers, isReady: false };
+			const expectedResult = { data: feeTiers, reservedAmounts: null, isReady: false };
 			const hookTester = new HookTester(useTransactionFees, [params]);
 			await hookTester.waitForTimer(CALCULATION_INTERVAL); // start the first fee calculation
 
@@ -189,12 +280,12 @@ describe('hooks/useTransactionFees', () => {
 			{
 				description: 'keeps the last fees and is not ready when a later calculation fails',
 				config: { calculationResults: [feeTiers, calculationError], dependencyChanges: [['20']] },
-				expected: { result: { data: feeTiers, isReady: false } }
+				expected: { result: { data: feeTiers, reservedAmounts: null, isReady: false } }
 			},
 			{
 				description: 'is ready with the new fees when the calculation after a failure succeeds',
 				config: { calculationResults: [feeTiers, calculationError, updatedFeeTiers], dependencyChanges: [['20'], ['30']] },
-				expected: { result: { data: updatedFeeTiers, isReady: true } }
+				expected: { result: { data: updatedFeeTiers, reservedAmounts: null, isReady: true } }
 			}
 		];
 
@@ -225,17 +316,17 @@ describe('hooks/useTransactionFees', () => {
 			{
 				description: 'does not calculate while inactive',
 				config: { isActive: false, isActiveChanges: [] },
-				expected: { result: { data: null, isReady: false } }
+				expected: { result: { data: null, reservedAmounts: null, isReady: false } }
 			},
 			{
 				description: 'keeps the fees and is not ready when it becomes inactive',
 				config: { isActive: true, isActiveChanges: [false] },
-				expected: { result: { data: feeTiers, isReady: false } }
+				expected: { result: { data: feeTiers, reservedAmounts: null, isReady: false } }
 			},
 			{
 				description: 'is ready at once when it becomes active again',
 				config: { isActive: true, isActiveChanges: [false, true] },
-				expected: { result: { data: feeTiers, isReady: true } }
+				expected: { result: { data: feeTiers, reservedAmounts: null, isReady: true } }
 			}
 		];
 
@@ -247,7 +338,7 @@ describe('hooks/useTransactionFees', () => {
 			// Arrange:
 			const params = createHookParams();
 			const { calculateTransactionFees } = params.walletController.modules.transfer;
-			const expectedResult = { data: feeTiers, isReady: false };
+			const expectedResult = { data: feeTiers, reservedAmounts: null, isReady: false };
 			const hookTester = new HookTester(useTransactionFees, [params]);
 			await hookTester.waitForTimer(CALCULATION_INTERVAL / 2); // first fee calculation
 			hookTester.updateProps([{ ...params, dependencies: ['20'] }]);

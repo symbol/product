@@ -6,15 +6,11 @@ import {
 	isPublicKey as isEthereumPublicKey
 } from 'wallet-common-ethereum/src/utils/account';
 import {
-	createPrivateAccount as createNemPrivateAccount,
-	generateKeyPair as generateNemKeyPair,
 	isNemAddress,
 	isPrivateKey as isNemPrivateKey,
 	isPublicKey as isNemPublicKey
 } from 'wallet-common-nem/src/utils/account';
 import {
-	createPrivateAccount as createSymbolPrivateAccount,
-	generateKeyPair as generateSymbolKeyPair,
 	isSymbolAddress,
 	isPrivateKey as isSymbolPrivateKey,
 	isPublicKey as isSymbolPublicKey
@@ -191,26 +187,3 @@ export const isAddress = (value, chainName, networkIdentifier) => {
 
 	throw new Error(`Unsupported chain name: ${chainName}`);
 };
-
-/**
- * Generates a new private account for the Symbol or NEM blockchain.
- * @param {ChainName} chainName - The blockchain name (must be 'symbol' or 'nem').
- * @param {NetworkIdentifier} networkIdentifier - The network identifier.
- * @returns {import('@/app/types/Account').PrivateAccount} The generated private account.
- */
-export const generateAccount = (chainName, networkIdentifier) => {
-	if (chainName === 'symbol') {
-		const { privateKey } = generateSymbolKeyPair();
-
-		return createSymbolPrivateAccount(privateKey, networkIdentifier);
-	}
-
-	if (chainName === 'nem') {
-		const { privateKey } = generateNemKeyPair();
-
-		return createNemPrivateAccount(privateKey, networkIdentifier);
-	}
-
-	throw new Error(`Account generation is only supported for Symbol and NEM chains. Unsupported chain: ${chainName}`);
-};
-

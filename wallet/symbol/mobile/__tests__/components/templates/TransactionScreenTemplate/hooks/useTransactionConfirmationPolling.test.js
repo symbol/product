@@ -8,6 +8,7 @@ import { TransactionGroup } from 'wallet-common-core/src/constants';
 const TRANSACTION_HASH_1 = 'ABC123DEF456789012345678901234567890123456789012345678901234ABCD';
 const TRANSACTION_HASH_2 = 'DEF456GHI789012345678901234567890123456789012345678901234567EFGH';
 const TRANSACTION_HASH_3 = 'GHI789JKL012345678901234567890123456789012345678901234567890IJKL';
+const ACCOUNT_PUBLIC_KEY = 'A55C641506CE1A9E097A551DF9B6FC5C58AC9C22E6B0368EBAED0184CD9ADDAB';
 
 const POLLING_INTERVAL_MS = 1000;
 
@@ -92,25 +93,48 @@ describe('hooks/useTransactionConfirmationPolling', () => {
 			expect(mockWalletController.fetchTransactionStatus).not.toHaveBeenCalled();
 		});
 
-		it('polls for transaction status when active', async () => {
-			// Arrange:
-			const mockWalletController = createMockWalletController({
-				[TRANSACTION_HASH_1]: TransactionGroup.CONFIRMED
-			});
-			const params = createDefaultParams({
-				walletController: mockWalletController,
-				signedTransactionHashes: [TRANSACTION_HASH_1],
-				isActive: true
-			});
+		describe('account public key', () => {
+			const runPollingAccountTest = (description, config, expected) => {
+				it(description, async () => {
+					// Arrange:
+					const mockWalletController = createMockWalletController({
+						[TRANSACTION_HASH_1]: TransactionGroup.CONFIRMED
+					});
+					const params = createDefaultParams({
+						walletController: mockWalletController,
+						accountPublicKey: config.accountPublicKey,
+						signedTransactionHashes: [TRANSACTION_HASH_1],
+						isActive: true
+					});
 
-			// Act:
-			renderHook(() => useTransactionConfirmationPolling(params));
-			await act(async () => {
-				jest.advanceTimersByTime(POLLING_INTERVAL_MS);
-			});
+					// Act:
+					renderHook(() => useTransactionConfirmationPolling(params));
+					await act(async () => {
+						jest.advanceTimersByTime(POLLING_INTERVAL_MS);
+					});
 
-			// Assert:
-			expect(mockWalletController.fetchTransactionStatus).toHaveBeenCalledWith(TRANSACTION_HASH_1);
+					// Assert:
+					expect(mockWalletController.fetchTransactionStatus)
+						.toHaveBeenCalledWith(TRANSACTION_HASH_1, expected.accountPublicKey);
+				});
+			};
+
+			const tests = [
+				{
+					description: 'polls for transaction status of the current account when no public key is provided',
+					config: { accountPublicKey: undefined },
+					expected: { accountPublicKey: undefined }
+				},
+				{
+					description: 'polls for transaction status of the wallet account of the provided public key',
+					config: { accountPublicKey: ACCOUNT_PUBLIC_KEY },
+					expected: { accountPublicKey: ACCOUNT_PUBLIC_KEY }
+				}
+			];
+
+			tests.forEach(test => {
+				runPollingAccountTest(test.description, test.config, test.expected);
+			});
 		});
 	});
 

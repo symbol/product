@@ -3,7 +3,8 @@
 /**
  * Account info page config.
  * @typedef {object} AccountInfoPageConfig
- * @property {boolean} isEmptyBlockFilterVisible - Whether the empty block filter is shown in the harvested blocks section.
+ * @property {boolean} isEmptyBlockFilterVisible - Whether the harvested blocks section shows the empty block filter.
+ * @property {boolean} isVestedBalanceVisible - Whether the account section shows the vested balance.
  */
 
 /**
@@ -26,6 +27,14 @@
  * @typedef {object} HomePageConfig
  * @property {boolean} isSupernodeCountVisible - Whether the supernode count is shown on the home page.
  * @property {HomeSectionItem[]} sections - Variant sections rendered after the recent blocks.
+ */
+
+/**
+ * Mosaic info page config.
+ * @typedef {object} MosaicInfoPageConfig
+ * @property {boolean} isDescriptionVisible - Whether the mosaic description is shown in the mosaic section.
+ * @property {boolean} isRestrictableLabelVisible - Whether the restrictable label is shown in the mosaic section.
+ * @property {boolean} isRevokableLabelVisible - Whether the revokable label is shown in the mosaic section.
  */
 
 /**

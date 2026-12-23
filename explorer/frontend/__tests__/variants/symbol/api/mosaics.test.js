@@ -1,9 +1,15 @@
+import {
+	customMosaicResponse,
+	mosaicWithoutAliasResponse,
+	nativeMosaicResponse
+} from '../../../../__fixtures__/api/symbol/mosaic-info';
 import { mosaicListResponse } from '../../../../__fixtures__/api/symbol/mosaic-list';
+import { customMosaic, mosaicWithoutAlias, nativeMosaic } from '../../../../__fixtures__/local/symbol/mosaic-info';
 import { mosaicList } from '../../../../__fixtures__/local/symbol/mosaic-list';
-import { runApiRequestTests, runApiResultTests } from '../../../test-utils/api';
+import { error404Response, runApiRequestTests, runApiResultTests } from '../../../test-utils/api';
 import config from '@/app/config';
 import * as server from '@/app/utils/server';
-import { fetchMosaicPage } from '@/app/variants/symbol/api/mosaics';
+import { fetchMosaicInfo, fetchMosaicPage } from '@/app/variants/symbol/api/mosaics';
 
 // Mocks
 
@@ -18,7 +24,15 @@ jest.mock('@/app/utils/server', () => {
 
 const symbolApiBaseURL = 'https://explorer.backend/api/symbol';
 const mosaicsURL = `${symbolApiBaseURL}/mosaics`;
+const mosaicURL = `${symbolApiBaseURL}/mosaic`;
 const emptyPageResponse = [];
+const error400Response = {
+	response: {
+		data: {
+			status: 400
+		}
+	}
+};
 
 // Tests
 
@@ -91,6 +105,56 @@ describe('variants/symbol/api/mosaics', () => {
 
 			// Assert:
 			await expect(result).rejects.toBe(error);
+		});
+	});
+
+	describe('fetchMosaicInfo', () => {
+		describe('request', () => {
+			const requestCases = [
+				{
+					description: 'requests the mosaic by id',
+					config: { params: customMosaicResponse.id },
+					expected: { url: `${mosaicURL}/7722C27C8C9ADABA` }
+				}
+			];
+
+			runApiRequestTests({
+				functionToTest: fetchMosaicInfo,
+				response: customMosaicResponse,
+				cases: requestCases
+			});
+		});
+
+		describe('result', () => {
+			const resultCases = [
+				{
+					description: 'maps the native mosaic',
+					config: { response: nativeMosaicResponse },
+					expected: { result: nativeMosaic }
+				},
+				{
+					description: 'maps a mosaic with an alias',
+					config: { response: customMosaicResponse },
+					expected: { result: customMosaic }
+				},
+				{
+					description: 'maps a mosaic without an alias',
+					config: { response: mosaicWithoutAliasResponse },
+					expected: { result: mosaicWithoutAlias }
+				},
+				{
+					description: 'returns null when the mosaic does not exist',
+					config: { error: error404Response },
+					expected: { result: null }
+				},
+				{
+					description: 'returns null when the mosaic is invalid',
+					config: { error: error400Response },
+					expected: { result: null }
+				}
+			];
+
+			runApiResultTests({ functionToTest: fetchMosaicInfo, cases: resultCases });
 		});
 	});
 });

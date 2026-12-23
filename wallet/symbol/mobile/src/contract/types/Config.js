@@ -110,6 +110,13 @@
  */
 
 /**
+ * Multisig screens config.
+ * @typedef {object} MultisigScreenConfig
+ * @property {boolean} isMinRemovalSupported - Whether the chain has a minimum number of approvals for cosignatory removal.
+ * @property {boolean} isCosignatoryPublicKeyRequired - Whether a cosignatory needs a public key known to the network.
+ */
+
+/**
  * SendReceiveButtons config.
  * @typedef {object} SendReceiveButtonsConfig
  * @property {IconColorVariants} iconVariant - Icon variant of the receive and send buttons.
