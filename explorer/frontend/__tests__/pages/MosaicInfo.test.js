@@ -72,6 +72,8 @@ const SCREEN_TEXT = {
 	fieldLevyRecipient: 'field_levyRecipient',
 	labelTransferable: 'label_transferable',
 	labelSupplyMutable: 'label_supplyMutable',
+	labelRestrictable: 'label_restrictable',
+	labelRevokable: 'label_revokable',
 	valueExpiration: 'value_expiration',
 	valueExpired: 'value_expired',
 	valueNeverExpired: 'value_neverExpired',
@@ -153,6 +155,7 @@ describe('MosaicInfo', () => {
 			const mosaicCases = [
 				{
 					description: 'renders the name, labels and description',
+					variants: ['nem'],
 					config: { mosaicInfo: customMosaic },
 					expected: {
 						texts: [
@@ -169,11 +172,12 @@ describe('MosaicInfo', () => {
 							true: 2,
 							false: 0
 						},
-						hiddenTexts: [SCREEN_TEXT.noDescription]
+						hiddenTexts: [SCREEN_TEXT.noDescription, SCREEN_TEXT.labelRestrictable, SCREEN_TEXT.labelRevokable]
 					}
 				},
 				{
 					description: 'renders the description placeholder when the description is missing',
+					variants: ['nem'],
 					config: {
 						mosaicInfo: {
 							...customMosaic,
@@ -187,6 +191,7 @@ describe('MosaicInfo', () => {
 				},
 				{
 					description: 'renders danger icons when the mosaic is non-transferable and has a fixed supply',
+					variants: ['nem'],
 					config: {
 						mosaicInfo: {
 							...customMosaic,
@@ -199,6 +204,61 @@ describe('MosaicInfo', () => {
 							true: 0,
 							false: 2
 						}
+					}
+				},
+				{
+					description: 'renders the name and all four labels without a description',
+					variants: ['symbol'],
+					config: {
+						mosaicInfo: {
+							...customMosaic,
+							isRestrictable: true,
+							isRevokable: false
+						}
+					},
+					expected: {
+						texts: [
+							SCREEN_TEXT.sectionMosaic,
+							SCREEN_TEXT.fieldName,
+							customMosaic.name,
+							createdTimestampText,
+							SCREEN_TEXT.labelTransferable,
+							SCREEN_TEXT.labelSupplyMutable,
+							SCREEN_TEXT.labelRestrictable,
+							SCREEN_TEXT.labelRevokable
+						],
+						altOccurrences: { true: 3, false: 1 },
+						hiddenTexts: [customMosaic.description, SCREEN_TEXT.noDescription]
+					}
+				},
+				{
+					description: 'renders danger icons when every flag is false',
+					variants: ['symbol'],
+					config: {
+						mosaicInfo: {
+							...customMosaic,
+							isTransferable: false,
+							isSupplyMutable: false,
+							isRestrictable: false,
+							isRevokable: false
+						}
+					},
+					expected: {
+						altOccurrences: { true: 0, false: 4 }
+					}
+				},
+				{
+					description: 'renders a positive icon when the mosaic is revokable and not restrictable',
+					variants: ['symbol'],
+					config: {
+						mosaicInfo: {
+							...customMosaic,
+							isRestrictable: false,
+							isRevokable: true
+						}
+					},
+					expected: {
+						altOccurrences: { true: 3, false: 1 }
 					}
 				}
 			];
@@ -224,6 +284,32 @@ describe('MosaicInfo', () => {
 							SCREEN_TEXT.fieldRegistrationHeight,
 							customMosaic.registrationHeight
 						]
+					}
+				},
+				{
+					description: 'renders no namespace link when the mosaic has no namespace',
+					config: {
+						mosaicInfo: {
+							...customMosaic,
+							namespaceName: null,
+							rootNamespaceName: null
+						}
+					},
+					expected: {
+						texts: [SCREEN_TEXT.fieldMosaicNamespace],
+						hiddenTexts: [customMosaic.rootNamespaceName]
+					}
+				},
+				{
+					description: 'renders the namespace name itself when the mosaic alias is a root namespace',
+					config: {
+						mosaicInfo: {
+							...customMosaic,
+							namespaceName: customMosaic.rootNamespaceName
+						}
+					},
+					expected: {
+						texts: [SCREEN_TEXT.fieldMosaicNamespace, customMosaic.rootNamespaceName]
 					}
 				},
 				{

@@ -21,7 +21,7 @@ from puller.model.symbol.Account import create_account_row
 from puller.model.symbol.Block import create_block_row
 from puller.model.symbol.Receipt import create_receipt_rows
 from puller.model.symbol.Transaction import TRANSACTION_TYPE_LABELS
-from tests.test.SymbolDatabaseTestUtils import normalize_sync_state
+from tests.test.SymbolDatabaseTestUtils import fetch_sync_observations, normalize_sync_state
 from tests.test.SymbolLockTestUtils import create_secret_lock_item
 from tests.test.SymbolMetadataTestUtils import (
 	SCOPED_METADATA_KEY,
@@ -1295,7 +1295,7 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 			if path.startswith('account/') and path.endswith('/multisig')
 		]
 
-		self.assertEqual(1, connector.paths.count('chain/info'))
+		self.assertEqual(1 + batch_count, connector.paths.count('chain/info'))
 		self.assertEqual(1, connector.paths.count('network/properties'))
 		self.assertEqual(1, connector.paths.count(f'mosaics/{NATIVE_MOSAIC_ID}'))
 		self.assertEqual(block_page_count, len(block_paths))
@@ -1303,7 +1303,7 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 		self.assertEqual(batch_count, len(statement_paths))
 		self.assertEqual(batch_count, len(account_paths))
 		self.assertEqual(batch_count, len(multisig_paths))
-		self.assertEqual(3 + block_page_count + 4 * batch_count, len(connector.paths))
+		self.assertEqual(3 + block_page_count + 5 * batch_count, len(connector.paths))
 
 	def test_sync_block_headers_pulls_chain_info_network_properties_and_blocks(
 		self
@@ -1327,7 +1327,8 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 			transaction_path(1, 2),
 			statement_path(1, 2),
 			'accounts',
-			f'account/{beneficiary_address_text}/multisig'
+			f'account/{beneficiary_address_text}/multisig',
+			'chain/info'
 		], connector.paths)
 
 	def test_sync_block_headers_persists_synced_block_watermark(self):
@@ -1565,6 +1566,7 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 
 		# Assert:
 		sync_state = database.get_sync_state()
+		self.assertEqual([], fetch_sync_observations(database))
 		self.assertEqual('unhealthy', sync_state['status'])
 		self.assertEqual(1, sync_state['dirty_state_from_height'])
 
@@ -1636,6 +1638,7 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 
 		# Assert:
 		self.assertEqual([1, 2, 3], self._fetch_block_heights(database))
+		self.assertEqual([], fetch_sync_observations(database))
 		sync_state = database.get_sync_state()
 		self.assertEqual('healthy', sync_state['status'])
 		self.assertEqual(3, sync_state['last_synced_height'])
@@ -2180,6 +2183,10 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 		chain_height = scenario['chain_height']
 		failed_state = self._fetch_complete_batch_state()
 		self._assert_empty_checkpoint_tables(failed_state)
+		self.assertEqual([
+			(first_batch_end, 1, chain_height, chain_height),
+			(scenario['second_batch_end'], first_batch_end + 1, chain_height, chain_height)
+		], fetch_sync_observations(database))
 		self.assertEqual(2, failing_database.checkpoint_count)
 		self.assertEqual({
 			'status': 'unhealthy',
@@ -2259,7 +2266,7 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 		self.assertEqual([
 			statement_path(1, first_batch_end), statement_path(first_batch_end + 1, second_batch_end)
 		], [path for path in connector.paths if path.startswith('statements/transaction?')])
-		self.assertEqual(1, connector.paths.count('chain/info'))
+		self.assertEqual(3, connector.paths.count('chain/info'))
 		self.assertEqual(1, connector.paths.count('network/properties'))
 		self.assertEqual(1, connector.paths.count(f'mosaics/{NATIVE_MOSAIC_ID}'))
 		self.assertEqual(2, connector.paths.count('accounts'))
@@ -2272,6 +2279,7 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 		first_batch_end = scenario['first_batch_end']
 		chain_height = scenario['chain_height']
 		final_state = self._fetch_complete_batch_state()
+		self.assertEqual([], final_state['symbol_sync_observations'])
 		for table_name in CHECKPOINT_COMMIT_EMPTY_TABLES:
 			if 'symbol_mosaics' != table_name:
 				self.assertEqual([], final_state[table_name], table_name)
@@ -2335,7 +2343,7 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 		account_last_seen_height,
 		account_mosaic_height,
 		expected_payloads,
-		block_reward_through_height=None,
+		expected_block_rewards=None,
 		account_first_seen_height=3
 	):
 		# Act:
@@ -2420,11 +2428,11 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 		self.assertEqual(expected_receipts, cursor.fetchall())
 		cursor.execute(
 			'SELECT height, block_reward FROM symbol_blocks WHERE block_reward IS NOT NULL ORDER BY height')
-		if block_reward_through_height is None:
-			block_reward_through_height = through_height
-		expected_block_rewards = [
-			(height, dict(expected_receipt_heights).get(height, 0))
-			for height in range(1, block_reward_through_height + 1)]
+		if expected_block_rewards is None:
+			expected_block_rewards = [
+				(height, dict(expected_receipt_heights).get(height, 0))
+				for height in range(1, through_height + 1)]
+
 		self.assertEqual(expected_block_rewards, cursor.fetchall())
 
 		self._assert_checkpoint_account_rows(
@@ -2516,7 +2524,7 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 			statement_path(first_batch_end + 1, second_batch_end),
 			statement_path(chain_height, chain_height)
 		], [path for path in connector.paths if path.startswith('statements/transaction?')])
-		self.assertEqual(1, connector.paths.count('chain/info'))
+		self.assertEqual(4, connector.paths.count('chain/info'))
 		self.assertEqual(1, connector.paths.count('network/properties'))
 		self.assertEqual(1, connector.paths.count(f'mosaics/{NATIVE_MOSAIC_ID}'))
 		self.assertEqual(3, connector.paths.count('accounts'))
@@ -3030,7 +3038,7 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 			3,
 			3,
 			expected_payloads,
-			block_reward_through_height=4)
+			expected_block_rewards=[(1, 0), (2, 11), (3, 0), (4, 44), (5, 55), (6, 0)])
 		sync_state = database.get_sync_state()
 		self.assertEqual({
 			'status': 'unhealthy',
@@ -3232,7 +3240,8 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 			transaction_path(1001, 1001),
 			statement_path(1001, 1001),
 			'accounts',
-			f'account/{self._beneficiary_address_text()}/multisig'
+			f'account/{self._beneficiary_address_text()}/multisig',
+			'chain/info'
 		], second_connector.paths)
 
 	def test_sync_block_headers_rejects_mismatched_new_finalized_hash_before_checkpoint(self):
@@ -3271,7 +3280,8 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 			transaction_path(2, 2),
 			statement_path(2, 2),
 			'accounts',
-			f'account/{self._beneficiary_address_text()}/multisig'
+			f'account/{self._beneficiary_address_text()}/multisig',
+			'chain/info'
 		], connector.paths)
 
 	def test_rollback_verification_respects_max_height_scan_boundary(self):
@@ -6134,7 +6144,8 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 			transaction_path(1, 2),
 			statement_path(1, 2),
 			'accounts',
-			f'account/{beneficiary_address_text}/multisig'
+			f'account/{beneficiary_address_text}/multisig',
+			'chain/info'
 		], connector.paths)
 		self.assertEqual([1, 2], block_heights)
 		self.assertEqual('healthy', sync_state['status'])
@@ -6369,7 +6380,8 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 			transaction_path(3, 4),
 			statement_path(3, 4),
 			'accounts',
-			f'account/{beneficiary_address_text}/multisig'
+			f'account/{beneficiary_address_text}/multisig',
+			'chain/info'
 		], connector.paths)
 		self.assertEqual([1, 2, 3, 4], block_heights)
 		self.assertEqual('healthy', sync_state['status'])
@@ -6468,6 +6480,41 @@ class SymbolPullerSyncTest(SymbolPullerTestBase):  # pylint: disable=too-many-pu
 		self.assertEqual(0, self._fetch_block_reward(self.puller.symbol_db, 5))
 		self.assertEqual(600, self._fetch_block_reward(self.puller.symbol_db, 6))
 		self.assertEqual(0, self._fetch_block_reward(self.puller.symbol_db, 7))
+
+	def _seed_block_batch_with_inflation_receipt(self):
+		self._seed_blocks(self.puller.symbol_db, [5, 6, 7])
+		block_rows = [
+			create_block_row(create_node_block(height), 100, self.puller.symbol_facade.network)
+			for height in [5, 6, 7]
+		]
+		receipt_rows_by_height = {6: create_receipt_rows(create_amount_statement_item(6, 600))}
+		return block_rows, receipt_rows_by_height
+
+	def test_sync_block_batch_writes_block_rewards_with_block_rows(self):
+		# Arrange:
+		block_rows, receipt_rows_by_height = self._seed_block_batch_with_inflation_receipt()
+
+		# Act:
+		self.puller._sync_block_batch(block_rows, {}, receipt_rows_by_height)  # pylint: disable=protected-access
+
+		# Assert:
+		with self.puller.symbol_db.connection.cursor() as cursor:
+			cursor.execute('SELECT height, block_reward, xmin::text FROM symbol_blocks ORDER BY height')
+			rows = cursor.fetchall()
+
+		self.assertEqual([(5, 0), (6, 600), (7, 0)], [(height, block_reward) for height, block_reward, _ in rows])
+		self.assertEqual(1, len({row_version for _, _, row_version in rows}))
+
+	def test_sync_block_batch_does_not_mutate_block_rows(self):
+		# Arrange:
+		block_rows, receipt_rows_by_height = self._seed_block_batch_with_inflation_receipt()
+		original_block_rows = [row.copy() for row in block_rows]
+
+		# Act:
+		self.puller._sync_block_batch(block_rows, {}, receipt_rows_by_height)  # pylint: disable=protected-access
+
+		# Assert:
+		self.assertEqual(original_block_rows, block_rows)
 
 	def test_sync_block_headers_rejects_malformed_statement_page_response(self):
 		# Arrange:

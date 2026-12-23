@@ -262,18 +262,22 @@ class TransactionStatisticsSymbolDatabase:
 		"""Creates independent summary and range records for facade serialization tests."""
 
 		self.statistics = TransactionStatisticsRecord(12, 8, 3, 1.5)
+		self.statistics_checkpoint_cache = None
 		self.range_query = None
 		self.range_rows = [TransactionRangeRecord('2026-01-01', 2)]
+		self.range_cache = None
 
-	def get_transaction_statistics(self, _cache):
-		"""Returns the summary record supplied to the facade."""
+	def get_transaction_statistics(self, _cache, *, checkpoint_cache=None):
+		"""Records the checkpoint cache and returns the configured summary record."""
 
+		self.statistics_checkpoint_cache = checkpoint_cache
 		return self.statistics
 
-	def get_transaction_statistics_range(self, start_date, end_date, period_type):
-		"""Records the canonical date query and returns the configured period records."""
+	def get_transaction_statistics_range(self, start_date, end_date, period_type, *, cache=None):
+		"""Records the date query and cache and returns the configured period records."""
 
 		self.range_query = (start_date, end_date, period_type)
+		self.range_cache = cache
 		return self.range_rows
 
 
@@ -447,6 +451,32 @@ class SymbolRestFacadeTest(TestCase):  # pylint: disable=too-many-public-methods
 
 		# Assert:
 		self.assertEqual({'periodType': 'month', 'data': []}, result)
+
+	def test_get_transaction_statistics_passes_checkpoint_cache(self):
+		"""Passes the facade's finalized total cache with the statistics query."""
+
+		# Arrange:
+		symbol_db = TransactionStatisticsSymbolDatabase()
+		facade = _create_facade_with_database(symbol_db)
+
+		# Act:
+		facade.get_transaction_statistics()
+
+		# Assert:
+		self.assertIs(facade.statistics_checkpoint_cache, symbol_db.statistics_checkpoint_cache)
+
+	def test_get_transaction_range_passes_range_cache(self):
+		"""Passes the facade's finalized range cache with the transaction range query."""
+
+		# Arrange:
+		symbol_db = TransactionStatisticsSymbolDatabase()
+		facade = _create_facade_with_database(symbol_db)
+
+		# Act:
+		facade.get_transaction_statistics_range(date(2026, 1, 1), date(2026, 1, 31), 'DAY')
+
+		# Assert:
+		self.assertIs(facade.statistics_range_cache, symbol_db.range_cache)
 
 	def test_rejects_missing_database(self):
 		# Arrange:
