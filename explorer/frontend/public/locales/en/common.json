@@ -2,6 +2,7 @@
 	"button_clear": "Clear",
 	"button_csv": "Download CSV",
 	"button_more": "+{{count}} more",
+	"button_viewMore": "View more",
 	"button_tryAgain": "Try Again",
 	"button_backHome": "Back To Home",
 	"button_add": "Add",

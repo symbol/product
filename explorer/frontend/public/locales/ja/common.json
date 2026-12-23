@@ -2,6 +2,7 @@
 	"button_clear": "クリア",
 	"button_csv": "CSVをダウンロード",
 	"button_more": "+{{count}} もっと見る",
+	"button_viewMore": "もっと見る",
 	"button_tryAgain": "再試行",
 	"button_backHome": "ホームに戻る",
 	"button_add": "追加",
