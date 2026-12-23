@@ -49,6 +49,7 @@ const buildMultisigBundle = (innerTransactions, bundleType) => {
 	const hashLock = {
 		type: TransactionType.HASH_LOCK,
 		signerPublicKey: currentAccount.publicKey,
+		signerAddress: currentAccount.address,
 		token: {
 			id: networkProperties.networkCurrency.id,
 			amount: HASH_LOCK_AMOUNT,
@@ -75,12 +76,13 @@ const buildMultisigBundle = (innerTransactions, bundleType) => {
 const buildSingleAccountBundle = (transaction, bundleType) =>
 	new TransactionBundle([{ ...transaction, deadline: singleDeadline(), fee: defaultFee }], { type: bundleType });
 
-const buildAggregateCompleteBundle = (innerTransactions, signerPublicKey, bundleType) =>
+const buildAggregateCompleteBundle = (innerTransactions, bundleType) =>
 	new TransactionBundle(
 		[{
 			type: TransactionType.AGGREGATE_COMPLETE,
 			innerTransactions,
-			signerPublicKey,
+			signerPublicKey: currentAccount.publicKey,
+			signerAddress: currentAccount.address,
 			fee: defaultFee,
 			deadline: singleDeadline()
 		}],
@@ -185,11 +187,7 @@ describe('MosaicModule', () => {
 				const expectedInnerTransactions = buildExpectedInnerTransactions(config.sender.publicKey, nonce);
 				const expectedResult = config.sender.isMultisig
 					? buildMultisigBundle(expectedInnerTransactions, TransactionBundleType.MULTISIG_MOSAIC_CREATION)
-					: buildAggregateCompleteBundle(
-						expectedInnerTransactions,
-						config.sender.publicKey,
-						TransactionBundleType.MOSAIC_CREATION
-					);
+					: buildAggregateCompleteBundle(expectedInnerTransactions, TransactionBundleType.MOSAIC_CREATION);
 				expectBundlesEqual(result, expectedResult);
 			});
 		};

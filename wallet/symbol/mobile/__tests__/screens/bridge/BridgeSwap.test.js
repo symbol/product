@@ -576,7 +576,7 @@ describe('screens/bridge/BridgeSwap', () => {
 
 			// Assert:
 			expect(createTransactionMock).toHaveBeenCalled();
-			expect(signTransactionBundleMock).toHaveBeenCalledWith(transactionBundle);
+			expect(signTransactionBundleMock).toHaveBeenCalledWith(transactionBundle, undefined);
 			expect(announceSignedTransactionBundleMock).toHaveBeenCalledWith(signedTransactionBundle);
 		});
 	});

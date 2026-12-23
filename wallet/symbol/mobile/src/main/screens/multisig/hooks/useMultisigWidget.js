@@ -1,14 +1,14 @@
 import { useMultisigAccountList, useWalletRefreshLifecycle } from '@/app/hooks';
 
 /** @typedef {import('@/app/types/Wallet').MainWalletController} MainWalletController */
-/** @typedef {import('@/app/types/Account').SymbolAccountInfo} SymbolAccountInfo */
+/** @typedef {import('@/app/types/Account').AccountInfo} AccountInfo */
 /** @typedef {import('@/app/types/Network').ChainName} ChainName */
 /** @typedef {import('@/app/types/RefreshController').RefreshController} RefreshController */
 
 /**
  * Props passed to the MultisigWidget component.
  * @typedef {object} MultisigWidgetProps
- * @property {SymbolAccountInfo[]} multisigAccountList - List of multisig accounts.
+ * @property {AccountInfo[]} multisigAccountList - List of multisig accounts.
  * @property {ChainName} chainName - The blockchain name.
  */
 

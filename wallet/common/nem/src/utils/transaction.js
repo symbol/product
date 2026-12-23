@@ -1,6 +1,8 @@
+import { createTransactionFee } from './fee';
 import { transactionDTOToNem } from './transaction-dto-to-nem';
 import { transactionToNem } from './transaction-to-nem';
 import {
+	MULTISIG_TRANSACTION_DEADLINE_HOURS,
 	MessageKind,
 	MessageType,
 	NEM_EPOCH,
@@ -14,11 +16,13 @@ import { MessageEncoder, NemFacade, calculateTransactionFee, models } from 'symb
 import { SdkError, TransactionBundle } from 'wallet-common-core';
 
 /** @typedef {import('wallet-common-core/src/types/Transaction').MessageKind} MessageKind */
+/** @typedef {import('../types/Account').PublicAccount} PublicAccount */
 /** @typedef {import('../types/Transaction').SignedTransaction} SignedTransaction */
 /** @typedef {import('../types/Transaction').CosignedTransaction} CosignedTransaction */
 /** @typedef {import('../types/Transaction').Deadline} Deadline */
 /** @typedef {import('../types/Transaction').Transaction} Transaction */
 /** @typedef {import('../types/Network').NetworkProperties} NetworkProperties */
+/** @typedef {import('../types/Network').TransactionFeeTier} TransactionFeeTier */
 
 /**
  * Converts a NEM timestamp (seconds since the NEM epoch) to a Unix timestamp in milliseconds.
@@ -147,6 +151,32 @@ export const getMessageKind = type => {
 		return MessageKind.ENCRYPTED;
 
 	return MessageKind.RAW;
+};
+
+/**
+ * Wraps an inner transaction in a multisig transaction bundle for multisig announcement.
+ * @param {Transaction} innerTransaction - The inner transaction signed by the multisig account.
+ * @param {object} options - The bundle options.
+ * @param {PublicAccount} options.currentAccount - The initiating cosignatory account.
+ * @param {NetworkProperties} options.networkProperties - The network properties.
+ * @param {object} options.metadata - The bundle metadata. Must contain a `type`.
+ * @param {TransactionFeeTier} [options.fee] - The fee object. If omitted, defaults to 0.
+ * @returns {TransactionBundle} The multisig transaction bundle.
+ */
+export const createMultisigBundle = (innerTransaction, options) => {
+	const { currentAccount, networkProperties, metadata, fee } = options;
+
+	const multisigTransaction = {
+		type: TransactionType.MULTISIG,
+		signerPublicKey: currentAccount.publicKey,
+		signerAddress: currentAccount.address,
+		innerTransaction,
+		innerTransactions: [innerTransaction],
+		fee: fee ?? createTransactionFee(networkProperties, '0', '0'),
+		deadline: createDeadline(networkProperties.networkTime, MULTISIG_TRANSACTION_DEADLINE_HOURS)
+	};
+
+	return new TransactionBundle([multisigTransaction], metadata);
 };
 
 /**

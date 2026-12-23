@@ -13,6 +13,7 @@ import { View } from 'react-native';
  * @param {boolean} [props.isEditable=false] - Whether to show remove buttons.
  * @param {(address: Cosignatory) => void} [props.onRemove] - Callback when a cosignatory is removed.
  * @param {Cosignatory[]} props.cosignatories - List of cosignatory addresses.
+ * @param {Cosignatory[]} [props.nonRemovableCosignatories=[]] - Cosignatories that cannot be removed.
  * @param {ChainName} [props.chainName] - The chain the accounts belong to. Defaults to the main chain.
  * @returns {React.ReactNode} CosignatoryList component.
  */
@@ -20,6 +21,7 @@ export const CosignatoryList = ({
 	isEditable = false,
 	onRemove,
 	cosignatories,
+	nonRemovableCosignatories = [],
 	chainName
 }) => {
 	const cosignatoriesDisplayData = useAccountDisplayData(cosignatories, chainName);
@@ -39,6 +41,7 @@ export const CosignatoryList = ({
 							<ButtonCircle
 								size="m"
 								icon="delete"
+								isDisabled={nonRemovableCosignatories.includes(address)}
 								onPress={() => handleRemovePress(address)}
 							/>
 						)}

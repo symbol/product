@@ -1,4 +1,4 @@
-import { useAccountBalances } from '@/app/screens/account/hooks/useAccountBalances';
+import { useAccountBalances } from '@/app/hooks/useAccountBalances';
 import { AccountFixtureBuilder } from '__fixtures__/local/AccountFixtureBuilder';
 import { AccountInfoFixtureBuilder } from '__fixtures__/local/AccountInfoFixtureBuilder';
 import { NetworkPropertiesFixtureBuilder } from '__fixtures__/local/NetworkPropertiesFixtureBuilder';

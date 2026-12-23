@@ -13,16 +13,7 @@ import {
 /** @typedef {import('@/app/types/Account').WalletAccount} WalletAccount */
 /** @typedef {import('@/app/types/Network').ChainName} ChainName */
 /** @typedef {import('@/app/screens/history/types/Cosignature').CosignStatusValue} CosignStatusValue */
-/** @typedef {import('@/app/types/ColorVariants').SemanticRoleColorVariants} SemanticRoleColorVariants */
-
-/**
- * Cosign alert display data.
- * @typedef {object} CosignAlertData
- * @property {boolean} isVisible - Whether the alert should be displayed.
- * @property {string} [text] - Alert message text.
- * @property {SemanticRoleColorVariants} [variant] - Semantic color variant for styling.
- * @property {string} [icon] - Icon name for the alert.
- */
+/** @typedef {import('@/app/types/Alert').AlertData} AlertData */
 
 /**
  * Options for determining transaction cosign status.
@@ -100,7 +91,7 @@ export const getTransactionCosignStatus = (transaction, options) => {
 /**
  * Creates alert display data based on cosign status.
  * @param {CosignStatusValue} cosignStatus - Cosign status to create alert for.
- * @returns {CosignAlertData} Alert display data.
+ * @returns {AlertData} Alert display data.
  */
 export const createCosignAlertData = cosignStatus => {
 	const alertDataMap = {

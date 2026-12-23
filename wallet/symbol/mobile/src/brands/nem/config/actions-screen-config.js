@@ -20,6 +20,14 @@ export const actionsScreenConfig = {
 			imageSource: require('../assets/images/art/ship.png'),
 			isDisabledForMultisig: true,
 			onPress: () => NemRouter.goToSend()
+		},
+		{
+			id: 'multisig',
+			titleKey: 'screen_actions_item_multisig_title',
+			descriptionKey: 'screen_actions_item_multisig_description',
+			imageSource: require('../assets/images/art/multisig-chest.png'),
+			isDisabledForMultisig: true,
+			onPress: () => NemRouter.goToMultisigAccountList()
 		}
 	]
 };

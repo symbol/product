@@ -19,12 +19,14 @@ const TRANSACTION_POLLING_INTERVAL_MS = 1000;
  * React hook for managing transaction confirmation status polling.
  * @param {object} params - The parameters object.
  * @param {WalletController} params.walletController - The wallet controller instance.
+ * @param {string} [params.accountPublicKey] - Public key of the wallet account that signed. Defaults to the current account.
  * @param {string[]} params.signedTransactionHashes - Array of signed transaction hashes to poll.
  * @param {boolean} params.isActive - Whether the polling is active.
  * @returns {TransactionPolling} The transaction confirmation polling state and functions.
  */
 export const useTransactionConfirmationPolling = ({
 	walletController,
+	accountPublicKey,
 	signedTransactionHashes,
 	isActive
 }) => {
@@ -38,7 +40,7 @@ export const useTransactionConfirmationPolling = ({
 
 		const statuses = await Promise.all(signedTransactionHashes.map(async hash => {
 			try {
-				const status = await walletController.fetchTransactionStatus(hash);
+				const status = await walletController.fetchTransactionStatus(hash, accountPublicKey);
 				
 				return { hash, group: status.group };
 			} catch {
