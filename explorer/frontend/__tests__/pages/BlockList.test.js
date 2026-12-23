@@ -1,8 +1,7 @@
 import '@testing-library/jest-dom';
-import { blockWithTransactions } from '../../__fixtures__/local/block';
-import { blockList } from '../../__fixtures__/local/block-list';
+import { blockList, blockWithTransactionsListItem } from '../../__fixtures__/local/block-list';
 import { blockStats } from '../../__fixtures__/local/block-stats';
-import { blockWithTransactions as symbolBlockWithTransactions } from '../../__fixtures__/local/symbol/block-list';
+import { blockWithTransactionsListItem as symbolBlockWithTransactionsListItem } from '../../__fixtures__/local/symbol/block-list';
 import { runGetServerSidePropsTests, runRenderScenarioTests } from '../test-utils/page';
 import * as BlockService from '@/app/api/blocks';
 import * as StatsService from '@/app/api/stats';
@@ -57,11 +56,11 @@ const averageFeeText = `${SCREEN_TEXT.valueAverageFee}::value:${blockStats.block
 const timestampText = `${SCREEN_TEXT.fieldTimestampUTC}::title:${SCREEN_TEXT.fieldTimestamp}`;
 const nemUnwindLimit = config.PUBLIC_NEM_BLOCKCHAIN_UNWIND_LIMIT;
 const nemCreatedChainStatus = {
-	height: blockWithTransactions.height + nemUnwindLimit - 1,
+	height: blockWithTransactionsListItem.height + nemUnwindLimit - 1,
 	finalizedHeight: null
 };
 const nemSafeChainStatus = {
-	height: blockWithTransactions.height + nemUnwindLimit + 1,
+	height: blockWithTransactionsListItem.height + nemUnwindLimit + 1,
 	finalizedHeight: null
 };
 const blockPage = {
@@ -154,20 +153,20 @@ describe('BlockList', () => {
 							...blockList.map(block => block.height),
 							...blockList.map(block => block.harvester)
 						],
-						titles: [`${blockWithTransactions.totalFee} XEM`]
+						titles: [`${blockWithTransactionsListItem.totalFee} XEM`]
 					}
 				},
 				{
 					description: 'renders the statement count and the block reward columns',
 					variants: ['symbol'],
-					config: { blocks: [symbolBlockWithTransactions] },
+					config: { blocks: [symbolBlockWithTransactionsListItem] },
 					expected: {
 						texts: [
 							SCREEN_TEXT.tableFieldStatementCount,
 							SCREEN_TEXT.tableFieldBlockReward,
-							symbolBlockWithTransactions.statementCount
+							symbolBlockWithTransactionsListItem.statementCount
 						],
-						titles: [`${symbolBlockWithTransactions.blockReward} XEM`]
+						titles: [`${symbolBlockWithTransactionsListItem.blockReward} XEM`]
 					}
 				},
 				{
@@ -183,7 +182,7 @@ describe('BlockList', () => {
 					description: 'renders the created status when the block depth is below the unwind limit',
 					variants: ['nem'],
 					config: {
-						blocks: [blockWithTransactions],
+						blocks: [blockWithTransactionsListItem],
 						chainStatus: nemCreatedChainStatus
 					},
 					expected: {
@@ -197,7 +196,7 @@ describe('BlockList', () => {
 					description: 'renders the safe status when the block depth is above the unwind limit',
 					variants: ['nem'],
 					config: {
-						blocks: [blockWithTransactions],
+						blocks: [blockWithTransactionsListItem],
 						chainStatus: nemSafeChainStatus
 					},
 					expected: {

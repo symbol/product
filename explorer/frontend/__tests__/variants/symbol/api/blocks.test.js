@@ -1,8 +1,15 @@
-import { blockListResponse, emptyBlockResponse } from '../../../../__fixtures__/api/symbol/block-list';
-import { blockList, emptyBlock } from '../../../../__fixtures__/local/symbol/block-list';
-import { runApiRequestTests, runApiResultTests } from '../../../test-utils/api';
-import { nodewatchHeightResponse } from '../../../test-utils/finalization';
-import { fetchBlockPage, fetchChainHight, fetchChainStatus } from '@/app/variants/symbol/api/blocks';
+import {
+	blockWithTransactionsResponse,
+	firstBlockResponse,
+	previousBlockResponse
+} from '../../../../__fixtures__/api/symbol/block-info';
+import { blockListResponse, firstBlockListItemResponse } from '../../../../__fixtures__/api/symbol/block-list';
+import { chainStatusResponse } from '../../../../__fixtures__/api/symbol/chain-status';
+import { blockWithTransactions, firstBlock } from '../../../../__fixtures__/local/symbol/block-info';
+import { blockList, blockWithTransactionsListItem, firstBlockListItem } from '../../../../__fixtures__/local/symbol/block-list';
+import { chainStatus } from '../../../../__fixtures__/local/symbol/chain-status';
+import { error404Response, runApiRequestTests, runApiResultTests } from '../../../test-utils/api';
+import { fetchBlockInfo, fetchBlockPage, fetchChainHight, fetchChainStatus } from '@/app/variants/symbol/api/blocks';
 
 // Mocks
 
@@ -16,10 +23,12 @@ jest.mock('@/app/utils/server', () => {
 // Constants
 
 const blocksURL = 'https://explorer.backend/blocks';
+const blockURL = 'https://explorer.backend/block';
 const nodewatchHeightURL = 'https://node.list/api/symbol/height';
 const emptyPageResponse = [];
-const firstBlockListResponse = [{ ...emptyBlockResponse, height: 1 }];
-const firstBlockList = [{ ...emptyBlock, height: 1 }];
+const nextPageFromHeight = blockWithTransactionsListItem.height - 1;
+const firstBlockListResponse = [firstBlockListItemResponse];
+const firstBlockList = [firstBlockListItem];
 
 // Tests
 
@@ -59,12 +68,12 @@ describe('variants/symbol/api/blocks', () => {
 					expected: {
 						result: {
 							data: blockList,
-							nextPageParams: { fromHeight: 3778876 }
+							nextPageParams: { fromHeight: nextPageFromHeight }
 						}
 					}
 				},
 				{
-					description: 'maps the blocks without the next page params when the page ends on nemesis',
+					description: 'maps the first block without the next page params',
 					config: { response: firstBlockListResponse },
 					expected: {
 						result: {
@@ -101,7 +110,7 @@ describe('variants/symbol/api/blocks', () => {
 
 			runApiRequestTests({
 				functionToTest: fetchChainHight,
-				response: nodewatchHeightResponse,
+				response: chainStatusResponse,
 				cases: requestCases
 			});
 		});
@@ -110,8 +119,8 @@ describe('variants/symbol/api/blocks', () => {
 			const resultCases = [
 				{
 					description: 'returns the chain height',
-					config: { response: nodewatchHeightResponse },
-					expected: { result: 6500 }
+					config: { response: chainStatusResponse },
+					expected: { result: chainStatus.height }
 				}
 			];
 
@@ -124,17 +133,73 @@ describe('variants/symbol/api/blocks', () => {
 			const resultCases = [
 				{
 					description: 'returns the chain height with the finalized height',
-					config: { response: nodewatchHeightResponse },
-					expected: {
-						result: {
-							height: 6500,
-							finalizedHeight: 6120
-						}
-					}
+					config: { response: chainStatusResponse },
+					expected: { result: chainStatus }
 				}
 			];
 
 			runApiResultTests({ functionToTest: fetchChainStatus, cases: resultCases });
+		});
+	});
+
+	describe('fetchBlockInfo', () => {
+		describe('request', () => {
+			const requestCases = [
+				{
+					description: 'requests the block and the previous block by height',
+					config: { params: blockWithTransactionsResponse.height },
+					expected: {
+						urls: [
+							`${blockURL}/${blockWithTransactionsResponse.height}`,
+							`${blockURL}/${previousBlockResponse.height}`
+						]
+					}
+				},
+				{
+					description: 'requests only the first block by height',
+					config: { params: firstBlockResponse.height },
+					expected: {
+						urls: [`${blockURL}/${firstBlockResponse.height}`]
+					}
+				}
+			];
+
+			runApiRequestTests({
+				functionToTest: fetchBlockInfo,
+				response: blockWithTransactionsResponse,
+				cases: requestCases
+			});
+		});
+
+		describe('result', () => {
+			const resultCases = [
+				{
+					description: 'maps a block with changed and unchanged state hashes',
+					config: {
+						params: blockWithTransactionsResponse.height,
+						responses: [
+							blockWithTransactionsResponse,
+							previousBlockResponse
+						]
+					},
+					expected: { result: blockWithTransactions }
+				},
+				{
+					description: 'maps the first block with every state hash changed',
+					config: {
+						params: firstBlockResponse.height,
+						response: firstBlockResponse
+					},
+					expected: { result: firstBlock }
+				},
+				{
+					description: 'returns null when the block does not exist',
+					config: { error: error404Response },
+					expected: { result: null }
+				}
+			];
+
+			runApiResultTests({ functionToTest: fetchBlockInfo, cases: resultCases });
 		});
 	});
 });

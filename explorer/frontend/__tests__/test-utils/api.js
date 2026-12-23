@@ -25,7 +25,10 @@ export const runApiRequestTests = ({ functionToTest, response, cases }) => {
 			await functionToTest(config.params);
 
 			// Assert:
-			expect(spy).toHaveBeenCalledWith(expected.url);
+			if (expected.urls)
+				expect(spy.mock.calls.map(([url]) => url)).toStrictEqual(expected.urls);
+			else
+				expect(spy).toHaveBeenCalledWith(expected.url);
 		});
 	};
 
@@ -40,6 +43,8 @@ export const runApiResultTests = ({ functionToTest, cases }) => {
 
 			if (config.error)
 				spy.mockRejectedValue(config.error);
+			else if (config.responses)
+				config.responses.forEach(response => spy.mockResolvedValueOnce(response));
 			else
 				spy.mockResolvedValue(config.response);
 

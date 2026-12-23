@@ -1,7 +1,7 @@
+import { chainStatusResponse } from '../../../../__fixtures__/api/symbol/chain-status';
 import {
 	finalizationInfo,
 	nodewatchEpochResponse,
-	nodewatchHeightResponse,
 	nodewatchNetworkConfigResponse
 } from '../../../test-utils/finalization';
 import appConfig from '@/app/config';
@@ -16,7 +16,7 @@ jest.mock('@/app/utils/server', () => ({
 }));
 
 const mockNodewatchResponses = ({
-	height = nodewatchHeightResponse,
+	height = chainStatusResponse,
 	epoch = nodewatchEpochResponse,
 	networkConfig = nodewatchNetworkConfigResponse
 } = {}) => {
@@ -70,7 +70,7 @@ describe('variants/symbol/api/finalization', () => {
 			it(description, async () => {
 				// Arrange:
 				mockNodewatchResponses({
-					height: { ...nodewatchHeightResponse, finalizedHeight: config.finalizedHeight },
+					height: { ...chainStatusResponse, finalizedHeight: config.finalizedHeight },
 					epoch: { epoch: config.epoch }
 				});
 
