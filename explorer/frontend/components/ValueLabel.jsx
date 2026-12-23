@@ -8,12 +8,14 @@ const styleMap = {
 	finalized: styles.success,
 	true: styles.success,
 	active: styles.success,
+	changed: styles.success,
 	pending: styles.warning,
 	false: styles.danger,
 	inactive: styles.danger,
 	harvesting: styles.info,
 	linked: styles.info,
-	multisig: styles.info
+	multisig: styles.info,
+	unchanged: styles.neutral
 };
 
 const ValueLabel = ({ className, text, type, isIconHidden, title }) => {
