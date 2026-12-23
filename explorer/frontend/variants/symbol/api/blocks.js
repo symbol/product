@@ -1,8 +1,13 @@
-import { stubBlocks } from './fixtures';
-import { stubValue } from './stub';
 import config from '@/app/config';
-import { createApiUrl, createCursorURL, createSearchCriteria, makeRequest } from '@/app/utils/server';
+import {
+	createApiUrl,
+	createCursorURL,
+	createSearchCriteria,
+	createTryFetchInfoFunction,
+	makeRequest
+} from '@/app/utils/server';
 
+/** @typedef {import('../types/Block').BlockInfo} BlockInfo */
 /** @typedef {import('../types/Block').BlockListItem} BlockListItem */
 /** @typedef {import('../types/Block').ChainStatus} ChainStatus */
 /** @typedef {import('../types/Block').Page} Page */
@@ -40,7 +45,16 @@ export const fetchChainStatus = async () => {
 	return { height: Number(height), finalizedHeight: Number(finalizedHeight) };
 };
 
-export const fetchBlockInfo = stubValue(stubBlocks[0]);
+/**
+ * Fetches the block info.
+ * @param {number|string} height - requested block height.
+ * @returns {Promise<BlockInfo|null>} the block info, null when the block is not found.
+ */
+export const fetchBlockInfo = createTryFetchInfoFunction(async height => {
+	const block = await makeRequest(createApiUrl(`block/${height}`));
+
+	return blockInfoFromDTO(block);
+});
 
 /**
  * Creates the block page with the params for the next page.
@@ -74,4 +88,15 @@ const blockListItemFromDTO = data => ({
 	transactionCount: data.totalTransactions,
 	statementCount: data.statementCount,
 	blockReward: data.blockReward ?? 0
+});
+
+/**
+ * Maps the block info from the DTO.
+ * @param {object} data - raw data from response.
+ * @returns {BlockInfo} mapped block info.
+ */
+const blockInfoFromDTO = data => ({
+	...blockListItemFromDTO(data),
+	signature: data.signature,
+	size: data.size
 });

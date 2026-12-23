@@ -28,4 +28,12 @@
  * @property {number} blockReward - The harvesting reward.
  */
 
+/**
+ * @typedef {object} BlockInfoFields
+ * @property {string} signature - The block signature.
+ * @property {number} size - The block size in bytes.
+ */
+
+/** @typedef {BlockListItem & BlockInfoFields} BlockInfo */
+
 export {};

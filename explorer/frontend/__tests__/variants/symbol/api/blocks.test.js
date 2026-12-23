@@ -1,8 +1,11 @@
+import { blockInfoWithTransactionsResponse, emptyBlockInfoResponse } from '../../../../__fixtures__/api/symbol/block-info';
 import { blockListResponse, emptyBlockResponse } from '../../../../__fixtures__/api/symbol/block-list';
+import { blockInfoWithTransactions, emptyBlockInfo } from '../../../../__fixtures__/local/symbol/block-info';
 import { blockList, emptyBlock } from '../../../../__fixtures__/local/symbol/block-list';
-import { runApiRequestTests, runApiResultTests } from '../../../test-utils/api';
+import { error404Response, runApiRequestTests, runApiResultTests } from '../../../test-utils/api';
 import { nodewatchHeightResponse } from '../../../test-utils/finalization';
-import { fetchBlockPage, fetchChainHight, fetchChainStatus } from '@/app/variants/symbol/api/blocks';
+import * as server from '@/app/utils/server';
+import { fetchBlockInfo, fetchBlockPage, fetchChainHight, fetchChainStatus } from '@/app/variants/symbol/api/blocks';
 
 // Mocks
 
@@ -16,6 +19,7 @@ jest.mock('@/app/utils/server', () => {
 // Constants
 
 const blocksURL = 'https://explorer.backend/blocks';
+const blockURL = 'https://explorer.backend/block';
 const nodewatchHeightURL = 'https://node.list/api/symbol/height';
 const emptyPageResponse = [];
 const firstBlockListResponse = [{ ...emptyBlockResponse, height: 1 }];
@@ -135,6 +139,58 @@ describe('variants/symbol/api/blocks', () => {
 			];
 
 			runApiResultTests({ functionToTest: fetchChainStatus, cases: resultCases });
+		});
+	});
+
+	describe('fetchBlockInfo', () => {
+		describe('request', () => {
+			const requestCases = [
+				{
+					description: 'requests the block by height',
+					config: { params: blockInfoWithTransactionsResponse.height },
+					expected: { url: `${blockURL}/6062703` }
+				}
+			];
+
+			runApiRequestTests({
+				functionToTest: fetchBlockInfo,
+				response: blockInfoWithTransactionsResponse,
+				cases: requestCases
+			});
+		});
+
+		describe('result', () => {
+			const resultCases = [
+				{
+					description: 'maps a block with transactions',
+					config: { response: blockInfoWithTransactionsResponse },
+					expected: { result: blockInfoWithTransactions }
+				},
+				{
+					description: 'maps an empty block',
+					config: { response: emptyBlockInfoResponse },
+					expected: { result: emptyBlockInfo }
+				},
+				{
+					description: 'returns null when the block does not exist',
+					config: { error: error404Response },
+					expected: { result: null }
+				}
+			];
+
+			runApiResultTests({ functionToTest: fetchBlockInfo, cases: resultCases });
+		});
+
+		it('rejects when the request fails', async () => {
+			// Arrange:
+			const error = { response: { data: { status: 503 } } };
+			jest.spyOn(server, 'makeRequest').mockRejectedValue(error);
+
+			// Act:
+			const result = fetchBlockInfo(blockInfoWithTransactionsResponse.height);
+
+			// Assert:
+			await expect(result).rejects.toBe(error);
 		});
 	});
 });
