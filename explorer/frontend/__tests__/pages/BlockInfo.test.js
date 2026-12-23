@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom';
 import { blockWithTransactions, emptyBlock } from '../../__fixtures__/local/block';
+import { blockWithTransactions as symbolBlockWithTransactions } from '../../__fixtures__/local/symbol/block-info';
 import { transactionListConfirmed } from '../../__fixtures__/local/transaction-list-confirmed';
 import { runGetServerSidePropsTests, runRenderScenarioTests, runTableErrorTest, runTestCases } from '../test-utils/page';
 import * as BlockService from '@/app/api/blocks';
@@ -48,6 +49,10 @@ const SCREEN_TEXT = {
 	fieldDifficulty: 'field_difficulty',
 	fieldSignature: 'field_signature',
 	fieldHash: 'field_hash',
+	fieldTransactionsHash: 'field_transactionsHash',
+	fieldReceiptsHash: 'field_receiptsHash',
+	fieldStateHash: 'field_stateHash',
+	buttonViewMore: 'button_viewMore',
 	labelCreated: 'label_created',
 	labelSafe: 'label_safe',
 	labelFinalized: 'label_finalized',
@@ -294,6 +299,35 @@ describe('BlockInfo', () => {
 							blockWithTransactions.signature,
 							SCREEN_TEXT.fieldHash,
 							blockWithTransactions.hash
+						]
+					}
+				},
+				{
+					description: 'renders the transactions root hash, statements root hash and state hash',
+					variants: ['symbol'],
+					config: { blockInfo: symbolBlockWithTransactions },
+					expected: {
+						texts: [
+							SCREEN_TEXT.fieldTransactionsHash,
+							symbolBlockWithTransactions.transactionsHash,
+							SCREEN_TEXT.fieldReceiptsHash,
+							symbolBlockWithTransactions.receiptsHash,
+							SCREEN_TEXT.fieldStateHash,
+							symbolBlockWithTransactions.stateHash
+						],
+						textOccurrences: { [SCREEN_TEXT.buttonViewMore]: 1 }
+					}
+				},
+				{
+					description: 'does not render the transactions root hash, statements root hash and state hash',
+					variants: ['nem'],
+					config: { blockInfo: blockWithTransactions },
+					expected: {
+						hiddenTexts: [
+							SCREEN_TEXT.fieldTransactionsHash,
+							SCREEN_TEXT.fieldReceiptsHash,
+							SCREEN_TEXT.fieldStateHash,
+							SCREEN_TEXT.buttonViewMore
 						]
 					}
 				}
