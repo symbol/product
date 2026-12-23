@@ -1,6 +1,13 @@
-import { stubAccounts, stubHarvestedBlocks } from './fixtures';
-import { stubPage, stubValue } from './stub';
-import { createApiUrl, createPage, createSearchCriteria, createSearchURL, makeRequest } from '@/app/utils/server';
+import { stubHarvestedBlocks } from './fixtures';
+import { stubPage } from './stub';
+import {
+	createApiUrl,
+	createPage,
+	createSearchCriteria,
+	createSearchURL,
+	createTryFetchInfoFunction,
+	makeRequest
+} from '@/app/utils/server';
 
 /**
  * @typedef Page
@@ -35,9 +42,61 @@ export const fetchAccountPage = async searchParams => {
 	return createPage(accounts, searchCriteria.pageNumber, accountListItemFromDTO);
 };
 
-export const fetchAccountInfo = stubValue(stubAccounts[0]);
-export const fetchAccountInfoByPublicKey = stubValue(stubAccounts[0]);
+/**
+ * Fetches the account info by address.
+ * @param {string} address - requested account address.
+ * @returns {Promise<object>} account info, or null for an invalid or unknown address.
+ */
+export const fetchAccountInfo = createTryFetchInfoFunction(async address => {
+	const query = new URLSearchParams({ address });
+	const accountInfo = await makeRequest(createApiUrl(`account?${query}`));
+
+	return accountInfoFromDTO(accountInfo);
+});
+
+/**
+ * Fetches the account info by public key.
+ * @param {string} publicKey - requested account public key.
+ * @returns {Promise<object>} account info, or null for an invalid or unknown public key.
+ */
+export const fetchAccountInfoByPublicKey = createTryFetchInfoFunction(async publicKey => {
+	const query = new URLSearchParams({ publicKey });
+	const accountInfo = await makeRequest(createApiUrl(`account?${query}`));
+
+	return accountInfoFromDTO(accountInfo);
+});
+
 export const fetchAccountHarvestedBlockPage = stubPage(stubHarvestedBlocks);
+
+/**
+ * Maps the account detail DTO to the shared account page fields.
+ * @param {object} data - raw data from response.
+ * @returns {object} mapped account info.
+ */
+const accountInfoFromDTO = data => ({
+	address: data.address,
+	publicKey: data.publicKey,
+	accountType: data.accountType,
+	description: data.description,
+	namespaces: data.namespaces,
+	balance: data.balance,
+	importance: data.importance * 100,
+	isHarvestingActive: data.isHarvestingActive,
+	mosaics: data.mosaics,
+	supplementalKeys: data.supplementalKeys,
+	linkedAddress: data.accountType === 'main' ? data.supplementalKeys.linked : null,
+	mainAddress: data.accountType === 'remote' ? data.supplementalKeys.linked : null,
+	votingKeys: data.votingKeys,
+	importanceHistory: data.importanceHistory,
+	isMultisig: data.isMultisig,
+	cosignatories: data.cosignatories,
+	cosignatoryOf: data.cosignatoryOf,
+	height: data.height,
+	harvestedBlocks: data.harvestedBlocks,
+	harvestedFees: data.harvestedFees,
+	minCosignatories: data.minCosignatories,
+	minRemoval: data.minRemoval
+});
 
 /**
  * Maps the account list item from the DTO.

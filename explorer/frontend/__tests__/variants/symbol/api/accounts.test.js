@@ -1,8 +1,22 @@
+import {
+	accountInfoResponse,
+	cosignatoryAccountInfoResponse,
+	mainAccountInfoResponse,
+	multisigAccountInfoResponse,
+	remoteAccountInfoResponse
+} from '../../../../__fixtures__/api/symbol/account-info';
 import { accountListResponse } from '../../../../__fixtures__/api/symbol/account-list';
+import {
+	accountInfo,
+	cosignatoryAccountInfo,
+	mainAccountInfo,
+	multisigAccountInfo,
+	remoteAccountInfo
+} from '../../../../__fixtures__/local/symbol/account-info';
 import { accountList } from '../../../../__fixtures__/local/symbol/account-list';
-import { runApiRequestTests, runApiResultTests } from '../../../test-utils/api';
+import { error404Response, runApiRequestTests, runApiResultTests } from '../../../test-utils/api';
 import * as utils from '@/app/utils/server';
-import { fetchAccountPage } from '@/app/variants/symbol/api/accounts';
+import { fetchAccountInfo, fetchAccountInfoByPublicKey, fetchAccountPage } from '@/app/variants/symbol/api/accounts';
 
 // Mocks
 
@@ -15,6 +29,7 @@ jest.mock('@/app/utils/server', () => {
 
 // Constants
 
+const accountURL = 'https://explorer.backend/account';
 const accountsURL = 'https://explorer.backend/accounts';
 const firstPageURL = `${accountsURL}?limit=10&offset=0`;
 const emptyPageResponse = [];
@@ -109,4 +124,90 @@ describe('variants/symbol/api/accounts', () => {
 			});
 		});
 	});
+
+	describe('fetchAccountInfo', () => {
+		describe('request', () => {
+			const requestCases = [
+				{
+					description: 'requests the account by address',
+					config: { params: accountInfoResponse.address },
+					expected: { url: `${accountURL}?address=${accountInfoResponse.address}` }
+				}
+			];
+
+			runApiRequestTests({
+				functionToTest: fetchAccountInfo,
+				response: accountInfoResponse,
+				cases: requestCases
+			});
+		});
+
+		describe('result', () => {
+			const resultCases = [
+				{
+					description: 'maps a cosignatory account',
+					config: { response: cosignatoryAccountInfoResponse },
+					expected: { result: cosignatoryAccountInfo }
+				},
+				{
+					description: 'maps a multisig account',
+					config: { response: multisigAccountInfoResponse },
+					expected: { result: multisigAccountInfo }
+				},
+				{
+					description: 'maps a main account linked key',
+					config: { response: mainAccountInfoResponse },
+					expected: { result: mainAccountInfo }
+				},
+				{
+					description: 'maps a remote account linked key',
+					config: { response: remoteAccountInfoResponse },
+					expected: { result: remoteAccountInfo }
+				},
+				{
+					description: 'returns null when the account does not exist',
+					config: { error: error404Response },
+					expected: { result: null }
+				}
+			];
+
+			runApiResultTests({ functionToTest: fetchAccountInfo, cases: resultCases });
+		});
+	});
+
+	describe('fetchAccountInfoByPublicKey', () => {
+		describe('request', () => {
+			const requestCases = [
+				{
+					description: 'requests the account by public key',
+					config: { params: accountInfoResponse.publicKey },
+					expected: { url: `${accountURL}?publicKey=${accountInfoResponse.publicKey}` }
+				}
+			];
+
+			runApiRequestTests({
+				functionToTest: fetchAccountInfoByPublicKey,
+				response: accountInfoResponse,
+				cases: requestCases
+			});
+		});
+
+		describe('result', () => {
+			const resultCases = [
+				{
+					description: 'maps the account',
+					config: { response: accountInfoResponse },
+					expected: { result: accountInfo }
+				},
+				{
+					description: 'returns null when the account does not exist',
+					config: { error: error404Response },
+					expected: { result: null }
+				}
+			];
+
+			runApiResultTests({ functionToTest: fetchAccountInfoByPublicKey, cases: resultCases });
+		});
+	});
+
 });

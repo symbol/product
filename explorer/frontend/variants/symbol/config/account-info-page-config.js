@@ -2,5 +2,6 @@
 
 /** @type {AccountInfoPageConfig} */
 export const accountInfoPageConfig = {
-	isEmptyBlockFilterVisible: false
+	isEmptyBlockFilterVisible: false,
+	isVestedBalanceVisible: false
 };
