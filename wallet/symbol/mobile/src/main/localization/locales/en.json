@@ -425,6 +425,8 @@
     "screen_harvesting_title_status": "Status",
     "screen_harvesting_widget_title": "Harvesting",
     "screen_history_alert_safetyWarning_description": "This transaction performs a high-risk operation that can change account permissions or control. If misused, it may result in permanent loss of access to the account or loss of funds.",
+    "screen_history_button_addRecipientToAddressBook": "Add Recipient To Address Book",
+    "screen_history_button_addSignerToAddressBook": "Add Signer To Address Book",
     "screen_history_chip_blocked": "Blocked",
     "screen_history_chip_from": "From",
     "screen_history_chip_harvested": "Harvested",
