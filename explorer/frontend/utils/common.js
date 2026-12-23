@@ -1,6 +1,9 @@
 import { TRANSACTION_CHART_TYPE } from '@/app/constants';
 import { getTransactionTypeInfo } from '@/variant/transaction/transaction-types';
 
+const BLOCK_DIFFICULTY_BASE = Math.pow(10, 14);
+const BLOCK_DIFFICULTY_DECIMALS = 2;
+
 /**
  * Checks if the value is numeric.
  * @param {any} value - Value.
@@ -160,6 +163,14 @@ export const formatTransactionsPerBlock = num => {
 
 	return Math.round(num);
 };
+
+/**
+ * Formats a block difficulty as a percent.
+ * @param {number} difficulty - The block difficulty.
+ * @returns {string} The block difficulty in percent.
+ */
+export const formatBlockDifficulty = difficulty =>
+	((difficulty / BLOCK_DIFFICULTY_BASE) * 100).toFixed(BLOCK_DIFFICULTY_DECIMALS);
 
 /**
  * Truncates a string.

@@ -1,7 +1,11 @@
 import '@testing-library/jest-dom';
 import { setDevice } from './__tests__/test-utils/device';
+import { configure } from '@testing-library/react';
 import { TextEncoder, TextDecoder } from 'util';
 import 'react-intersection-observer/test-utils';
+
+// Text queries skip the inactive tabs, which stay mounted but hidden.
+configure({ defaultIgnore: 'script, style, [hidden], [hidden] *' });
 
 jest.mock('@/app/contexts/ConfigContext', () => ({
 	__esModule: true,

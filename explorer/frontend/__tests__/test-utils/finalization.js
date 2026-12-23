@@ -1,4 +1,3 @@
-export const nodewatchHeightResponse = { height: '6500', finalizedHeight: '6120' };
 export const nodewatchEpochResponse = { epoch: '10' };
 export const nodewatchNetworkConfigResponse = { votingSetGrouping: '720', targetBlockGenerationTime: '30' };
 

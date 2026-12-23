@@ -1,5 +1,6 @@
 import { accountHarvestedBlockPageResult, accountPageResult } from '../test-utils/accounts';
 import { blockPageResult } from '../test-utils/blocks';
+import { runTestCases } from '../test-utils/page';
 import { transactionPageResult } from '../test-utils/transactions';
 import {
 	arrayToText,
@@ -7,6 +8,7 @@ import {
 	decodeTransactionMessage,
 	formatAccountCSV,
 	formatBlockCSV,
+	formatBlockDifficulty,
 	formatDate,
 	formatHarvestedBlockCSV,
 	formatMosaicCSV,
@@ -256,6 +258,33 @@ describe('utils/common', () => {
 			runFormatTransactionsPerBlockTest(NaN, '');
 			runFormatTransactionsPerBlockTest(undefined, '');
 		});
+	});
+
+	describe('formatBlockDifficulty', () => {
+		const runFormatBlockDifficultyTest = (description, config, expected) => {
+			it(description, () => {
+				// Act:
+				const result = formatBlockDifficulty(config.difficulty);
+
+				// Assert:
+				expect(result).toBe(expected.result);
+			});
+		};
+
+		const formatBlockDifficultyCases = [
+			{
+				description: 'returns the difficulty in percent',
+				config: { difficulty: 46021538159509 },
+				expected: { result: '46.02' }
+			},
+			{
+				description: 'returns the percent rounded to two decimals',
+				config: { difficulty: 12296000000000 },
+				expected: { result: '12.30' }
+			}
+		];
+
+		runTestCases(runFormatBlockDifficultyTest, formatBlockDifficultyCases);
 	});
 
 	describe('truncateString', () => {

@@ -1,3 +1,4 @@
+import { formatBlockDifficulty } from '@/app/utils/common';
 import {
 	createApiUrl,
 	createPage,
@@ -7,34 +8,30 @@ import {
 	makeRequest
 } from '@/app/utils/server';
 
+/** @typedef {import('@/app/types/Block').BlockInfo} BlockInfo */
+/** @typedef {import('@/app/types/Block').BlockListItem} BlockListItem */
+/** @typedef {import('@/app/types/Block').ChainStatus} ChainStatus */
 /**
- * @typedef Page
- * @property {Array} data - the page data, an array of objects
- * @property {number} pageNumber The page number
- */
-
-/**
- * @typedef ChainStatus
- * @property {number} height - the current chain height.
- * @property {number|null} finalizedHeight - the finalized height (null for NEM, which has no finalization).
+ * @template T
+ * @typedef {import('@/app/types/Page').Page<T>} Page
  */
 
 /**
  * Fetches the block page.
- * @param {object} searchParams - search parameters
- * @returns {Promise<Page>} block page
+ * @param {object} [searchParams] - Search parameters.
+ * @returns {Promise<Page<BlockListItem>>} The page of blocks.
  */
 export const fetchBlockPage = async searchParams => {
 	const searchCriteria = createSearchCriteria(searchParams);
 	const url = createSearchURL(createApiUrl('blocks'), searchCriteria);
-	const blocks = await makeRequest(url);
+	const blockDTOs = await makeRequest(url);
 
-	return createPage(blocks, searchCriteria.pageNumber, blockInfoFromDTO);
+	return createPage(blockDTOs, searchCriteria.pageNumber, blockListItemFromDTO);
 };
 
 /**
  * Fetches the chain height.
- * @returns {Promise<number>} the chain height
+ * @returns {Promise<number>} The chain height.
  */
 export const fetchChainHight = async () => {
 	const blockPage = await fetchBlockPage({ pageSize: 1 });
@@ -43,9 +40,8 @@ export const fetchChainHight = async () => {
 };
 
 /**
- * Fetches the chain status. NEM has no finalization, so finalizedHeight is always null and finality
- * is derived from the unwind limit instead (see utils/blocks getBlockStatus).
- * @returns {Promise<ChainStatus>} the chain status.
+ * Fetches the chain status.
+ * @returns {Promise<ChainStatus>} The chain status.
  */
 export const fetchChainStatus = async () => {
 	const height = await fetchChainHight();
@@ -54,29 +50,44 @@ export const fetchChainStatus = async () => {
 };
 
 /**
- * Fetches the block info.
- * @param {number} height - requested block height
- * @returns {Promise<Object>} block info
+ * Fetches block info by height.
+ * @param {number|string} height - Requested block height.
+ * @returns {Promise<BlockInfo|null>} The block info, null when the block is not found.
  */
 export const fetchBlockInfo = createTryFetchInfoFunction(async height => {
-	const block = await makeRequest(createApiUrl(`block/${height}`));
+	const blockDTO = await makeRequest(createApiUrl(`block/${height}`));
 
-	return blockInfoFromDTO(block);
+	return blockInfoFromDTO(blockDTO);
 });
 
 /**
- * Maps the block info from the DTO.
- * @param {object} data - raw data from response
- * @returns {object} mapped block info
+ * Converts a block DTO to a block list item.
+ * @param {object} blockDTO - The block DTO to convert.
+ * @returns {BlockListItem} The block list item.
  */
-const blockInfoFromDTO = data => ({
-	height: data.height,
-	timestamp: data.timestamp,
-	hash: data.hash,
-	signature: data.signature,
-	harvester: data.beneficiary,
-	size: data.size,
-	difficulty: ((data.difficulty / Math.pow(10, 14)) * 100).toFixed(2),
-	totalFee: data.totalFees,
-	transactionCount: data.totalTransactions
+const blockListItemFromDTO = blockDTO => ({
+	height: blockDTO.height,
+	timestamp: blockDTO.timestamp,
+	hash: blockDTO.hash,
+	harvester: blockDTO.beneficiary,
+	difficulty: formatBlockDifficulty(blockDTO.difficulty),
+	totalFee: blockDTO.totalFees,
+	transactionCount: blockDTO.totalTransactions
+});
+
+/**
+ * Converts a block DTO to a block info object.
+ * @param {object} blockDTO - The block DTO to convert.
+ * @returns {BlockInfo} The block info object.
+ */
+const blockInfoFromDTO = blockDTO => ({
+	height: blockDTO.height,
+	timestamp: blockDTO.timestamp,
+	hash: blockDTO.hash,
+	signature: blockDTO.signature,
+	harvester: blockDTO.beneficiary,
+	size: blockDTO.size,
+	difficulty: formatBlockDifficulty(blockDTO.difficulty),
+	totalFee: blockDTO.totalFees,
+	transactionCount: blockDTO.totalTransactions
 });

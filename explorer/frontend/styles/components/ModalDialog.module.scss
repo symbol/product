@@ -1,0 +1,28 @@
+@import '../variables';
+
+.modalDialog {
+	display: flex;
+	flex-direction: column;
+	gap: $spacing-base * 2;
+	width: auto;
+	min-width: min(40rem, 100%);
+	max-width: 90vw;
+	height: auto;
+	min-height: 25rem;
+	max-height: 90vh;
+}
+
+.content {
+	display: flex;
+	flex-direction: column;
+	gap: $spacing-base;
+	margin-bottom: -$spacing-padding;
+	padding-bottom: $spacing-padding;
+	overflow-y: auto;
+}
+
+.buttonClose {
+	position: absolute;
+	top: 2rem;
+	right: 2rem;
+}

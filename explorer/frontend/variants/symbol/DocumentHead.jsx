@@ -8,6 +8,7 @@ export const DocumentHead = () => (
 		<link rel="icon" href="/symbol/favicon.ico" />
 		<meta name="format-detection" content="telephone=no" />
 		<meta name="theme-color" content="#1b0a29" />
+		<meta name="color-scheme" content="dark" />
 		<meta name="description" content="Symbol Block Explorer" />
 		<link rel="apple-touch-icon" href="/symbol/logo192.png" />
 		<link rel="manifest" href="/symbol/manifest.json" />

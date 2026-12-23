@@ -1,13 +1,22 @@
 import '@testing-library/jest-dom';
 import { blockWithTransactions, emptyBlock } from '../../__fixtures__/local/block';
+import { blockWithTransactions as symbolBlockWithTransactions } from '../../__fixtures__/local/symbol/block-info';
+import { harvestFeeReceiptListItem as symbolHarvestFeeReceiptListItem } from '../../__fixtures__/local/symbol/block-receipt-list';
 import { transactionListConfirmed } from '../../__fixtures__/local/transaction-list-confirmed';
-import { runGetServerSidePropsTests, runRenderScenarioTests, runTableErrorTest, runTestCases } from '../test-utils/page';
+import {
+	clickText,
+	runGetServerSidePropsTests,
+	runRenderScenarioTests,
+	runSearchCriteriaTests,
+	runTestCases
+} from '../test-utils/page';
 import * as BlockService from '@/app/api/blocks';
 import * as TransactionService from '@/app/api/transactions';
 import { MAX_TRANSACTION_SQUARES } from '@/app/components/ValueTransactionSquares';
 import config from '@/app/config';
 import BlockInfo, { getServerSideProps } from '@/app/pages/blocks/[height]';
 import { truncateString } from '@/app/utils';
+import * as ReceiptService from '@/app/variants/symbol/api/receipts';
 import { render, waitFor } from '@testing-library/react';
 
 // Mocks
@@ -26,9 +35,17 @@ jest.mock('@/app/api/transactions', () => {
 	};
 });
 
+jest.mock('@/app/variants/symbol/api/receipts', () => {
+	return {
+		__esModule: true,
+		...jest.requireActual('@/app/variants/symbol/api/receipts')
+	};
+});
+
 beforeEach(() => {
 	jest.spyOn(TransactionService, 'fetchTransactionPage').mockResolvedValue(blockTransactionPage);
 	jest.spyOn(BlockService, 'fetchChainStatus').mockResolvedValue(createdChainStatus);
+	jest.spyOn(ReceiptService, 'fetchBlockReceiptPage').mockResolvedValue(symbolBlockReceiptPage);
 });
 
 // Constants
@@ -36,6 +53,8 @@ beforeEach(() => {
 const SCREEN_TEXT = {
 	sectionBlock: 'section_block',
 	sectionTransactions: 'section_transactions',
+	sectionContent: 'section_content',
+	sectionReceipts: 'section_receipts',
 	fieldHeight: 'field_height',
 	fieldStatus: 'field_status',
 	fieldTimestamp: 'field_timestamp',
@@ -48,17 +67,18 @@ const SCREEN_TEXT = {
 	fieldDifficulty: 'field_difficulty',
 	fieldSignature: 'field_signature',
 	fieldHash: 'field_hash',
+	fieldTransactionsHash: 'field_transactionsHash',
+	fieldReceiptsHash: 'field_receiptsHash',
+	fieldStateHash: 'field_stateHash',
+	buttonViewMore: 'button_viewMore',
 	labelCreated: 'label_created',
 	labelSafe: 'label_safe',
 	labelFinalized: 'label_finalized',
 	messageEmptyTable: 'message_emptyTable',
 	messageTooManyTransactions: 'message_tooManyTransactionsToVisualize',
 	tableFieldHash: 'table_field_hash',
-	tableFieldType: 'table_field_type',
-	tableFieldSenderAddress: 'table_field_senderAddress',
-	tableFieldRecipientAddress: 'table_field_recipientAddress',
-	tableFieldValue: 'table_field_value',
-	tableFieldFee: 'table_field_fee'
+	tableFieldFee: 'table_field_fee',
+	receiptTypeHarvestFee: 'receiptType_harvestFee'
 };
 
 const mockedChartText = 'Mocked React ApexCharts';
@@ -82,6 +102,7 @@ const emptyPage = {
 	data: [],
 	pageNumber: 1
 };
+const blockTransactionHashes = blockTransactionPage.data.map(transaction => truncateString(transaction.hash, 'hash'));
 
 // NEM specific constants
 
@@ -92,6 +113,14 @@ const nemSafeChainStatus = { height: blockWithTransactions.height + config.PUBLI
 const symbolFinalizedChainStatus = {
 	height: blockWithTransactions.height,
 	finalizedHeight: blockWithTransactions.height
+};
+const symbolBlockReceiptPage = {
+	data: [symbolHarvestFeeReceiptListItem],
+	pageNumber: 1
+};
+const symbolReceiptSearchCriteria = {
+	pageNumber: 1,
+	height: blockWithTransactions.height
 };
 
 // Tests
@@ -296,39 +325,105 @@ describe('BlockInfo', () => {
 							blockWithTransactions.hash
 						]
 					}
+				},
+				{
+					description: 'renders the transactions root hash, statements root hash and state hash',
+					variants: ['symbol'],
+					config: { blockInfo: symbolBlockWithTransactions },
+					expected: {
+						texts: [
+							SCREEN_TEXT.fieldTransactionsHash,
+							symbolBlockWithTransactions.transactionsHash,
+							SCREEN_TEXT.fieldReceiptsHash,
+							symbolBlockWithTransactions.receiptsHash,
+							SCREEN_TEXT.fieldStateHash,
+							symbolBlockWithTransactions.stateHash
+						],
+						textOccurrences: { [SCREEN_TEXT.buttonViewMore]: 1 }
+					}
+				},
+				{
+					description: 'does not render the transactions root hash, statements root hash and state hash',
+					variants: ['nem'],
+					config: { blockInfo: blockWithTransactions },
+					expected: {
+						hiddenTexts: [
+							SCREEN_TEXT.fieldTransactionsHash,
+							SCREEN_TEXT.fieldReceiptsHash,
+							SCREEN_TEXT.fieldStateHash,
+							SCREEN_TEXT.buttonViewMore
+						]
+					}
 				}
 			];
 
 			runRenderScenarioTests({ renderPage, cases: detailsCases });
 		});
 
-		describe('section: transactions', () => {
-			const renderBlockInfo = () => render(<BlockInfo blockInfo={blockWithTransactions} />);
-
-			const transactionsCases = [
+		describe('section: content', () => {
+			const contentCases = [
 				{
-					description: 'renders the table headers and transaction rows',
+					description: 'renders the content section with the transactions and receipts tabs and the transactions selected',
+					variants: ['symbol'],
 					config: { blockInfo: blockWithTransactions },
 					expected: {
 						texts: [
+							SCREEN_TEXT.sectionContent,
 							SCREEN_TEXT.sectionTransactions,
-							SCREEN_TEXT.tableFieldHash,
-							SCREEN_TEXT.tableFieldType,
-							SCREEN_TEXT.tableFieldSenderAddress,
-							SCREEN_TEXT.tableFieldRecipientAddress,
-							SCREEN_TEXT.tableFieldValue,
-							SCREEN_TEXT.tableFieldFee
+							SCREEN_TEXT.sectionReceipts
 						],
-						asyncTexts: blockTransactionPage.data.map(transaction => truncateString(transaction.hash, 'hash'))
+						asyncTexts: blockTransactionHashes,
+						hiddenTexts: [SCREEN_TEXT.receiptTypeHarvestFee]
+					}
+				},
+				{
+					description: 'renders the transactions section and does not render the tabs',
+					variants: ['nem'],
+					config: { blockInfo: blockWithTransactions },
+					expected: {
+						textOccurrences: { [SCREEN_TEXT.sectionTransactions]: 1 },
+						asyncTexts: blockTransactionHashes,
+						hiddenTexts: [
+							SCREEN_TEXT.sectionContent,
+							SCREEN_TEXT.sectionReceipts
+						]
+					}
+				},
+				{
+					description: 'renders the receipts and does not render the transactions when the receipts tab is selected',
+					variants: ['symbol'],
+					config: {
+						blockInfo: blockWithTransactions,
+						actions: [clickText(SCREEN_TEXT.sectionReceipts)]
+					},
+					expected: {
+						asyncTexts: [
+							SCREEN_TEXT.receiptTypeHarvestFee,
+							symbolHarvestFeeReceiptListItem.recipientAddress
+						],
+						hiddenTexts: [
+							SCREEN_TEXT.tableFieldHash,
+							SCREEN_TEXT.tableFieldFee
+						]
 					}
 				}
 			];
 
-			runRenderScenarioTests({ renderPage, cases: transactionsCases });
+			runRenderScenarioTests({ renderPage, cases: contentCases });
 
-			runTableErrorTest('renders the try-again action when the transaction request fails', {
-				renderPage: renderBlockInfo,
-				request: [TransactionService, 'fetchTransactionPage']
+			const receiptRequestCases = [
+				{
+					description: 'requests the receipts when the receipts tab is not selected',
+					variants: ['symbol'],
+					config: { blockInfo: blockWithTransactions },
+					expected: { searchCriteria: symbolReceiptSearchCriteria }
+				}
+			];
+
+			runSearchCriteriaTests({
+				renderPage,
+				request: [ReceiptService, 'fetchBlockReceiptPage'],
+				cases: receiptRequestCases
 			});
 		});
 	});

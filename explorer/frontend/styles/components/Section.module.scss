@@ -20,6 +20,10 @@
 	float: right;
 }
 
+.tabContent:not([hidden]) {
+	display: contents;
+}
+
 .tab {
 	padding-bottom: $spacing-base / 2;
 	color: $color-tab-inactive;
