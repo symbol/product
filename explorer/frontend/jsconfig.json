@@ -15,6 +15,7 @@
 			"@/app/utils": ["utils"],
 			"@/app/utils/*": ["utils/*"],
 			"@/app/variants/*": ["variants/*"],
+			"@/app/widgets/*": ["widgets/*"],
 			"@/contract/*": ["contract/*"],
 			"@/variant/*": ["variants/nem/*"]
 		}
