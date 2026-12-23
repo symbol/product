@@ -1,5 +1,4 @@
-import { stubHarvestedBlocks } from './fixtures';
-import { stubPage } from './stub';
+import { REWARD_TYPE } from '@/app/constants';
 import {
 	createApiUrl,
 	createPage,
@@ -66,7 +65,18 @@ export const fetchAccountInfoByPublicKey = createTryFetchInfoFunction(async publ
 	return accountInfoFromDTO(accountInfo);
 });
 
-export const fetchAccountHarvestedBlockPage = stubPage(stubHarvestedBlocks);
+/**
+ * Fetches the account harvested block page.
+ * @param {object} searchParams - search parameters, including the account "address".
+ * @returns {Promise<Page>} harvested block page.
+ */
+export const fetchAccountHarvestedBlockPage = async searchParams => {
+	const searchCriteria = createSearchCriteria(searchParams);
+	const url = createSearchURL(createApiUrl('account/harvests'), searchCriteria);
+	const harvests = await makeRequest(url);
+
+	return createPage(harvests, searchCriteria.pageNumber, harvestedBlockFromDTO);
+};
 
 /**
  * Maps the account detail DTO to the shared account page fields.
@@ -114,4 +124,16 @@ const accountListItemFromDTO = data => ({
 	importance: data.importance * 100,
 	isMultisig: data.isMultisig,
 	isHarvestingActive: data.isHarvestingActive
+});
+
+/**
+ * Maps the harvested block from the harvest DTO.
+ * @param {object} data - raw data from response.
+ * @returns {object} mapped harvested block.
+ */
+const harvestedBlockFromDTO = data => ({
+	height: data.height,
+	timestamp: data.timestamp,
+	amount: data.amount,
+	type: REWARD_TYPE.HARVESTING
 });
