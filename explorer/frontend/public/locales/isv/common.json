@@ -408,6 +408,6 @@
 	"footer_title_section_2": "Produkti",
 	"footer_link_techRef": "Tehnična Referencija",
 	"footer_link_docs": "Dokumentacija",
-	"footer_link_faucet": "XEM Faucet",
+	"footer_link_faucet": "{{ticker}} Faucet",
 	"footer_link_supernode": "Programma Supernody"
 }

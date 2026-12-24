@@ -408,6 +408,6 @@
 	"footer_title_section_2": "Products",
 	"footer_link_techRef": "Technical Reference",
 	"footer_link_docs": "Documentation",
-	"footer_link_faucet": "XEM Faucet",
+	"footer_link_faucet": "{{ticker}} Faucet",
 	"footer_link_supernode": "Supernode Program"
 }
