@@ -1,0 +1,17 @@
+.animatedLogo {
+	animation: logo 2s infinite;
+}
+
+@keyframes logo {
+	15% {
+		transform: scale(1);
+	}
+
+	20% {
+		transform: scale(0.95);
+	}
+
+	25% {
+		transform: scale(1);
+	}
+}
