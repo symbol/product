@@ -2629,9 +2629,7 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 		self.assertEqual([
 			'idx_symbol_account_list_ranks_address',
 			'idx_symbol_account_mosaics_address',
-			'idx_symbol_account_mosaics_mosaic',
 			'idx_symbol_account_refresh_accounts_address_height_desc',
-			'idx_symbol_account_refresh_accounts_address_text',
 			'idx_symbol_account_refresh_accounts_importance_desc',
 			'idx_symbol_account_refresh_accounts_search_order',
 			'idx_symbol_account_refresh_mosaics_address',
@@ -2639,11 +2637,7 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 			'idx_symbol_account_refresh_state_last_completed_height',
 			'idx_symbol_account_refresh_state_last_successful_run_id',
 			'idx_symbol_account_refresh_state_status',
-			'idx_symbol_account_restrictions_updated_height',
-			'idx_symbol_accounts_address_height',
-			'idx_symbol_accounts_eligible',
-			'idx_symbol_accounts_harvesting',
-			'idx_symbol_accounts_importance_desc'
+			'idx_symbol_account_restrictions_updated_height'
 		], [row[0] for row in cursor.fetchall()])
 		self._assert_rank_primary_key_valid(cursor)
 
@@ -3844,16 +3838,18 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 			SELECT indexname
 			FROM pg_indexes
 			WHERE schemaname = 'public'
+				AND indexname LIKE 'idx_symbol_blocks%'
 			ORDER BY indexname
 			'''
 		)
 		indexes = [result[0] for result in cursor.fetchall()]
 
-		self.assertIn('idx_symbol_blocks_beneficiary_timestamp_cover', indexes)
-		self.assertIn('idx_symbol_blocks_height_desc', indexes)
-		self.assertIn('idx_symbol_blocks_signer_address', indexes)
-		self.assertIn('idx_symbol_blocks_timestamp', indexes)
-		self.assertIn('idx_symbol_blocks_tx_statistics_cover', indexes)
+		self.assertEqual([
+			'idx_symbol_blocks_beneficiary_timestamp_cover',
+			'idx_symbol_blocks_height_desc',
+			'idx_symbol_blocks_timestamp',
+			'idx_symbol_blocks_tx_statistics_cover'
+		], indexes)
 
 	@staticmethod
 	def _fetch_block_beneficiary_index(database):
@@ -4008,10 +4004,6 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 				'CREATE INDEX idx_symbol_receipts_height_type ON public.symbol_receipts USING btree (height DESC, receipt_type)'
 			),
 			(
-				'idx_symbol_receipts_mosaic',
-				'CREATE INDEX idx_symbol_receipts_mosaic ON public.symbol_receipts USING btree (mosaic_id)'
-			),
-			(
 				'idx_symbol_receipts_recipient_group_height',
 				'CREATE INDEX idx_symbol_receipts_recipient_group_height ON public.symbol_receipts '
 				'USING btree (recipient_address, receipt_group, height DESC)'
@@ -4020,10 +4012,6 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 				'idx_symbol_receipts_sender_group_height',
 				'CREATE INDEX idx_symbol_receipts_sender_group_height ON public.symbol_receipts '
 				'USING btree (sender_address, receipt_group, height DESC)'
-			),
-			(
-				'idx_symbol_receipts_target',
-				'CREATE INDEX idx_symbol_receipts_target ON public.symbol_receipts USING btree (target_address)'
 			),
 			(
 				'idx_symbol_receipts_target_group_height',
@@ -4309,15 +4297,11 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 			'idx_symbol_transaction_addresses_address_list_order',
 			'idx_symbol_transaction_addresses_height',
 			'idx_symbol_transaction_mosaics_height',
-			'idx_symbol_transaction_mosaics_mosaic_height',
 			'idx_symbol_transaction_mosaics_mosaic_role_list_order',
 			'idx_symbol_transactions_height_all',
 			'idx_symbol_transactions_height_desc',
-			'idx_symbol_transactions_list_sequence_desc',
 			'idx_symbol_transactions_recipient_height',
-			'idx_symbol_transactions_signer_address',
 			'idx_symbol_transactions_signer_height',
-			'idx_symbol_transactions_timestamp',
 			'idx_symbol_transactions_top_level_signer_address_height',
 			'idx_symbol_transactions_top_level_type_height',
 			'idx_symbol_transactions_type_height'
@@ -4551,7 +4535,6 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 			WHERE schemaname = 'public'
 				AND indexname IN (
 					'idx_symbol_transactions_height_desc',
-					'idx_symbol_transactions_list_sequence_desc',
 					'idx_symbol_transactions_top_level_signer_address_height',
 					'idx_symbol_transactions_top_level_type_height'
 				)
@@ -4565,11 +4548,6 @@ class SymbolDatabaseTest(TestCase):  # pylint: disable=too-many-public-methods
 				'idx_symbol_transactions_height_desc',
 				'CREATE INDEX idx_symbol_transactions_height_desc ON public.symbol_transactions USING btree '
 				'(height DESC, id DESC) WHERE (is_embedded = false)'
-			),
-			(
-				'idx_symbol_transactions_list_sequence_desc',
-				'CREATE INDEX idx_symbol_transactions_list_sequence_desc ON public.symbol_transactions USING btree '
-				'(list_sequence DESC) WHERE (is_embedded = false)'
 			),
 			TRANSACTION_TOP_LEVEL_SIGNER_ADDRESS_INDEX,
 			TRANSACTION_TOP_LEVEL_TYPE_INDEX
