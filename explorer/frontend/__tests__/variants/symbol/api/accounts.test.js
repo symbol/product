@@ -1,3 +1,4 @@
+import { accountHarvestListResponse } from '../../../../__fixtures__/api/symbol/account-harvest-list';
 import {
 	accountInfoResponse,
 	cosignatoryAccountInfoResponse,
@@ -6,6 +7,7 @@ import {
 	remoteAccountInfoResponse
 } from '../../../../__fixtures__/api/symbol/account-info';
 import { accountListResponse } from '../../../../__fixtures__/api/symbol/account-list';
+import { accountHarvestedBlockList } from '../../../../__fixtures__/local/symbol/account-harvested-block-list';
 import {
 	accountInfo,
 	cosignatoryAccountInfo,
@@ -16,7 +18,12 @@ import {
 import { accountList } from '../../../../__fixtures__/local/symbol/account-list';
 import { error404Response, runApiRequestTests, runApiResultTests } from '../../../test-utils/api';
 import * as utils from '@/app/utils/server';
-import { fetchAccountInfo, fetchAccountInfoByPublicKey, fetchAccountPage } from '@/app/variants/symbol/api/accounts';
+import {
+	fetchAccountHarvestedBlockPage,
+	fetchAccountInfo,
+	fetchAccountInfoByPublicKey,
+	fetchAccountPage
+} from '@/app/variants/symbol/api/accounts';
 
 // Mocks
 
@@ -30,10 +37,12 @@ jest.mock('@/app/utils/server', () => {
 // Constants
 
 const accountURL = 'https://explorer.backend/account';
+const accountHarvestsURL = 'https://explorer.backend/account/harvests';
 const accountsURL = 'https://explorer.backend/accounts';
 const firstPageURL = `${accountsURL}?limit=10&offset=0`;
 const emptyPageResponse = [];
 const mosaicId = '3B1EE79644348F2A';
+const harvesterAddress = 'TBQLP7SU7WMUK3XYMIJZPWIT2HJ3PTVJPWFJNJQ';
 
 // Tests
 
@@ -210,4 +219,62 @@ describe('variants/symbol/api/accounts', () => {
 		});
 	});
 
+	describe('fetchAccountHarvestedBlockPage', () => {
+		describe('request', () => {
+			const requestCases = [
+				{
+					description: 'requests the account harvests by address',
+					config: { params: { address: harvesterAddress } },
+					expected: { url: `${accountHarvestsURL}?limit=10&offset=0&address=${harvesterAddress}` }
+				},
+				{
+					description: 'requests the given page when "pageNumber" and "pageSize" are provided',
+					config: { params: { address: harvesterAddress, pageNumber: 3, pageSize: 25 } },
+					expected: { url: `${accountHarvestsURL}?limit=25&offset=50&address=${harvesterAddress}` }
+				}
+			];
+
+			runApiRequestTests({
+				functionToTest: fetchAccountHarvestedBlockPage,
+				response: emptyPageResponse,
+				cases: requestCases
+			});
+		});
+
+		describe('result', () => {
+			const resultCases = [
+				{
+					description: 'maps the harvested blocks',
+					config: { params: { address: harvesterAddress }, response: accountHarvestListResponse },
+					expected: {
+						result: {
+							data: accountHarvestedBlockList,
+							pageNumber: 1
+						}
+					}
+				},
+				{
+					description: 'returns an empty page when there are no harvested blocks',
+					config: { params: { address: harvesterAddress }, response: emptyPageResponse },
+					expected: {
+						result: {
+							data: [],
+							pageNumber: 1
+						}
+					}
+				}
+			];
+
+			runApiResultTests({ functionToTest: fetchAccountHarvestedBlockPage, cases: resultCases });
+
+			it('propagates a bad request error', async () => {
+				// Arrange:
+				const error = { response: { status: 400 } };
+				jest.spyOn(utils, 'makeRequest').mockRejectedValue(error);
+
+				// Act + Assert:
+				await expect(fetchAccountHarvestedBlockPage({ address: harvesterAddress })).rejects.toBe(error);
+			});
+		});
+	});
 });
