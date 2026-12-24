@@ -414,6 +414,6 @@
 	"footer_title_section_2": "製品",
 	"footer_link_techRef": "技術リファレンス",
 	"footer_link_docs": "ドキュメント",
-	"footer_link_faucet": "XEMファウセット",
+	"footer_link_faucet": "{{ticker}}ファウセット",
 	"footer_link_supernode": "スーパーノードプログラム"
 }
