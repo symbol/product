@@ -7,7 +7,7 @@ import ValueMosaic from '@/app/components/ValueMosaic';
 import ValueNamespace from '@/app/components/ValueNamespace';
 import ValueTransactionType from '@/app/components/ValueTransactionType';
 import styles from '@/app/styles/components/TransactionBodyFields.module.scss';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 
 const MAX_LIST_ITEM_COUNT = 5;
 const EMPTY_LIST_TEXT = '-';

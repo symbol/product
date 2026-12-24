@@ -10,7 +10,7 @@ import ValueMosaic from './ValueMosaic';
 import ValueTransactionType from './ValueTransactionType';
 import styles from '@/app/styles/components/Filter.module.scss';
 import { createAssetURL, useDataManager, useDebounce } from '@/app/utils';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 import { useEffect, useState } from 'react';
 
 const renderItem = (item, type, onSelect) => {

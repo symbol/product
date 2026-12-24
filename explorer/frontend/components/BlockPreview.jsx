@@ -9,7 +9,7 @@ import ValueTransactionSquares from './ValueTransactionSquares';
 import styles from '@/app/styles/components/BlockPreview.module.scss';
 import { createAssetURL, createPageHref } from '@/app/utils';
 import Link from 'next/link';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 import { useEffect, useState } from 'react';
 
 const BlockExpanded = ({ data, transactions, chainStatus, isTransactionSquaresRendered, onClose }) => {

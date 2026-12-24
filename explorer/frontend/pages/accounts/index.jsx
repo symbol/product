@@ -15,8 +15,8 @@ import config from '@/app/config';
 import styles from '@/app/styles/pages/Home.module.scss';
 import { formatAccountCSV, usePagination } from '@/app/utils';
 import Head from 'next/head';
-import { useTranslation } from 'next-i18next';
-import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
+import { useTranslation } from 'next-i18next/pages';
+import { serverSideTranslations } from 'next-i18next/pages/serverSideTranslations';
 
 export const getServerSideProps = async ({ locale }) => {
 	const page = await fetchAccountPage();

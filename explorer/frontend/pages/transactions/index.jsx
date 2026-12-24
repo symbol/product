@@ -28,8 +28,8 @@ import {
 } from '@/app/utils';
 import { TRANSACTION_TYPE } from '@/variant/transaction/transaction-types';
 import Head from 'next/head';
-import { useTranslation } from 'next-i18next';
-import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
+import { useTranslation } from 'next-i18next/pages';
+import { serverSideTranslations } from 'next-i18next/pages/serverSideTranslations';
 
 export const getServerSideProps = async ({ locale }) => {
 	const transactionsPage = await fetchTransactionPage();
