@@ -8,5 +8,9 @@ export const requiredComponents = [
 	{
 		path: 'DocumentHead',
 		exportName: 'DocumentHead'
+	},
+	{
+		path: 'components/PageLoadingLogo',
+		exportName: 'PageLoadingLogo'
 	}
 ];

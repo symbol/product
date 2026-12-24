@@ -1,0 +1,33 @@
+.animatedLogo {
+	path:nth-child(1) {
+		transform-origin: center;
+		animation: logo 2s infinite;
+		animation-delay: 500ms;
+	}
+
+	path:nth-child(2) {
+		transform-origin: center;
+		animation: logo 2s infinite;
+		animation-delay: 250ms;
+	}
+
+	path:nth-child(3) {
+		transform-origin: center;
+		animation: logo 2s infinite;
+		animation-delay: 0;
+	}
+}
+
+@keyframes logo {
+	15% {
+		transform: scale(1);
+	}
+
+	20% {
+		transform: scale(0.95);
+	}
+
+	25% {
+		transform: scale(1);
+	}
+}
