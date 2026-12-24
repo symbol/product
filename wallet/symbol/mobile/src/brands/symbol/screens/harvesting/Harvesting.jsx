@@ -32,6 +32,7 @@ import {
 	useWalletRefreshLifecycle
 } from '@/app/hooks';
 import { $t } from '@/app/localization';
+import { getReservedAmountsInfo } from '@/app/utils';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
@@ -118,11 +119,19 @@ export const Harvesting = () => {
 	// Transaction Fees
 	const isStartReady = actionType === HarvestingAction.START && !!nodeUrl;
 	const isStopReady = actionType === HarvestingAction.STOP;
-	const { data: transactionFees, isReady: isFeesReady } = useTransactionFees({
+	const { data: transactionFees, reservedAmounts, isReady: isFeesReady } = useTransactionFees({
 		createTransaction,
 		walletController,
 		isActive: isStartReady || isStopReady,
-		dependencies: [actionType, nodeUrl, senderAddress]
+		dependencies: [actionType, nodeUrl, senderAddress],
+		transactionFeeTierLevel: feeLevel,
+		senderAccountInfo: selectedAccount
+	});
+	const reservedAmountsInfo = getReservedAmountsInfo({
+		reservedAmounts,
+		signerAccountInfo: walletController.currentAccountInfo,
+		senderAccountInfo: selectedAccount,
+		networkProperties
 	});
 
 	// Derived State
@@ -132,7 +141,8 @@ export const Harvesting = () => {
 		|| isLoading
 		|| isPendingTransaction
 		|| (actionType === HarvestingAction.START
-			&& !nodeUrl);
+			&& !nodeUrl)
+		|| reservedAmountsInfo?.isBalanceSufficient === false;
 
 	// Initialization and loading subscription
 	const loadAll = useCallback(() => {
@@ -262,6 +272,7 @@ export const Harvesting = () => {
 											feeLevel={feeLevel}
 											onFeeLevelChange={setFeeLevel}
 											ticker={ticker}
+											reservedAmountsInfo={reservedAmountsInfo}
 											isNodeSelectorVisible={isNodeSelectorVisible}
 											isFeeSelectorVisible={Boolean(transactionFees)}
 										/>

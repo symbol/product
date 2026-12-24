@@ -63,6 +63,7 @@ export class AccountService {
 		const multisigAddresses = extractAddressFromList(meta.cosignatoryOf);
 		const isMultisig = cosignatories.length > 0;
 		const minApproval = extractMinApproval(account.multisigInfo.minCosignatories, cosignatories);
+		const minApprovalRaw = account.multisigInfo.minCosignatories;
 
 		return {
 			address: account.address,
@@ -73,7 +74,7 @@ export class AccountService {
 			isMultisig,
 			multisigAddresses,
 			cosignatories,
-			...(isMultisig ? { minApproval } : {})
+			...(isMultisig ? { minApproval, minApprovalRaw } : {})
 		};
 	};
 

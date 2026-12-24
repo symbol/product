@@ -147,8 +147,8 @@ export const TokenDetails = ({ route }) => {
 
 	const isSendReceiveButtonsDisabled = isTokenExpired;
 
-	// App actions for the token chain
-	const actions = tokenDetailsScreenConfig.actionsByChain[chainName] ?? EMPTY_ACTIONS;
+	// Brand actions
+	const brandActions = tokenDetailsScreenConfig.actionsByChain[chainName] ?? EMPTY_ACTIONS;
 
 	return (
 		<Screen refresh={{ onRefresh: dataManager.call, isRefreshing: dataManager.isLoading }}>
@@ -211,7 +211,7 @@ export const TokenDetails = ({ route }) => {
 								</Spacer>
 							</Card>
 						)}
-						{actions.map(({ id, Component }) => (
+						{brandActions.map(({ id, Component }) => (
 							<Component
 								key={id}
 								token={token}

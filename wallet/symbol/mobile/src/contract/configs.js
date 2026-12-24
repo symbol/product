@@ -61,6 +61,11 @@ export const requiredConfigs = [
 		exportName: 'mnemonicViewConfig', 
 		typeName: 'MnemonicViewConfig' 
 	},
+	{
+		path: 'config/multisig-screen-config',
+		exportName: 'multisigScreenConfig',
+		typeName: 'MultisigScreenConfig'
+	},
 	{ 
 		path: 'config/send-receive-buttons-config', 
 		exportName: 'sendReceiveButtonsConfig', 
@@ -85,5 +90,10 @@ export const requiredConfigs = [
 		path: 'config/token-details-screen-config', 
 		exportName: 'tokenDetailsScreenConfig', 
 		typeName: 'TokenDetailsScreenConfig' 
+	},
+	{
+		path: 'config/transaction-details-screen-config',
+		exportName: 'transactionDetailsScreenConfig',
+		typeName: 'TransactionDetailsScreenConfig'
 	}
 ];

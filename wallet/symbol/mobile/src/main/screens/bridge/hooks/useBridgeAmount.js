@@ -1,4 +1,4 @@
-import { calculateReservedFeeAmount, formatAmountInput, getAvailableBalance } from '@/app/utils';
+import { formatAmountInput, getAvailableBalance, getTotalFeeAmount } from '@/app/utils';
 import { useState } from 'react';
 
 /** @typedef {import('@/app/screens/bridge/types/Bridge').StepFees} StepFees */
@@ -45,14 +45,7 @@ const calculateAvailableBalance = (source, stepFees, transactionFeeTierLevel) =>
 	if (!feeTiers.length)
 		return '0';
 
-	const { currentAccountInfo, networkProperties } = source.walletController;
-	const reservedFeeAmount = calculateReservedFeeAmount(
-		source.chainName,
-		feeTiers,
-		transactionFeeTierLevel,
-		networkProperties,
-		currentAccountInfo
-	);
+	const reservedFeeAmount = getTotalFeeAmount(feeTiers, transactionFeeTierLevel);
 
 	return getAvailableBalance(source.token, nativeCurrencyId, reservedFeeAmount);
 };

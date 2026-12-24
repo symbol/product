@@ -156,6 +156,7 @@ const buildSingleAccountBundle = innerTransactions => new TransactionBundle(
 			type: TransactionType.AGGREGATE_COMPLETE,
 			innerTransactions,
 			signerPublicKey: currentAccount.publicKey,
+			signerAddress: currentAccount.address,
 			fee: createTransactionFee(networkProperties, '0'),
 			deadline: createDeadline(SINGLE_TRANSACTION_DEADLINE_HOURS, networkProperties.epochAdjustment)
 		}
@@ -169,6 +170,7 @@ const buildMultisigBundle = innerTransactions => {
 	const hashLockTransaction = {
 		type: TransactionType.HASH_LOCK,
 		signerPublicKey: currentAccount.publicKey,
+		signerAddress: currentAccount.address,
 		token: {
 			id: networkProperties.networkCurrency.id,
 			amount: HASH_LOCK_AMOUNT,
@@ -191,7 +193,7 @@ const buildMultisigBundle = innerTransactions => {
 
 	return new TransactionBundle(
 		[hashLockTransaction, aggregateBondedTransaction],
-		{ type: TransactionBundleType.MULTISIG_DELEGATED_HARVESTING, cosignaturePrivateKeys: [] }
+		{ type: TransactionBundleType.MULTISIG_DELEGATED_HARVESTING }
 	);
 };
 

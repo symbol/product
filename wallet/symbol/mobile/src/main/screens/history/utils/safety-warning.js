@@ -4,15 +4,7 @@ import { $t } from '@/app/localization';
 
 /** @typedef {import('@/app/types/Transaction').Transaction} Transaction */
 /** @typedef {import('@/app/types/Network').ChainName} ChainName */
-/** @typedef {import('@/app/types/ColorVariants').SemanticRoleColorVariants} SemanticRoleColorVariants */
-
-/**
- * Safety warning alert display data.
- * @typedef {object} SafetyWarningAlertData
- * @property {boolean} isVisible - Whether the alert should be displayed.
- * @property {string} [text] - Alert message text.
- * @property {SemanticRoleColorVariants} [variant] - Semantic color variant for styling.
- */
+/** @typedef {import('@/app/types/Alert').AlertData} AlertData */
 
 /**
  * Checks if a transaction is potentially dangerous (could result in loss of access).
@@ -36,7 +28,7 @@ export const isTransactionDangerous = (transaction, chainName) => {
  * Creates alert data for dangerous transaction warnings.
  * @param {boolean} isTransactionDangerous - Whether the transaction is dangerous.
  * @param {boolean} isCosignable - Whether the transaction can be cosigned.
- * @returns {SafetyWarningAlertData} Alert display data.
+ * @returns {AlertData} Alert display data.
  */
 export const createSafetyWarningAlertData = (isTransactionDangerous, isCosignable) => {
 	if (!isTransactionDangerous || !isCosignable)

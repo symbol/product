@@ -5,6 +5,8 @@
 /** @typedef {import('@/app/types/Price').Price} Price */
 /** @typedef {import('@/app/types/RefreshController').RefreshController} RefreshController */
 /** @typedef {import('@/app/types/Token').Token} Token */
+/** @typedef {import('@/app/types/Transaction').Transaction} Transaction */
+/** @typedef {import('@/app/types/Transaction').ReservedAmountsInfo} ReservedAmountsInfo */
 /** @typedef {import('@/app/types/Transaction').TransactionFeeTierLevel} TransactionFeeTierLevel */
 /** @typedef {import('@/app/types/Transaction').TransactionFeeTiers} TransactionFeeTiers */
 
@@ -29,6 +31,9 @@
  * @property {TransactionFeeTierLevel} value - Selected fee tier level.
  * @property {string} ticker - Fee currency ticker.
  * @property {NetworkProperties} networkProperties - Network properties of the fee chain.
+ * @property {ReservedAmountsInfo|null} [reservedAmountsInfo] - Info whether the transaction signer (and in case of
+ * a multisig transaction, the sender) has enough balance to pay the fees and any locked amounts, or null until known.
+ * No alert is shown without it.
  * @property {function(TransactionFeeTierLevel): void} onChange - Callback when the selected fee tier level is changed.
  */
 
@@ -47,6 +52,15 @@
  * @property {WalletAccount} currentAccount - Current account of the token chain.
  * Might be different from the token owner for which we show balance.
  * @property {NetworkProperties} networkProperties - Network properties of the token chain.
+ */
+
+/**
+ * Props that TransactionDetails passes to an action item component.
+ * @typedef {object} TransactionDetailsActionProps
+ * @property {Transaction} transaction - Transaction shown on the screen.
+ * @property {ChainName} chainName - Chain the transaction belongs to.
+ * @property {WalletAccount} currentAccount - Current account of the transaction chain.
+ * @property {NetworkProperties} networkProperties - Network properties of the transaction chain.
  */
 
 /**

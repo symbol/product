@@ -66,6 +66,10 @@ const SCREEN_TEXT = {
 	textManageTitle: 'screen_harvesting_title_manage',
 	textNodeUrlField: 'fieldTitle_nodeUrl',
 
+	// Fee alert
+	textAlertMultisigInsufficientBalance: 'component_feeSelector_alert_insufficientBalance_description '
+		+ 'component_feeSelector_alert_multisigHashLock_description',
+
 	// Sender selector
 	textSenderTitle: 'screen_harvesting_title_account',
 	senderTabCurrentAccount: 'component_selectTransactionSender_tab_currentAccount',
@@ -120,6 +124,11 @@ const accountInfoNoKeys = AccountInfoFixtureBuilder
 	.setImportance(100)
 	.build();
 
+const accountInfoBalanceBelowFee = AccountInfoFixtureBuilder
+	.createWithAccount(CHAIN_NAME, NETWORK_IDENTIFIER, 0)
+	.setBalance('0.19')
+	.build();
+
 const multisigAccountInfo = AccountInfoFixtureBuilder
 	.createWithAccount(CHAIN_NAME, NETWORK_IDENTIFIER, 3)
 	.setBalance('5000000')
@@ -133,9 +142,11 @@ const multisigAccountInfo = AccountInfoFixtureBuilder
 
 // Transaction Fee Fixtures
 
-const transactionFees = TransactionFeeFixtureBuilder
-	.createWithAmounts('0.1', '0.2', '0.3', CHAIN_NAME, NETWORK_IDENTIFIER)
-	.build();
+const transactionFees = [
+	TransactionFeeFixtureBuilder
+		.createWithAmounts('0.1', '0.2', '0.3', CHAIN_NAME, NETWORK_IDENTIFIER)
+		.build()
+];
 
 // Transaction Fixtures
 
@@ -306,6 +317,20 @@ const setupMocks = (config = {}) => {
 	mockLocalization();
 
 	return { walletControllerMock };
+};
+
+// Sender Selection Helpers
+
+const pressMultisigSender = async screenTester => {
+	screenTester.pressButton(SCREEN_TEXT.senderTabMultisigAccount); // opens the dropdown
+	await screenTester.waitForTimer();
+	screenTester.pressButton(multisigAccountInfo.address); // selects the multisig account
+};
+
+const selectMultisigSender = async screenTester => {
+	await pressMultisigSender(screenTester);
+	await screenTester.waitForTimer(); // fetch status and summary of the multisig account
+	await screenTester.waitForTimer(); // recompute fees
 };
 
 describe('screens/harvesting/Harvesting', () => {
@@ -571,6 +596,25 @@ describe('screens/harvesting/Harvesting', () => {
 		});
 	});
 
+	describe('fee alert', () => {
+		it('shows the insufficient balance alert when sender is multisig account and not enough balance', async () => {
+			// Arrange:
+			setupMocks({
+				accountInfo: accountInfoBalanceBelowFee,
+				multisigAccounts: [multisigAccountInfo]
+			});
+			const screenTester = new ScreenTester(Harvesting);
+			await screenTester.waitForTimer(); // initial load
+
+			// Act:
+			await selectMultisigSender(screenTester);
+
+			// Assert:
+			screenTester.expectText([SCREEN_TEXT.textAlertMultisigInsufficientBalance]);
+			screenTester.expectButtonDisabled(SCREEN_TEXT.buttonStart);
+		});
+	});
+
 	describe('send transaction', () => {
 		const runSendTransactionTest = (description, config, expected) => {
 			it(description, async () => {
@@ -597,7 +641,7 @@ describe('screens/harvesting/Harvesting', () => {
 
 				// Assert:
 				expect(walletControllerMock.modules.harvesting[expected.createMethod]).toHaveBeenCalled();
-				expect(walletControllerMock.signTransactionBundle).toHaveBeenCalledWith(transactionBundle);
+				expect(walletControllerMock.signTransactionBundle).toHaveBeenCalledWith(transactionBundle, undefined);
 				expect(walletControllerMock.announceSignedTransactionBundle).toHaveBeenCalledWith(signedTransactionBundle);
 			});
 		};
@@ -650,18 +694,6 @@ describe('screens/harvesting/Harvesting', () => {
 			});
 
 			return { promise, resolve: resolveDeferred };
-		};
-
-		const pressMultisigSender = async screenTester => {
-			screenTester.pressButton(SCREEN_TEXT.senderTabMultisigAccount); // opens the dropdown
-			await screenTester.waitForTimer();
-			screenTester.pressButton(multisigAccountInfo.address); // selects the multisig account
-		};
-
-		const selectMultisigSender = async screenTester => {
-			await pressMultisigSender(screenTester);
-			await screenTester.waitForTimer(); // fetch status and summary of the multisig account
-			await screenTester.waitForTimer(); // recompute fees
 		};
 
 		it('fetches status and summary for the selected multisig account', async () => {

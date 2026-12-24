@@ -1,15 +1,8 @@
 import { TransportValidationResult } from '../types/TransportValidation';
 import { $t } from '@/app/localization';
 
+/** @typedef {import('@/app/types/Alert').AlertData} AlertData */
 /** @typedef {import('@/app/types/Network').NetworkIdentifier} NetworkIdentifier */
-
-/**
- * Alert data for transport URI validation feedback.
- * @typedef {object} TransportAlertData
- * @property {boolean} isVisible - Whether the alert should be visible.
- * @property {string} [text] - The alert message text.
- * @property {import('@/app/types/ColorVariants').SemanticRoleColorVariants} [variant] - The alert variant.
- */
 
 /**
  * Creates alert data from a parse error or a validation result.
@@ -18,7 +11,7 @@ import { $t } from '@/app/localization';
  * @param {object} context - Context required to build alert messages.
  * @param {import('./transport-actions').TransportUriObject | null} context.transportUriObject - The parsed transport URI object.
  * @param {NetworkIdentifier} context.networkIdentifier - Current network identifier.
- * @returns {TransportAlertData} The alert data.
+ * @returns {AlertData} The alert data.
  */
 export const createTransportAlertData = (error, validationResult, { transportUriObject, networkIdentifier }) => {
 	if (error) {

@@ -20,9 +20,8 @@ const cosignatory2 = walletStorageAccounts.testnet[2];
 const cosignatory3 = walletStorageAccounts.testnet[3];
 
 const multisigAccount = {
-	address: 'TAMYTGVH3UEVZRQSD64LGSMPKNTKMASOIDNYROI',
-	publicKey: 'ABC123DEF456ABC123DEF456ABC123DEF456ABC123DEF456ABC123DEF456ABC1',
-	privateKey: 'PRIVATE123KEY456PRIVATE123KEY456PRIVATE123KEY456PRIVATE123KEY456'
+	address: walletStorageAccounts.testnet[4].address,
+	publicKey: walletStorageAccounts.testnet[4].publicKey
 };
 
 const multisigAccountInfo = {
@@ -213,7 +212,6 @@ describe('MultisigModule', () => {
 				mainnet: {}
 			});
 		});
-
 	});
 
 	describe('fetchAccountInfo()', () => {
@@ -233,91 +231,88 @@ describe('MultisigModule', () => {
 		});
 	});
 
-	describe('createTransaction()', () => {
-		const createExpectedTransactionBundle = config => {
-			const {
-				multisigAccount: msigAccount,
-				addressAdditions,
-				addressDeletions,
-				minApprovalDelta,
-				minRemovalDelta,
-				cosignaturePrivateKeys
-			} = config;
+	const createExpectedTransactionBundle = config => {
+		const {
+			signerAccount,
+			addressAdditions,
+			addressDeletions,
+			minApprovalDelta,
+			minRemovalDelta
+		} = config;
 
-			const multisigModificationTransaction = {
-				type: TransactionType.MULTISIG_ACCOUNT_MODIFICATION,
-				signerPublicKey: msigAccount.publicKey,
-				signerAddress: msigAccount.address,
-				minApprovalDelta,
-				minRemovalDelta,
-				addressAdditions,
-				addressDeletions
-			};
-
-			const defaultFee = createTransactionFee(networkProperties, '0');
-
-			const hashLockTransaction = {
-				type: TransactionType.HASH_LOCK,
-				signerPublicKey: currentAccount.publicKey,
-				token: {
-					id: networkProperties.networkCurrency.id,
-					amount: HASH_LOCK_AMOUNT,
-					divisibility: networkProperties.networkCurrency.divisibility
-				},
-				lockedAmount: HASH_LOCK_AMOUNT,
-				duration: HASH_LOCK_DURATION,
-				fee: defaultFee,
-				deadline: createDeadline(2, networkProperties.epochAdjustment),
-				aggregateHash: EMPTY_AGGREGATE_HASH
-			};
-
-			const aggregateBondedTransaction = {
-				type: TransactionType.AGGREGATE_BONDED,
-				innerTransactions: [multisigModificationTransaction],
-				signerPublicKey: currentAccount.publicKey,
-				signerAddress: currentAccount.address,
-				fee: defaultFee,
-				deadline: createDeadline(48, networkProperties.epochAdjustment)
-			};
-
-			return new TransactionBundle(
-				[hashLockTransaction, aggregateBondedTransaction],
-				{
-					type: TransactionBundleType.MULTISIG_ACCOUNT_MODIFICATION,
-					cosignaturePrivateKeys
-				}
-			);
+		const multisigModificationTransaction = {
+			type: TransactionType.MULTISIG_ACCOUNT_MODIFICATION,
+			signerPublicKey: multisigAccount.publicKey,
+			signerAddress: multisigAccount.address,
+			minApprovalDelta,
+			minRemovalDelta,
+			addressAdditions,
+			addressDeletions
 		};
 
-		it('creates transaction for converting account to multisig with private key', () => {
+		const defaultFee = createTransactionFee(networkProperties, '0');
+
+		const hashLockTransaction = {
+			type: TransactionType.HASH_LOCK,
+			signerPublicKey: signerAccount.publicKey,
+			signerAddress: signerAccount.address,
+			token: {
+				id: networkProperties.networkCurrency.id,
+				amount: HASH_LOCK_AMOUNT,
+				divisibility: networkProperties.networkCurrency.divisibility
+			},
+			lockedAmount: HASH_LOCK_AMOUNT,
+			duration: HASH_LOCK_DURATION,
+			fee: defaultFee,
+			deadline: createDeadline(2, networkProperties.epochAdjustment),
+			aggregateHash: EMPTY_AGGREGATE_HASH
+		};
+
+		const aggregateBondedTransaction = {
+			type: TransactionType.AGGREGATE_BONDED,
+			innerTransactions: [multisigModificationTransaction],
+			signerPublicKey: signerAccount.publicKey,
+			signerAddress: signerAccount.address,
+			fee: defaultFee,
+			deadline: createDeadline(48, networkProperties.epochAdjustment)
+		};
+
+		return new TransactionBundle(
+			[hashLockTransaction, aggregateBondedTransaction],
+			{ type: TransactionBundleType.MULTISIG_ACCOUNT_MODIFICATION }
+		);
+	};
+
+	describe('createConversionTransaction()', () => {
+		it('creates transaction for converting account to multisig signed by the account being converted', () => {
 			// Arrange:
 			const options = {
 				multisigAccount,
+				cosignatories: [cosignatory1.address, cosignatory2.address],
+				minApproval: 2,
+				minRemoval: 2
+			};
+			const expectedBundle = createExpectedTransactionBundle({
+				signerAccount: multisigAccount,
 				addressAdditions: [cosignatory1.address, cosignatory2.address],
 				addressDeletions: [],
 				minApprovalDelta: 2,
 				minRemovalDelta: 2
-			};
-			const expectedBundle = createExpectedTransactionBundle({
-				...options,
-				cosignaturePrivateKeys: [multisigAccount.privateKey]
 			});
 
 			// Act:
-			const result = multisigModule.createTransaction(options);
+			const result = multisigModule.createConversionTransaction(options);
 
 			// Assert:
 			expect(result.toJSON()).toStrictEqual(expectedBundle.toJSON());
 		});
+	});
 
-		it('creates transaction for modifying existing multisig without private key', () => {
+	describe('createModificationTransaction()', () => {
+		it('creates transaction for modifying existing multisig signed by the current account', () => {
 			// Arrange:
-			const publicMultisigAccount = {
-				address: multisigAccount.address,
-				publicKey: multisigAccount.publicKey
-			};
 			const options = {
-				multisigAccount: publicMultisigAccount,
+				multisigAccount,
 				addressAdditions: [cosignatory3.address],
 				addressDeletions: [cosignatory1.address],
 				minApprovalDelta: 0,
@@ -325,11 +320,11 @@ describe('MultisigModule', () => {
 			};
 			const expectedBundle = createExpectedTransactionBundle({
 				...options,
-				cosignaturePrivateKeys: []
+				signerAccount: currentAccount
 			});
 
 			// Act:
-			const result = multisigModule.createTransaction(options);
+			const result = multisigModule.createModificationTransaction(options);
 
 			// Assert:
 			expect(result.toJSON()).toStrictEqual(expectedBundle.toJSON());
@@ -337,12 +332,8 @@ describe('MultisigModule', () => {
 
 		it('creates transaction with only address deletions', () => {
 			// Arrange:
-			const publicMultisigAccount = {
-				address: multisigAccount.address,
-				publicKey: multisigAccount.publicKey
-			};
 			const options = {
-				multisigAccount: publicMultisigAccount,
+				multisigAccount,
 				addressAdditions: [],
 				addressDeletions: [cosignatory1.address],
 				minApprovalDelta: -1,
@@ -350,11 +341,11 @@ describe('MultisigModule', () => {
 			};
 			const expectedBundle = createExpectedTransactionBundle({
 				...options,
-				cosignaturePrivateKeys: []
+				signerAccount: currentAccount
 			});
 
 			// Act:
-			const result = multisigModule.createTransaction(options);
+			const result = multisigModule.createModificationTransaction(options);
 
 			// Assert:
 			expect(result.toJSON()).toStrictEqual(expectedBundle.toJSON());
@@ -362,12 +353,8 @@ describe('MultisigModule', () => {
 
 		it('creates transaction with only min approval/removal changes', () => {
 			// Arrange:
-			const publicMultisigAccount = {
-				address: multisigAccount.address,
-				publicKey: multisigAccount.publicKey
-			};
 			const options = {
-				multisigAccount: publicMultisigAccount,
+				multisigAccount,
 				addressAdditions: [],
 				addressDeletions: [],
 				minApprovalDelta: 1,
@@ -375,11 +362,11 @@ describe('MultisigModule', () => {
 			};
 			const expectedBundle = createExpectedTransactionBundle({
 				...options,
-				cosignaturePrivateKeys: []
+				signerAccount: currentAccount
 			});
 
 			// Act:
-			const result = multisigModule.createTransaction(options);
+			const result = multisigModule.createModificationTransaction(options);
 
 			// Assert:
 			expect(result.toJSON()).toStrictEqual(expectedBundle.toJSON());
@@ -387,7 +374,7 @@ describe('MultisigModule', () => {
 	});
 
 	describe('calculateDeltas()', () => {
-		const testCases = [
+		const calculateDeltasTests = [
 			{
 				description: 'calculates additions when new cosignatories are added',
 				config: {
@@ -476,22 +463,15 @@ describe('MultisigModule', () => {
 
 		const runCalculateDeltasTest = (description, config, expected) => {
 			it(description, () => {
-				// Arrange:
-				const options = {
-					multisigAccountInfo: config.multisigAccountInfo,
-					updatedValues: config.updatedValues
-				};
-
 				// Act:
-				const result = multisigModule.calculateDeltas(options);
+				const result = multisigModule.calculateDeltas(config);
 
 				// Assert:
 				expect(result).toStrictEqual(expected);
 			});
-
 		};
 
-		testCases.forEach(({ description, config, expected }) => {
+		calculateDeltasTests.forEach(({ description, config, expected }) => {
 			runCalculateDeltasTest(description, config, expected);
 		});
 	});
