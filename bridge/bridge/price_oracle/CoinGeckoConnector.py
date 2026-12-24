@@ -15,10 +15,8 @@ class CoinGeckoConnector(BasicConnector):
 	async def check_health(self):
 		"""Checks that the oracle is reachable."""
 
+		# CoinGecko reports no quota, so nothing is returned
 		await self.get('api/v3/ping')
-
-		# CoinGecko reports no quota
-		return None
 
 	async def conversion_rate(self, ticker1, ticker2):
 		"""Gets spot conversion rate between two tickers."""
