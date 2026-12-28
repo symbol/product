@@ -16,8 +16,8 @@ import ValueTransactionType from '@/app/components/ValueTransactionType';
 import styles from '@/app/styles/pages/BlockInfo.module.scss';
 import { useAsyncCall, useDataManager, usePagination } from '@/app/utils';
 import Head from 'next/head';
-import { useTranslation } from 'next-i18next';
-import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
+import { useTranslation } from 'next-i18next/pages';
+import { serverSideTranslations } from 'next-i18next/pages/serverSideTranslations';
 import { useEffect } from 'react';
 
 export const getServerSideProps = async ({ locale, params }) => {

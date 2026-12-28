@@ -16,8 +16,8 @@ import styles from '@/app/styles/pages/NamespaceInfo.module.scss';
 import { createPageHref, nullableValueToText } from '@/app/utils';
 import Head from 'next/head';
 import Link from 'next/link';
-import { useTranslation } from 'next-i18next';
-import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
+import { useTranslation } from 'next-i18next/pages';
+import { serverSideTranslations } from 'next-i18next/pages/serverSideTranslations';
 import { useEffect, useState } from 'react';
 
 export const getServerSideProps = async ({ locale, params }) => {

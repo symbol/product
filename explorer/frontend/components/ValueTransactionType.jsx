@@ -1,7 +1,7 @@
 import IconTransactionType from './IconTransactionType';
 import styles from '@/app/styles/components/ValueTransactionType.module.scss';
 import { getTransactionTypeInfo } from '@/variant/transaction/transaction-types';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 
 const ValueTransactionType = ({ value, className, hideIcon }) => {
 	const { t } = useTranslation();

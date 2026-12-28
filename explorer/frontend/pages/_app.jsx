@@ -14,7 +14,7 @@ import uk from 'javascript-time-ago/locale/uk.json';
 import zh from 'javascript-time-ago/locale/zh.json';
 import App from 'next/app';
 import { useRouter } from 'next/router';
-import { appWithTranslation } from 'next-i18next';
+import { appWithTranslation } from 'next-i18next/pages';
 import { memo, useEffect, useRef, useState } from 'react';
 import { ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';

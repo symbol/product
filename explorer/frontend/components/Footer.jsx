@@ -4,7 +4,7 @@ import styles from '@/app/styles/components/Footer.module.scss';
 import layoutStyles from '@/app/styles/pages/Layout.module.scss';
 import { createAssetURL } from '@/app/utils';
 import { usePathname } from 'next/navigation';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 
 const socialLinks = [
 	{

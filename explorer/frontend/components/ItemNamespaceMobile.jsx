@@ -6,7 +6,7 @@ import ValueTimestamp from './ValueTimestamp';
 import styles from '@/app/styles/components/ItemNamespaceMobile.module.scss';
 import { createExpirationLabel, createPageHref } from '@/app/utils';
 import Link from 'next/link';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 
 const ItemNamespaceMobile = ({ data, chainHeight }) => {
 	const { t } = useTranslation();

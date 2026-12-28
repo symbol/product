@@ -2,7 +2,7 @@ import StatusIcon from './StatusIcon';
 import ValueLabel from './ValueLabel';
 import { BLOCK_STATUS } from '@/app/constants';
 import { getBlockStatus } from '@/variant/utils/blocks';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 
 const statusLabelKeys = {
 	[BLOCK_STATUS.PENDING]: 'label_pending',

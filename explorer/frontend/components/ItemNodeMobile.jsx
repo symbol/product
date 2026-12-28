@@ -3,7 +3,7 @@ import Field from './Field';
 import styles from '@/app/styles/components/ItemNodeMobile.module.scss';
 import { createPageHref } from '@/app/utils';
 import Link from 'next/link';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 
 const ItemNodeMobile = ({ data }) => {
 	const { t } = useTranslation();
