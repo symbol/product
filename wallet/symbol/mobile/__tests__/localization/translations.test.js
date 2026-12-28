@@ -6,7 +6,7 @@ import path from 'path';
 const LOCALES_DIRECTORY = path.join(__dirname, '../../src/main/localization/locales');
 
 // The list of translated locale files that are tested for key consistency.
-const TRANSLATED_LOCALE_FILES = ['cn.json', 'ja.json', 'ko.json', 'uk.json', 'zh.json'];
+const TRANSLATED_LOCALE_FILES = ['cn.json', 'isv.json', 'ja.json', 'ko.json', 'uk.json'];
 
 const readLocaleKeys = fileName => Object.entries(JSON.parse(fs.readFileSync(path.join(LOCALES_DIRECTORY, fileName), 'utf8')))
 	.flatMap(([sectionName, texts]) => Object.keys(texts).map(key => `${sectionName}.${key}`));

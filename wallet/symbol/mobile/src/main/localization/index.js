@@ -10,20 +10,20 @@ const DEFAULT_LANGUAGE_CODE = 'en';
 const translationGetters = {
 	cn: () => require('./locales/cn.json'),
 	en: () => require('./locales/en.json'),
+	isv: () => require('./locales/isv.json'),
 	ja: () => require('./locales/ja.json'),
 	ko: () => require('./locales/ko.json'),
-	uk: () => require('./locales/uk.json'),
-	zh: () => require('./locales/zh.json')
+	uk: () => require('./locales/uk.json')
 	// Require new languages here
 };
 
 const languageNames = {
 	cn: '汉语',
 	en: 'English',
+	isv: 'Medžuslovjansky',
 	ja: '日本語',
 	ko: '한국어',
-	uk: 'Українська',
-	zh: '漢語'
+	uk: 'Українська'
 	// Add names for new languages here
 };
 
