@@ -1,6 +1,7 @@
 import { BaseSoftwareKeystore } from './BaseSoftwareKeystore';
 import { WalletAccountType } from '../../constants';
 import { KeystoreError } from '../../error/KeystoreError';
+import { getAccountWithoutPrivateKey } from '../../utils/account';
 import { cloneNetworkArrayMap, createNetworkMap } from '../../utils/network';
 
 /** @typedef {import('../../types/Account').PublicAccount} PublicAccount */
@@ -97,7 +98,7 @@ export class MnemonicKeystore extends BaseSoftwareKeystore {
 				+ `Account with index ${index} in network "${networkIdentifier}" does not exist in this keystore.`);
 		}
 
-		return account;
+		return getAccountWithoutPrivateKey(account);
 	};
 
 	/**
