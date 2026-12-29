@@ -514,8 +514,17 @@ export class WalletController {
 	 * @returns {Promise<WalletAccount>} - a promise that resolves when the account is added
 	 */
 	addExternalAccount = async ({ privateKey, name, networkIdentifier }, password) => {
-		// Add account TO keystore (by private key)
 		const keystore = this.#accessKeystore(WalletAccountType.EXTERNAL);
+
+		// Check if the account already in the wallet
+		if (this.hasAccountByPrivateKey(privateKey, networkIdentifier)) {
+			throw new ControllerError(
+				'Failed to add account. Account already exists in the wallet.',
+				ErrorCode.WALLET_ADD_ACCOUNT_ALREADY_EXISTS
+			);
+		}
+
+		// Add account TO keystore (by private key)
 		const account = await keystore.addAccount(privateKey, networkIdentifier, password);
 		account.name = name;
 
@@ -549,6 +558,18 @@ export class WalletController {
 		await this.#setAccounts(accounts);
 
 		return account;
+	};
+
+	/**
+	 * Check if the account is in the wallet
+	 * @param {string} privateKey - account private key
+	 * @param {string} networkIdentifier - network identifier of the account
+	 * @returns {boolean} - true if the account is in the wallet, false otherwise
+	 */
+	hasAccountByPrivateKey = (privateKey, networkIdentifier) => {
+		const { publicKey } = this._sdk.createPrivateAccount(privateKey, networkIdentifier, WalletAccountType.EXTERNAL);
+
+		return this._state.walletAccounts[networkIdentifier].some(account => account.publicKey === publicKey);
 	};
 
 	/**
