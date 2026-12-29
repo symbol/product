@@ -67,6 +67,7 @@ const SCREEN_TEXT = {
 	textAlertSigned: 'screen_history_cosign_alert_signed_description',
 	textAlertAwaitingSignature: 'screen_history_cosign_alert_trustedAccount_description',
 	textAlertAwaitingOtherSignatures: 'screen_history_cosign_alert_awaitingOtherSignatures_description',
+	textAlertBlockedAccount: 'screen_history_cosign_alert_blockedAccount_description',
 
 	// Safety warning
 	textSafetyWarning: 'screen_history_alert_safetyWarning_description',
@@ -145,6 +146,12 @@ const recipientContact = ContactFixtureBuilder
 const otherSignerContact = ContactFixtureBuilder
 	.createWithAccount(CHAIN_NAME, NETWORK_IDENTIFIER, 2)
 	.setName('Other Signer Contact')
+	.build();
+
+const blockedOtherSignerContact = ContactFixtureBuilder
+	.createWithAccount(CHAIN_NAME, NETWORK_IDENTIFIER, 2)
+	.setName('Blocked Other Signer Contact')
+	.setIsBlackListed(true)
 	.build();
 
 // Transfer Transaction Fixtures
@@ -256,6 +263,7 @@ const mosaicSupplyDecreaseTransaction = createMosaicSupplyChangeTransaction('Dec
 // Address Book Configurations
 
 const addressBookWithContacts = createAddressBookMock([recipientContact, otherSignerContact]);
+const addressBookWithBlockedSigner = createAddressBookMock([recipientContact, blockedOtherSignerContact]);
 
 // Wallet Controller Configuration
 
@@ -596,6 +604,29 @@ describe('screens/history/TransactionDetails', () => {
 					],
 					notVisibleTexts: [
 						SCREEN_TEXT.textAlertAwaitingSignature,
+						SCREEN_TEXT.buttonSignAndApprove
+					]
+				}
+			},
+			{
+				description: 'renders blocked account alert and no sign button when initiated by blocked account',
+				config: {
+					transaction: aggregateBondedSignedByOtherAccount,
+					group: TransactionGroup.PARTIAL,
+					walletControllerOverrides: {
+						currentAccountInfo: currentAccountInfoNonMultisig,
+						fetchTransactionStatus: jest.fn().mockResolvedValue({ group: TransactionGroup.PARTIAL }),
+						modules: {
+							addressBook: addressBookWithBlockedSigner
+						}
+					}
+				},
+				expected: {
+					visibleTexts: [
+						SCREEN_TEXT.textAlertBlockedAccount,
+						SCREEN_TEXT.textStatusPartial
+					],
+					notVisibleTexts: [
 						SCREEN_TEXT.buttonSignAndApprove
 					]
 				}
