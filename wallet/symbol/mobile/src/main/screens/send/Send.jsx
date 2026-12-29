@@ -54,9 +54,7 @@ export const Send = props => {
 		isNetworkConnectionReady,
 		networkProperties,
 		networkIdentifier,
-		chainHeight,
-		ticker,
-		price
+		ticker
 	} = walletController;
 	const currentAccountInfo = walletController.currentAccountInfo || {};
 	const hasMessageField = CHAINS_WITH_MESSAGE_SUPPORT.includes(walletController.chainName);
@@ -102,8 +100,8 @@ export const Send = props => {
 
 	// Derived Token Data
 	const nativeTokenId = networkProperties?.networkCurrency?.id;
-	const tokenListFiltered = filterActiveTokens(senderTokenList, chainHeight);
-	const selectedToken = senderTokenList.find(token => token.id === selectedTokenId) || senderTokenList[0];
+	const tokenListFiltered = filterActiveTokens(senderTokenList, networkProperties.chainHeight);
+	const selectedToken = senderTokenList.find(token => token.id === selectedTokenId) || tokenListFiltered[0];
 	const isMessageEncrypted = isMultisigTransfer ? false : isMessageEncryptedValue;
 
 	/** @type {Token[]} */
@@ -154,7 +152,7 @@ export const Send = props => {
 		networkProperties
 	});
 
-	const tokenPrice = getSelectedTokenPrice(selectedToken?.id, nativeTokenId, price);
+	const tokenPrice = getSelectedTokenPrice(selectedToken?.id, nativeTokenId, walletController.modules.market?.price);
 
 	// Transaction Workflow
 	const workflow = useStandardTransactionWorkflow({
