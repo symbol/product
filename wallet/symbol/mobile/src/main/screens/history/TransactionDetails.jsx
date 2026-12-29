@@ -17,7 +17,7 @@ import {
 	TableView
 } from '@/app/components';
 import { DB_UPDATE_LATENCY_AFTER_ANNOUNCE } from '@/app/constants';
-import { useWalletController } from '@/app/hooks';
+import { useMultisigAccountList, useWalletController } from '@/app/hooks';
 import { PlatformUtils } from '@/app/lib/platform/PlatformUtils';
 import { $t } from '@/app/localization';
 import { Router } from '@/app/router/Router';
@@ -108,6 +108,7 @@ export const TransactionDetails = ({ route }) => {
 
 	// Cosignature
 	const isCurrentAccountMultisig = currentAccountInfo?.isMultisig ?? false;
+	const { data: multisigAccounts } = useMultisigAccountList(walletController);
 	const cosignStatus = getTransactionCosignStatus(transaction, {
 		chainName,
 		currentAccount,
@@ -115,6 +116,7 @@ export const TransactionDetails = ({ route }) => {
 		multisigAddresses: currentAccountInfo?.multisigAddresses,
 		addressBook,
 		walletAccounts,
+		multisigAccounts,
 		transactionGroup: status.group
 	});
 	const cosignatueAlert = createCosignAlertData(cosignStatus);
