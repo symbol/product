@@ -1,9 +1,11 @@
+import { validateUniqueAccountPrivateKey } from '../utils';
 import { useValidation } from '@/app/hooks';
 import { $t } from '@/app/localization';
 import { validateAccountName, validatePrivateKey, validateRequired } from '@/app/utils';
 import { useState } from 'react';
 
 /** @typedef {import('@/app/types/Network').ChainName} ChainName */
+/** @typedef {import('@/app/types/Wallet').WalletController} WalletController */
 
 /**
  * Return type for useExternalAccountState hook.
@@ -28,9 +30,10 @@ import { useState } from 'react';
  * @param {object} params - Hook parameters.
  * @param {string} params.initialName - Initial account name used when the dialog opens or resets.
  * @param {ChainName} params.chainName - Blockchain name used to validate the private key.
+ * @param {WalletController} params.walletController - The wallet controller instance.
  * @returns {UseExternalAccountStateReturnType}
  */
-export const useExternalAccountState = ({ initialName, chainName }) => {
+export const useExternalAccountState = ({ initialName, chainName, walletController }) => {
 	// Dialog
 	const [isDialogVisible, setDialogVisible] = useState(false);
 	const showDialog = () => {
@@ -50,7 +53,11 @@ export const useExternalAccountState = ({ initialName, chainName }) => {
 
 	// Private key
 	const [privateKeyInput, setPrivateKey] = useState('');
-	const privateKeyErrorMessage = useValidation(privateKeyInput, [validateRequired(), validatePrivateKey(chainName)], $t);
+	const privateKeyErrorMessage = useValidation(privateKeyInput, [
+		validateRequired(),
+		validatePrivateKey(chainName),
+		validateUniqueAccountPrivateKey(walletController)
+	], $t);
 	const privateKey = privateKeyInput.trim();
 
 	return {

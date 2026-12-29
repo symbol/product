@@ -47,7 +47,7 @@ export const AddSeedAccount = () => {
 	const isNameValid = !nameErrorMessage;
 
 	// External account
-	const externalAccountState = useExternalAccountState({ initialName: accountName, chainName });
+	const externalAccountState = useExternalAccountState({ initialName: accountName, chainName, walletController });
 
 	// Balance fetching
 	const { accountBalances } = useSeedAccountBalances({
@@ -75,6 +75,7 @@ export const AddSeedAccount = () => {
 			return;
 
 		saveExternalAccount(externalAccountState.accountName, externalAccountState.privateKey);
+		externalAccountState.hideDialog();
 	};
 
 

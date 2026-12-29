@@ -129,7 +129,8 @@ const mockWalletControllerConfigured = (overrides = {}) => {
 			}
 		},
 		addSeedAccount: overrides.addSeedAccount ?? jest.fn().mockResolvedValue(),
-		addExternalAccount: overrides.addExternalAccount ?? jest.fn().mockResolvedValue()
+		addExternalAccount: overrides.addExternalAccount ?? jest.fn().mockResolvedValue(),
+		hasAccountByPrivateKey: overrides.hasAccountByPrivateKey ?? jest.fn().mockReturnValue(false)
 	});
 };
 
@@ -340,7 +341,10 @@ describe('screens/account/AddSeedAccount', () => {
 			it(description, async () => {
 				// Arrange:
 				const addExternalAccountMock = jest.fn().mockResolvedValue();
-				mockWalletControllerConfigured({ addExternalAccount: addExternalAccountMock });
+				mockWalletControllerConfigured({
+					addExternalAccount: addExternalAccountMock,
+					hasAccountByPrivateKey: jest.fn().mockReturnValue(config.isAccountInWallet)
+				});
 				const screenTester = new ScreenTester(AddSeedAccount);
 
 				// Act:
@@ -353,8 +357,9 @@ describe('screens/account/AddSeedAccount', () => {
 					screenTester.expectButtonDisabled(SCREEN_TEXT.buttonConfirm);
 				} else {
 					screenTester.pressButton(SCREEN_TEXT.buttonConfirm);
-					await screenTester.waitForTimer();
+					await screenTester.waitForTimer(); // complete the account save
 					expect(addExternalAccountMock).toHaveBeenCalledWith(expected.account);
+					screenTester.notExpectText([SCREEN_TEXT.textImportAccountDialogTitle]);
 				}
 			});
 		};
@@ -364,7 +369,8 @@ describe('screens/account/AddSeedAccount', () => {
 				description: 'submits imported account with valid name and private key',
 				config: { 
 					nameToEnter: VALID_ACCOUNT_NAME, 
-					privateKeyToEnter: VALID_PRIVATE_KEY 
+					privateKeyToEnter: VALID_PRIVATE_KEY,
+					isAccountInWallet: false
 				},
 				expected: {
 					isConfirmDisabled: false,
@@ -380,7 +386,8 @@ describe('screens/account/AddSeedAccount', () => {
 				description: 'disables confirm button when account name is too long',
 				config: { 
 					nameToEnter: LONG_ACCOUNT_NAME, 
-					privateKeyToEnter: VALID_PRIVATE_KEY 
+					privateKeyToEnter: VALID_PRIVATE_KEY,
+					isAccountInWallet: false
 				},
 				expected: { isConfirmDisabled: true }
 			},
@@ -388,7 +395,17 @@ describe('screens/account/AddSeedAccount', () => {
 				description: 'disables confirm button when private key is invalid',
 				config: { 
 					nameToEnter: VALID_ACCOUNT_NAME, 
-					privateKeyToEnter: 'INVALID_KEY' 
+					privateKeyToEnter: 'INVALID_KEY',
+					isAccountInWallet: false
+				},
+				expected: { isConfirmDisabled: true }
+			},
+			{
+				description: 'disables confirm button when account is already in the wallet',
+				config: {
+					nameToEnter: VALID_ACCOUNT_NAME,
+					privateKeyToEnter: VALID_PRIVATE_KEY,
+					isAccountInWallet: true
 				},
 				expected: { isConfirmDisabled: true }
 			}
