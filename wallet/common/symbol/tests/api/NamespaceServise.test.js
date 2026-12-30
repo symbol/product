@@ -3,6 +3,7 @@ import { createSearchUrl, namespaceFromDTO } from '../../src/utils';
 import { namespaceInfoWithAddressAliasResponse, namespaceInfoWithMosaicAliasResponse } from '../__fixtures__/api/namespace-info-response';
 import { namespaceNamesResponse } from '../__fixtures__/api/namespace-names-response';
 import { statementsResolutionAddressResponse } from '../__fixtures__/api/statements-resolution-address-response';
+import { statementsResolutionMosaicResponse } from '../__fixtures__/api/statements-resolution-mosaic-response';
 import { tokenNamesResponse } from '../__fixtures__/api/token-names-response';
 import { namespaceInfoWithAddressAlias, namespaceInfoWithMosaicAlias, namespaceNames } from '../__fixtures__/local/namespace';
 import { networkProperties } from '../__fixtures__/local/network';
@@ -103,17 +104,17 @@ describe('NamespaceService', () => {
 			const transactionLocation = { height: 1000, primaryId: Number.MAX_SAFE_INTEGER, secondaryId: Number.MAX_SAFE_INTEGER };
 			mockMakeRequest.mockResolvedValueOnce(statementsResolutionAddressResponse);
 			const expectedUrl = `${networkProperties.nodeUrl}/statements/resolutions/address?height=1000&pageSize=100`;
-			const unresolvedAddressWithLocation = {
+			const aliasLocator = {
 				namespaceId,
 				location: transactionLocation
 			};
 
 			// Act & Assert:
 			if (shouldThrow) {
-				await expect(namespaceService.resolveAddressAtHeight(networkProperties, unresolvedAddressWithLocation))
+				await expect(namespaceService.resolveAddressAtHeight(networkProperties, aliasLocator))
 					.rejects.toThrow(expectedResult);
 			} else {
-				const result = await namespaceService.resolveAddressAtHeight(networkProperties, unresolvedAddressWithLocation);
+				const result = await namespaceService.resolveAddressAtHeight(networkProperties, aliasLocator);
 				expect(result).toStrictEqual(expectedResult);
 			}
 			expect(mockMakeRequest).toHaveBeenCalledWith(expectedUrl);
@@ -155,16 +156,22 @@ describe('NamespaceService', () => {
 				},
 				{
 					namespaceId: 'NON_EXISTENT_NS_ALIAS'
+				},
+				{
+					namespaceId: 'FOUND_NS_AT_HEIGHT',
+					location: { height: 2000, primaryId: 1, secondaryId: 0 }
 				}
 			];
 			const expectedResult = {
-				FOUND_NS_AT_HEIGHT: 'ADDRESS_AT_HEIGHT',
+				'FOUND_NS_AT_HEIGHT:1000:1:0': 'ADDRESS_AT_HEIGHT',
+				'FOUND_NS_AT_HEIGHT:2000:1:0': 'ADDRESS_AT_ANOTHER_HEIGHT',
 				FOUND_NS_ALIAS: 'ADDRESS_FROM_ALIAS'
 			};
 			const resolveAddressAtHeightSpy = jest
 				.spyOn(namespaceService, 'resolveAddressAtHeight')
 				.mockResolvedValueOnce('ADDRESS_AT_HEIGHT')
-				.mockRejectedValueOnce(new ApiError('Not found', 'error_unknown_account_name'));
+				.mockRejectedValueOnce(new ApiError('Not found', 'error_unknown_account_name'))
+				.mockResolvedValueOnce('ADDRESS_AT_ANOTHER_HEIGHT');
 			const resolveAddressSpy = jest
 				.spyOn(namespaceService, 'resolveAddress')
 				.mockResolvedValueOnce('ADDRESS_FROM_ALIAS')
@@ -175,9 +182,10 @@ describe('NamespaceService', () => {
 
 			// Assert:
 			expect(result).toStrictEqual(expectedResult);
-			expect(resolveAddressAtHeightSpy).toHaveBeenCalledTimes(2);
+			expect(resolveAddressAtHeightSpy).toHaveBeenCalledTimes(3);
 			expect(resolveAddressAtHeightSpy).toHaveBeenCalledWith(networkProperties, input[0]);
 			expect(resolveAddressAtHeightSpy).toHaveBeenCalledWith(networkProperties, input[1]);
+			expect(resolveAddressAtHeightSpy).toHaveBeenCalledWith(networkProperties, input[4]);
 			expect(resolveAddressSpy).toHaveBeenCalledTimes(2);
 			expect(resolveAddressSpy).toHaveBeenCalledWith(networkProperties, input[2].namespaceId);
 			expect(resolveAddressSpy).toHaveBeenCalledWith(networkProperties, input[3].namespaceId);
@@ -253,6 +261,68 @@ describe('NamespaceService', () => {
 			const expectedError = fetchNamespaceInfoError;
 
 			await runResolveAddressTest(fetchNamespaceInfoError, { expectedError }, namespaceId);
+		});
+	});
+
+	describe('resolveTokenIds', () => {
+		it('resolves a mix of token ids using block statements and current alias', async () => {
+			// Arrange:
+			const input = [
+				{
+					namespaceId: 'E74B99BA41F4AFEE',
+					location: { height: '4013376', primaryId: 1, secondaryId: 0 }
+				},
+				{
+					namespaceId: 'AACAC3ABA3C2E1AA',
+					location: { height: '4013376', primaryId: 1, secondaryId: 0 }
+				},
+				{
+					namespaceId: 'D47D7DC85A201C13'
+				},
+				{
+					namespaceId: 'D748B092093AA7A1'
+				},
+				{
+					namespaceId: 'MISSING_NAMESPACE'
+				}
+			];
+			const fetchNamespaceInfoError = new Error('Not found');
+			fetchNamespaceInfoError.code = 'error_fetch_not_found';
+			mockMakeRequest
+				.mockResolvedValueOnce(statementsResolutionMosaicResponse)
+				.mockResolvedValueOnce(statementsResolutionMosaicResponse);
+			const fetchNamespaceInfoSpy = jest
+				.spyOn(namespaceService, 'fetchNamespaceInfo')
+				.mockResolvedValueOnce(namespaceInfoWithMosaicAlias)
+				.mockResolvedValueOnce(namespaceInfoWithAddressAlias)
+				.mockRejectedValueOnce(fetchNamespaceInfoError);
+			const expectedUrl = `${networkProperties.nodeUrl}/statements/resolutions/mosaic?height=4013376&pageSize=100`;
+			const expectedResult = {
+				'E74B99BA41F4AFEE:4013376:1:0': '72C0212E67A08BCE',
+				D47D7DC85A201C13: '699E9532708D2FB8'
+			};
+
+			// Act:
+			const result = await namespaceService.resolveTokenIds(networkProperties, input);
+
+			// Assert:
+			expect(result).toStrictEqual(expectedResult);
+			expect(mockMakeRequest).toHaveBeenCalledTimes(2);
+			expect(mockMakeRequest).toHaveBeenCalledWith(expectedUrl);
+			expect(fetchNamespaceInfoSpy).toHaveBeenCalledTimes(3);
+			expect(fetchNamespaceInfoSpy).toHaveBeenCalledWith(networkProperties, input[2].namespaceId);
+			expect(fetchNamespaceInfoSpy).toHaveBeenCalledWith(networkProperties, input[3].namespaceId);
+			expect(fetchNamespaceInfoSpy).toHaveBeenCalledWith(networkProperties, input[4].namespaceId);
+		});
+
+		it('rethrows error when unknown error occurs', async () => {
+			// Arrange:
+			const input = [{ namespaceId: 'ANY_NAMESPACE' }];
+			const fetchNamespaceInfoError = new Error('network down');
+			jest.spyOn(namespaceService, 'fetchNamespaceInfo').mockRejectedValueOnce(fetchNamespaceInfoError);
+
+			// Act & Assert:
+			await expect(namespaceService.resolveTokenIds(networkProperties, input)).rejects.toThrow(fetchNamespaceInfoError);
 		});
 	});
 

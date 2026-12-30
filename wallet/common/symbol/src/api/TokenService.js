@@ -6,7 +6,6 @@ import {
 	pageNumberFromCursor,
 	tokenInfoFromDTO
 } from '../utils';
-import _ from 'lodash';
 import { NotFoundError, absoluteToRelativeAmount } from 'wallet-common-core';
 
 /** @typedef {import('../types/Token').TokenInfo} TokenInfo */
@@ -67,37 +66,15 @@ export class TokenService {
 		]);
 		const tokenInfos = Object.fromEntries(tokenInfoEntries);
 
-		// Find namespace ids if there are some in the token list. Token infos are not available for namespace ids
-		const fetchedTokenIds = Object.keys(tokenInfos);
-		const namespaceIds = _.difference(tokenIds, fetchedTokenIds);
-
-		// Fetch namespace infos to extract token ids from there
-		const namespaceInfos = await this.#api.namespace.fetchNamespaceInfos(networkProperties, namespaceIds);
-		const remainedTokenIds = Object.values(namespaceInfos).map(namespaceInfo => namespaceInfo.linkedTokenId);
-		const shouldFetchRemainedTokenInfos = remainedTokenIds.length > 0;
-
-		// Fetch remained token infos for extracted tokens from namespace infos
-		const remainedTokenInfos = shouldFetchRemainedTokenInfos
-			? await this.fetchTokenInfos(networkProperties, remainedTokenIds)
-			: {};
-
 		// Fetch token names
-		const tokenIdsToFetchNames = _.difference(tokenIds, namespaceIds);
-		const tokenNames = await this.#api.namespace.fetchTokenNames(networkProperties, tokenIdsToFetchNames);
+		const tokenNames = await this.#api.namespace.fetchTokenNames(networkProperties, Object.keys(tokenInfos));
 
 		for (const tokenId in tokenNames) {
 			tokenInfos[tokenId].names = tokenNames[tokenId];
 			tokenInfos[tokenId].name = tokenNames[tokenId][0] || null;
 		}
 
-		for (const namespaceId of namespaceIds) {
-			if (namespaceInfos[namespaceId]) {
-				const tokenId = namespaceInfos[namespaceId].linkedTokenId;
-				tokenInfos[namespaceId] = remainedTokenInfos[tokenId];
-			}
-		}
-
-		return { ...tokenInfos, ...remainedTokenInfos };
+		return tokenInfos;
 	};
 
 	/**

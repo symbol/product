@@ -16,6 +16,7 @@ describe('utils/transaction-from-symbol', () => {
 			tokenInfos,
 			namespaceNames,
 			resolvedAddresses: {},
+			resolvedTokenIds: {},
 			fillSignerPublickey: currentAccount.publicKey
 		};
 		const expectedResults = walletTransactions.map(transaction => _.omit(transaction, ['hash', 'height', 'timestamp']));

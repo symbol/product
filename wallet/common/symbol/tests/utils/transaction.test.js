@@ -37,6 +37,7 @@ import { networkProperties } from '../__fixtures__/local/network';
 import { payloads } from '../__fixtures__/local/payloads';
 import { walletTransactions } from '../__fixtures__/local/transactions';
 import { currentAccount, walletStorageAccounts } from '../__fixtures__/local/wallet';
+import { models } from 'symbol-sdk/symbol';
 import { TransactionBundle } from 'wallet-common-core';
 
 const DELEGATED_HARVESTING_MESSAGE_TYPE = 254;
@@ -71,6 +72,15 @@ describe('utils/transaction', () => {
 		it('returns true for AGGREGATE_COMPLETE transaction', () => {
 			// Arrange:
 			const transaction = { type: AGGREGATE_COMPLETE_TRANSACTION_TYPE };
+			const expectedResult = true;
+
+			// Act & Assert:
+			runIsAggregateTransactionTest(transaction, expectedResult);
+		});
+
+		it('returns true for aggregate Symbol transaction object', () => {
+			// Arrange:
+			const transaction = { type: models.TransactionType.AGGREGATE_COMPLETE };
 			const expectedResult = true;
 
 			// Act & Assert:
@@ -793,6 +803,7 @@ describe('utils/transaction', () => {
 	describe('getUnresolvedIdsFromTransactions', () => {
 		const createBaseConfig = (overrides = {}) => ({
 			mapNamespaceId: id => `ns:${id}`,
+			mapAddressAlias: alias => `ns:${alias}`,
 			mapTokenId: id => `mosaic:${id}`,
 			mapTransactionType: type => type,
 			getBodyFromTransaction: tx => tx.transaction,
@@ -804,7 +815,8 @@ describe('utils/transaction', () => {
 						secondaryId: 0 
 					}
 					: undefined,
-			verifyAddress: address => typeof address === 'string' && address.startsWith('ADDR-'),
+			isAddressAlias: address => address.startsWith('alias.'),
+			isTokenAlias: id => id.startsWith('alias.'),
 			fieldsMap: {},
 			...overrides
 		});
@@ -855,7 +867,8 @@ describe('utils/transaction', () => {
 			const expected = {
 				tokenIds: ['mosaic:AAA', 'mosaic:BBB', 'mosaic:CCC', 'mosaic:DDD'],
 				namespaceIds: [],
-				addresses: []
+				addressAliasLocators: [],
+				tokenAliasLocators: []
 			};
 
 			// Act & Assert:
@@ -890,7 +903,8 @@ describe('utils/transaction', () => {
 			const expected = {
 				tokenIds: [],
 				namespaceIds: ['ns:ns1', 'ns:ns2', 'ns:ns3'],
-				addresses: []
+				addressAliasLocators: [],
+				tokenAliasLocators: []
 			};
 
 			// Act & Assert:
@@ -927,14 +941,15 @@ describe('utils/transaction', () => {
 			const expected = {
 				tokenIds: [],
 				namespaceIds: [],
-				addresses: [
+				addressAliasLocators: [
 					{ 
 						namespaceId: 'ns:alias.one' 
 					},
 					{ 
 						namespaceId: 'ns:alias.two' 
 					}
-				]
+				],
+				tokenAliasLocators: []
 			};
 
 			// Act & Assert:
@@ -1003,7 +1018,7 @@ describe('utils/transaction', () => {
 			const expected = {
 				tokenIds: [],
 				namespaceIds: [],
-				addresses: [
+				addressAliasLocators: [
 					{ 
 						namespaceId: 'ns:alias.loc', 
 						location: { height: '100', primaryId: 6, secondaryId: 2 } 
@@ -1020,7 +1035,8 @@ describe('utils/transaction', () => {
 						namespaceId: 'ns:alias.simple', 
 						location: { height: '101', primaryId: 6, secondaryId: 0 } 
 					}
-				]
+				],
+				tokenAliasLocators: []
 			};
 
 			// Act & Assert:

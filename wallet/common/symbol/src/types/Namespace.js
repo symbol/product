@@ -1,3 +1,5 @@
+/** @typedef {import('./Transaction').TransactionLocation} TransactionLocation */
+
 /**
  * @typedef {Object} Namespace
  * @property {string} id - Namespace id.
@@ -24,6 +26,12 @@
  * @property {string} ownerAddress - The namespace owner address.
  * @property {string} startHeight - The namespace registration height.
  * @property {string} endHeight - The namespace expiration height.
+ */
+
+/**
+ * @typedef {Object} AliasLocator
+ * @property {string} namespaceId - The namespace id used as an alias.
+ * @property {TransactionLocation} [location] - The location of the transaction where the alias is used.
  */
 
 export default {};

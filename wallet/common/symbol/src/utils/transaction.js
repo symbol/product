@@ -1,3 +1,4 @@
+import { createAliasLocatorKey } from './namespace';
 import { transactionToSymbol } from './transaction-to-symbol';
 import {
 	EMPTY_AGGREGATE_HASH,
@@ -16,7 +17,7 @@ import { TransactionBundle, absoluteToRelativeAmount, safeOperationWithRelativeA
 
 /** @typedef {import('wallet-common-core/src/types/Transaction').MessageKind} MessageKind */
 /** @typedef {import('../types/Account').PublicAccount} PublicAccount */
-/** @typedef {import('../types/Account').UnresolvedAddressWithLocation} UnresolvedAddressWithLocation */
+/** @typedef {import('../types/Namespace').AliasLocator} AliasLocator */
 /** @typedef {import('wallet-common-core/src/types/Token').Token} BaseToken */
 /** @typedef {import('../types/Network').NetworkProperties} NetworkProperties */
 /** @typedef {import('../types/Network').TransactionFees} TransactionFees */
@@ -46,7 +47,7 @@ export const normalizeTransactionHash = hash => {
  * @returns {boolean} A boolean indicating whether the transaction is an aggregate transaction.
  */
 export const isAggregateTransaction = transaction => {
-	const type = transaction.type || transaction.type?.value;
+	const type = transaction.type?.value || transaction.type;
 
 	return type === TransactionType.AGGREGATE_BONDED || type === TransactionType.AGGREGATE_COMPLETE;
 };
@@ -545,51 +546,63 @@ export const calculateReservedAmounts = (transactions, fees) => {
  * @param {object} config - The configuration object.
  * @param {object.<string, string[]>} config.fieldsMap - The fields map.
  * @param {Function} config.mapNamespaceId - The namespace id mapper function.
+ * @param {Function} config.mapAddressAlias - The address alias to namespace id mapper function.
  * @param {Function} config.mapTokenId - The token id mapper function.
  * @param {Function} config.mapTransactionType - The transaction type mapper function.
  * @param {Function} config.getBodyFromTransaction - The function to get the transaction body.
  * @param {Function} config.getTransactionLocation - The function to get the transaction location.
- * @param {Function} config.verifyAddress - The function to verify an address.
- * @returns {{ tokenIds: string[], namespaceIds: string[], addresses: UnresolvedAddressWithLocation[] }} The unresolved ids.
+ * @param {Function} config.isAddressAlias - The function to check if an address is an alias.
+ * @param {Function} config.isTokenAlias - The function to check if a token id is an alias.
+ * @returns {{
+ *   tokenIds: string[],
+ *   namespaceIds: string[],
+ *   addressAliasLocators: AliasLocator[],
+ *   tokenAliasLocators: AliasLocator[]
+ * }} The unresolved ids.
  */
 export const getUnresolvedIdsFromTransactions = (transactions, config) => {
 	const {
 		fieldsMap,
 		mapNamespaceId,
+		mapAddressAlias,
 		mapTokenId,
 		mapTransactionType,
 		getBodyFromTransaction,
 		getTransactionLocation,
-		verifyAddress
+		isAddressAlias,
+		isTokenAlias
 	} = config;
 
 	const tokenIds = [];
 	const namespaceIds = [];
-	const addresses = [];
-	const addressKeys = new Set();
+	const addressAliasLocators = [];
+	const tokenAliasLocators = [];
 
-	const pushAddress = (namespaceId, transaction, innerTransactionLocation) => {
+	const pushAliasLocator = (aliasLocators, namespaceId, transaction, innerTransactionLocation) => {
 		// Extract location from transaction. Populate location with the location of the inner transaction if provided.
 		const location = getTransactionLocation(transaction);
 
 		if (location && innerTransactionLocation)
 			location.secondaryId = innerTransactionLocation.primaryId;
 
-		// Create a unique key for the address with location to avoid duplicates.
-		const key = location
-			? `${namespaceId}:${location.height}:${location.primaryId}:${location.secondaryId}`
-			: namespaceId;
+		// Create a unique key for the alias with location to avoid duplicates.
+		const aliasLocatorKey = createAliasLocatorKey({ namespaceId, location });
 
-		if (addressKeys.has(key))
+		if (aliasLocators.some(aliasLocator => createAliasLocatorKey(aliasLocator) === aliasLocatorKey))
 			return;
 
-		addressKeys.add(key);
-
-		// Push unresolved address (namespaceId) with or without location.
+		// Push unresolved alias (namespaceId) with or without location.
 		if (!location)
-			addresses.push({ namespaceId });
+			aliasLocators.push({ namespaceId });
 		else
-			addresses.push({ namespaceId, location });
+			aliasLocators.push({ namespaceId, location });
+	};
+
+	const pushRawTokenId = (rawTokenId, transaction) => {
+		if (isTokenAlias(rawTokenId))
+			pushAliasLocator(tokenAliasLocators, mapTokenId(rawTokenId), transaction);
+		else
+			tokenIds.push(mapTokenId(rawTokenId));
 	};
 
 	transactions.forEach(item => {
@@ -600,7 +613,10 @@ export const getUnresolvedIdsFromTransactions = (transactions, config) => {
 			const unresolved = getUnresolvedIdsFromTransactions(transaction.transactions, config);
 			tokenIds.push(...unresolved.tokenIds);
 			namespaceIds.push(...unresolved.namespaceIds);
-			unresolved.addresses.forEach(a => pushAddress(a.namespaceId, item, a.location));
+			unresolved.addressAliasLocators.forEach(aliasLocator =>
+				pushAliasLocator(addressAliasLocators, aliasLocator.namespaceId, item, aliasLocator.location));
+			unresolved.tokenAliasLocators.forEach(aliasLocator =>
+				pushAliasLocator(tokenAliasLocators, aliasLocator.namespaceId, item, aliasLocator.location));
 		}
 
 		if (!transactionFieldsToResolve)
@@ -614,24 +630,24 @@ export const getUnresolvedIdsFromTransactions = (transactions, config) => {
 
 				const processors = {
 					address: value => {
-						if (verifyAddress(value))
+						if (!isAddressAlias(value))
 							return;
 
-						pushAddress(mapNamespaceId(value), item);
+						pushAliasLocator(addressAliasLocators, mapAddressAlias(value), item);
 					},
 					addressArray: value => {
 						if (!Array.isArray(value))
 							return;
 
 						value
-							.filter(address => !verifyAddress(address))
-							.forEach(address => pushAddress(mapNamespaceId(address), item));
+							.filter(address => isAddressAlias(address))
+							.forEach(address => pushAliasLocator(addressAliasLocators, mapAddressAlias(address), item));
 					},
 					mosaic: value => {
 						const mosaicId = value?.mosaicId ?? value?.id ?? value;
 
 						if (mosaicId)
-							tokenIds.push(mapTokenId(mosaicId));
+							pushRawTokenId(mosaicId, item);
 					},
 					mosaicArray: value => {
 						if (!Array.isArray(value))
@@ -641,7 +657,7 @@ export const getUnresolvedIdsFromTransactions = (transactions, config) => {
 							const mosaicId = mosaic?.mosaicId ?? mosaic?.id ?? mosaic;
 
 							if (mosaicId)
-								tokenIds.push(mapTokenId(mosaicId));
+								pushRawTokenId(mosaicId, item);
 						});
 					},
 					namespace: value => {
@@ -659,6 +675,7 @@ export const getUnresolvedIdsFromTransactions = (transactions, config) => {
 	return {
 		tokenIds: [...new Set(tokenIds.flat())],
 		namespaceIds: [...new Set(namespaceIds.flat())],
-		addresses
+		addressAliasLocators,
+		tokenAliasLocators
 	};
 };

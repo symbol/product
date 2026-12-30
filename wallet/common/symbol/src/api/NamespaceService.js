@@ -1,5 +1,6 @@
 import {
 	addressFromRaw,
+	createAliasLocatorKey,
 	createSearchUrl,
 	namespaceFromDTO,
 	namespaceIdFromRaw,
@@ -9,8 +10,8 @@ import {
 import _ from 'lodash';
 import { ApiError } from 'wallet-common-core';
 
-/** @typedef {import('../types/Account').UnresolvedAddressWithLocation} UnresolvedAddressWithLocation */
 /** @typedef {import('../types/Namespace').Namespace} Namespace */
+/** @typedef {import('../types/Namespace').AliasLocator} AliasLocator */
 /** @typedef {import('../types/Network').NetworkProperties} NetworkProperties */
 /** @typedef {import('../types/SearchCriteria').PageSearchCriteria} PageSearchCriteria */
 /**
@@ -96,32 +97,6 @@ export class NamespaceService {
 	};
 
 	/**
-	 * Fetches the namespaces by list of ids.
-	 * @param {NetworkProperties} networkProperties - Network properties.
-	 * @param {string[]} namespaceIds - Requested namespace ids.
-	 * @returns {Promise<Record<string, Namespace>>} - The namespaces map.
-	 */
-	fetchNamespaceInfos = async (networkProperties, namespaceIds) => {
-		const namespaceNames = await this.fetchNamespaceNames(networkProperties, namespaceIds);
-
-		const namespaces = await Promise.all(namespaceIds.map(async namespaceId => {
-			try {
-				const endpoint = `${networkProperties.nodeUrl}/namespaces/${namespaceId}`;
-				const namespaceDTO = await this.#makeRequest(endpoint);
-
-				return {
-					namespaceId,
-					value: namespaceFromDTO(namespaceDTO, namespaceNames)
-				};
-			} catch {
-				return;
-			}
-		}));
-
-		return _.chain(_.compact(namespaces)).keyBy('namespaceId').mapValues('value').value();
-	};
-
-	/**
 	 * Fetches the namespace by id.
 	 * @param {NetworkProperties} networkProperties - Network properties.
 	 * @param {string} namespaceId - Requested namespace id.
@@ -136,21 +111,21 @@ export class NamespaceService {
 	};
 
 	/**
-	 * Fetches the address linked to a namespace id. If the unresolved address object contains transaction location where it was found,
+	 * Fetches the address linked to a namespace id. If the address alias contains transaction location where it was used,
 	 * the resolution is done at that height and transaction index. Otherwise, the current linked address is fetched.
 	 * @param {NetworkProperties} networkProperties - Network properties.
-	 * @param {UnresolvedAddressWithLocation[]} unresolvedAddressWithLocation - The list of unresolved addresses with transaction location.
+	 * @param {AliasLocator[]} addressAliasLocators - The list of address aliases with transaction location.
 	 * @returns {Promise<Record<string, string>>} - The resolved addresses map.
 	 */
-	resolveAddresses = async (networkProperties, unresolvedAddressWithLocation) => {
-		const namespaceInfos = await Promise.all(unresolvedAddressWithLocation.map(async unresolvedAddress => {
+	resolveAddresses = async (networkProperties, addressAliasLocators) => {
+		const resolutions = await Promise.all(addressAliasLocators.map(async aliasLocator => {
 			try {
-				const resolvedAddress = unresolvedAddress.location
-					? await this.resolveAddressAtHeight(networkProperties, unresolvedAddress)
-					: await this.resolveAddress(networkProperties, unresolvedAddress.namespaceId);
+				const resolvedAddress = aliasLocator.location
+					? await this.resolveAddressAtHeight(networkProperties, aliasLocator)
+					: await this.resolveAddress(networkProperties, aliasLocator.namespaceId);
 
 				return {
-					namespaceId: unresolvedAddress.namespaceId,
+					key: createAliasLocatorKey(aliasLocator),
 					value: resolvedAddress
 				};
 			} catch (error) {
@@ -161,44 +136,32 @@ export class NamespaceService {
 			}
 		}));
 
-		return _.chain(_.compact(namespaceInfos)).keyBy('namespaceId').mapValues('value').value();
+		return _.chain(_.compact(resolutions)).keyBy('key').mapValues('value').value();
 	};
 
 	/**
 	 * Fetches the address linked to a namespace id at a given height.
 	 * @param {NetworkProperties} networkProperties - Network properties.
-	 * @param {UnresolvedAddressWithLocation} unresolvedAddressWithLocation - The unresolved address with transaction location.
+	 * @param {AliasLocator} aliasLocator - The address alias with transaction location.
 	 * @returns {Promise<string>} - The resolved address.
 	 */
-	resolveAddressAtHeight = async (networkProperties, unresolvedAddressWithLocation) => {
-		const { namespaceId, location: transactionLocation } = unresolvedAddressWithLocation;
-		const { height } = transactionLocation;
-		const endpoint = `${networkProperties.nodeUrl}/statements/resolutions/address?height=${height}&pageSize=100`;
-		const { data } = await this.#makeRequest(endpoint);
-		const resolutionStatement = data.find(statement => namespaceIdFromRaw(statement.statement.unresolved) === namespaceId);
+	resolveAddressAtHeight = async (networkProperties, aliasLocator) => {
+		const { namespaceId, location } = aliasLocator;
+		const resolvedRawAddress = await this.#fetchResolvedValueAtHeight(
+			networkProperties,
+			'address',
+			aliasLocator,
+			namespaceIdFromRaw
+		);
 
-		if (!resolutionStatement) {
+		if (!resolvedRawAddress) {
 			throw new ApiError(
-				`Failed to resolve address. Statement for ${namespaceId} not found at height ${height}`,
+				`Failed to resolve address. Statement for ${namespaceId} not found at height ${location.height}`,
 				'error_unknown_account_name'
 			);
 		}
 
-		const isReceiptSourceLessThanEqual = (lhs, rhs) =>
-			lhs.primaryId < rhs.primaryId || (lhs.primaryId === rhs.primaryId && lhs.secondaryId <= rhs.secondaryId);
-
-		for (let i = resolutionStatement.statement.resolutionEntries.length - 1; 0 <= i; --i) {
-			const resolutionEntry = resolutionStatement.statement.resolutionEntries[i];
-			const { source } = resolutionEntry;
-
-			if (isReceiptSourceLessThanEqual(source, transactionLocation))
-				return addressFromRaw(resolutionEntry.resolved);
-		}
-
-		throw new ApiError(
-			`Failed to resolve address. Statement for ${namespaceId} not found at height ${height}`,
-			'error_unknown_account_name'
-		);
+		return addressFromRaw(resolvedRawAddress);
 	};
 
 	/**
@@ -231,5 +194,73 @@ export class NamespaceService {
 		}
 
 		return namespace.linkedAddress;
+	};
+
+	/**
+	 * Fetches the token ids linked to namespace ids. If the token alias contains transaction location where it was used,
+	 * the resolution is done at that height and transaction index. Otherwise, the current linked token id is fetched.
+	 * @param {NetworkProperties} networkProperties - Network properties.
+	 * @param {AliasLocator[]} tokenAliasLocators - The list of token aliases with transaction location.
+	 * @returns {Promise<Record<string, string>>} - The resolved token ids map.
+	 */
+	resolveTokenIds = async (networkProperties, tokenAliasLocators) => {
+		const resolutions = await Promise.all(tokenAliasLocators.map(async aliasLocator => ({
+			key: createAliasLocatorKey(aliasLocator),
+			value: aliasLocator.location
+				? await this.#fetchResolvedValueAtHeight(networkProperties, 'mosaic', aliasLocator, unresolved => unresolved)
+				: await this.#fetchLinkedTokenId(networkProperties, aliasLocator.namespaceId)
+		})));
+
+		return _.chain(resolutions).filter('value').keyBy('key').mapValues('value').value();
+	};
+
+	/**
+	 * Fetches the value an alias was resolved to at a transaction location from the resolution statements of the block.
+	 * @param {NetworkProperties} networkProperties - Network properties.
+	 * @param {'address' | 'mosaic'} statementType - The resolution statement type.
+	 * @param {AliasLocator} aliasLocator - The alias with transaction location.
+	 * @param {function(string): string} namespaceIdFromUnresolved - The unresolved statement value to namespace id mapper function.
+	 * @returns {Promise<string | null>} - The resolved raw value, or null when the block has no resolution for the alias.
+	 */
+	#fetchResolvedValueAtHeight = async (networkProperties, statementType, aliasLocator, namespaceIdFromUnresolved) => {
+		const { namespaceId, location } = aliasLocator;
+		const endpoint = `${networkProperties.nodeUrl}/statements/resolutions/${statementType}?height=${location.height}&pageSize=100`;
+		const { data } = await this.#makeRequest(endpoint);
+		const resolutionStatement = data.find(statement => namespaceIdFromUnresolved(statement.statement.unresolved) === namespaceId);
+
+		if (!resolutionStatement)
+			return null;
+
+		const isReceiptSourceLessThanEqual = (lhs, rhs) =>
+			lhs.primaryId < rhs.primaryId || (lhs.primaryId === rhs.primaryId && lhs.secondaryId <= rhs.secondaryId);
+
+		for (let i = resolutionStatement.statement.resolutionEntries.length - 1; 0 <= i; --i) {
+			const resolutionEntry = resolutionStatement.statement.resolutionEntries[i];
+			const { source } = resolutionEntry;
+
+			if (isReceiptSourceLessThanEqual(source, location))
+				return resolutionEntry.resolved;
+		}
+
+		return null;
+	};
+
+	/**
+	 * Fetches the token id currently linked to a namespace id, treating a namespace unknown to the network as having none.
+	 * @param {NetworkProperties} networkProperties - Network properties.
+	 * @param {string} namespaceId - Requested namespace id.
+	 * @returns {Promise<string | null>} - The linked token id, or null when the namespace has no linked token.
+	 */
+	#fetchLinkedTokenId = async (networkProperties, namespaceId) => {
+		try {
+			const namespace = await this.fetchNamespaceInfo(networkProperties, namespaceId);
+
+			return namespace.linkedTokenId;
+		} catch (error) {
+			if (error.code === 'error_fetch_not_found')
+				return null;
+
+			throw error;
+		}
 	};
 }

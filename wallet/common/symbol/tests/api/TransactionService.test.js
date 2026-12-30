@@ -18,12 +18,14 @@ jest.unstable_mockModule('../../src/utils', () => {
 		}),
 		isAggregateTransactionDTO: jest.fn(dto => Boolean(dto.isAggregate)),
 		getUnresolvedIdsFromTransactionDTOs: jest.fn(() => ({
-			addresses: ['ADDR_ALIAS_1'],
+			addressAliasLocators: ['ADDR_ALIAS_1'],
+			tokenAliasLocators: ['TOKEN_ALIAS_1'],
 			tokenIds: ['MOCK_MOS_ID'],
 			namespaceIds: ['NAMESPACE_ID']
 		})),
 		getUnresolvedIdsFromSymbolTransactions: jest.fn(() => ({
-			addresses: ['ADDR_ALIAS_2'],
+			addressAliasLocators: ['ADDR_ALIAS_2'],
+			tokenAliasLocators: ['TOKEN_ALIAS_2'],
 			tokenIds: ['MOCK_MOS_ID_2'],
 			namespaceIds: ['NAMESPACE_ID_2']
 		})),
@@ -65,7 +67,8 @@ describe('TransactionService', () => {
 			},
 			namespace: {
 				fetchNamespaceNames: jest.fn(),
-				resolveAddresses: jest.fn()
+				resolveAddresses: jest.fn(),
+				resolveTokenIds: jest.fn()
 			}
 		};
 
@@ -368,11 +371,14 @@ describe('TransactionService', () => {
 			mockApi.token.fetchTokenInfos.mockResolvedValue(tokenInfos);
 			mockApi.namespace.fetchNamespaceNames.mockResolvedValue(namespaceNames);
 			mockApi.namespace.resolveAddresses.mockResolvedValue({});
+			mockApi.namespace.resolveTokenIds.mockResolvedValue({ TOKEN_ALIAS_1: 'RESOLVED_MOS_ID' });
 
 			// Act:
 			const result = await transactionService.resolveTransactionDTOs(networkProperties, transactionDTOs, currentAccount);
 
 			// Assert:
+			expect(mockApi.namespace.resolveTokenIds).toHaveBeenCalledWith(networkProperties, ['TOKEN_ALIAS_1']);
+			expect(mockApi.token.fetchTokenInfos).toHaveBeenCalledWith(networkProperties, ['MOCK_MOS_ID', 'RESOLVED_MOS_ID']);
 			expect(utils.transactionFromDTO).toHaveBeenCalledTimes(transactionDTOs.length);
 			expect(result).toHaveLength(transactionDTOs.length);
 		};
@@ -393,6 +399,7 @@ describe('TransactionService', () => {
 			mockApi.token.fetchTokenInfos.mockResolvedValue(tokenInfos);
 			mockApi.namespace.fetchNamespaceNames.mockResolvedValue(namespaceNames);
 			mockApi.namespace.resolveAddresses.mockResolvedValue({});
+			mockApi.namespace.resolveTokenIds.mockResolvedValue({});
 
 			// Act:
 			const result = await transactionService.resolveTransactionFromPayload(

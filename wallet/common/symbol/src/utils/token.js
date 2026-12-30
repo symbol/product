@@ -1,6 +1,6 @@
 import { addressFromRaw } from './account';
 import { MosaicFlags } from '../constants';
-import { Address, generateMosaicId } from 'symbol-sdk/symbol';
+import { Address, generateMosaicId, isMosaicAlias } from 'symbol-sdk/symbol';
 import { ApiError, absoluteToRelativeAmount } from 'wallet-common-core';
 import * as Crypto from 'crypto';
 
@@ -32,6 +32,13 @@ export const mosaicIdFromNonce = (creatorAddress, nonce) => {
 
 	return mosaicId.toString(16).toUpperCase().padStart(16, '0');
 };
+
+/**
+ * Checks if a raw token id is an alias (a namespace id in place of a token id).
+ * @param {string} rawTokenId - The raw token id.
+ * @returns {boolean} A boolean indicating if the raw token id is an alias.
+ */
+export const isRawTokenIdAlias = rawTokenId => isMosaicAlias(BigInt(`0x${rawTokenId}`));
 
 /**
  * Formats a mosaic node DTO into token info. Names are left empty and resolved separately.

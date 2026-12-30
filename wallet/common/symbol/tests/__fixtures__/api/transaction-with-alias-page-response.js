@@ -1,0 +1,115 @@
+/* eslint-disable max-len */
+/**
+ * Response of `/transactions/confirmed` with transactions sent to the same address alias.
+ */
+export const transactionWithAliasPageResponse = [
+	{
+		meta: {
+			height: '4018074',
+			hash: 'A2F5E9EBB6B905624277D146181381C461AA7EE1D49B3763DF4A9AFF2F16D9DA',
+			merkleComponentHash: 'A2F5E9EBB6B905624277D146181381C461AA7EE1D49B3763DF4A9AFF2F16D9DA',
+			index: 0,
+			timestamp: '131222690737',
+			feeMultiplier: 10
+		},
+		transaction: {
+			size: 176,
+			signature:
+                '6B70F5F2B10E5F72854494D694494B983B52D199720E5776D7C07EFBD240BB6CA146AD219E09C3DF121366D83CA655AEFDF83D9C042242B5BD70F759C7135003',
+			signerPublicKey: '85FF228CF06E9FD3BB6891652E74301FFF8B9837EE841DD3F0AB9FB635BC3EBF',
+			version: 1,
+			network: 152,
+			type: 16724,
+			maxFee: '1760',
+			deadline: '131229860979',
+			recipientAddress: '99346933C9A9B989A4000000000000000000000000000000',
+			mosaics: [
+				{
+					id: '72C0212E67A08BCE',
+					amount: '11000000'
+				}
+			]
+		},
+		id: '6B3285C3C925CC1E2E07ACBB'
+	},
+	{
+		meta: {
+			height: '4018069',
+			hash: '4468FB2F42C08CDEE5A4259404F348941A2447C6A2F5A4396162D11EFB810605',
+			merkleComponentHash: '4468FB2F42C08CDEE5A4259404F348941A2447C6A2F5A4396162D11EFB810605',
+			index: 0,
+			timestamp: '131222516604',
+			feeMultiplier: 10
+		},
+		transaction: {
+			size: 181,
+			signature:
+                'F8BB234C947E5AECAAA18A8D6EEF103A37C25AA68F5FD487956257D68C8CA8C2F06DAD33269CBC9FD310C6269C8824038DD2FC44B69F8EA79FF6C2C0B57C1C0E',
+			signerPublicKey: '721D9ACD9070737382B11B2A1F8FF04374F42B9F190A8015B207A225BD1C462F',
+			version: 1,
+			network: 152,
+			type: 16724,
+			maxFee: '1810',
+			deadline: '131229702155',
+			recipientAddress: '99346933C9A9B989A4000000000000000000000000000000',
+			message: '0074657374',
+			mosaics: [
+				{
+					id: '72C0212E67A08BCE',
+					amount: '0'
+				}
+			]
+		},
+		id: '6B328514C925CC1E2E07ACAF'
+	},
+	{
+		meta: {
+			height: '4018060',
+			hash: '5D1F6A0C93E24B7788C0A1D4F35E6B2907C8D9E1F2A3B4C5D6E7F8091A2B3C4D',
+			merkleComponentHash: '5D1F6A0C93E24B7788C0A1D4F35E6B2907C8D9E1F2A3B4C5D6E7F8091A2B3C4D',
+			index: 1,
+			timestamp: '131222246604',
+			feeMultiplier: 10
+		},
+		transaction: {
+			size: 264,
+			signature:
+                '6B70F5F2B10E5F72854494D694494B983B52D199720E5776D7C07EFBD240BB6CA146AD219E09C3DF121366D83CA655AEFDF83D9C042242B5BD70F759C7135003',
+			signerPublicKey: '85FF228CF06E9FD3BB6891652E74301FFF8B9837EE841DD3F0AB9FB635BC3EBF',
+			version: 2,
+			network: 152,
+			type: 16705,
+			maxFee: '2640',
+			deadline: '131229432155',
+			transactionsHash: '2C03591ED233B317D8617565D7F75085E0710804EB836933171DDEBC3BBC4294',
+			cosignatures: [],
+			transactions: [
+				{
+					meta: {
+						height: '4018060',
+						aggregateHash: '5D1F6A0C93E24B7788C0A1D4F35E6B2907C8D9E1F2A3B4C5D6E7F8091A2B3C4D',
+						aggregateId: '6B328406C925CC1E2E07AC90',
+						index: 0,
+						timestamp: '131222246604',
+						feeMultiplier: 10
+					},
+					transaction: {
+						signerPublicKey: '85FF228CF06E9FD3BB6891652E74301FFF8B9837EE841DD3F0AB9FB635BC3EBF',
+						version: 1,
+						network: 152,
+						type: 16724,
+						recipientAddress: '99346933C9A9B989A4000000000000000000000000000000',
+						mosaics: [
+							{
+								id: 'E74B99BA41F4AFEE',
+								amount: '5000000'
+							}
+						]
+					},
+					id: '6B328406C925CC1E2E07AC91'
+				}
+			]
+		},
+		id: '6B328406C925CC1E2E07AC90'
+	}
+];
