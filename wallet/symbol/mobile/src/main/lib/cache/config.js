@@ -105,6 +105,11 @@ export const cacheEntries = [
 		scopes: [CacheScope.SYMBOL_STATIC]
 	}),
 	createUrlCacheEntry({
+		path: '/statements/resolutions/mosaic',
+		ttl: CacheTtl.HOUR,
+		scopes: [CacheScope.SYMBOL_STATIC]
+	}),
+	createUrlCacheEntry({
 		httpMethod: HttpMethod.POST,
 		path: '/namespaces/names',
 		ttl: CacheTtl.HOUR,
