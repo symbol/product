@@ -251,6 +251,7 @@
 	"message_noLinkedKeys": "Ne ma svězanyh klučev",
 	"message_stateHashDescription": "The state hash represents the entire chain state after processing the block. Symbol maintains separate Patricia trees for each type of on-chain data, called sub-caches. Each Patricia tree has its own root hash, shown below. A root hash changes only when the block changes the data of its tree, otherwise it stays the same as in the previous block.",
 	"message_nothingFound": "Ničto najdeno.",
+	"message_pendingTransactionsUnavailable": "Nepodtvrđene transakcije ne mogut byti zagruženy.",
 	"message_404": "Ne možem najti resurs kotory iskate.",
 	"message_500": "Interna Greška Servera.",
 	"message_healthGenericError": "Vremennaja serverna narušenosť.",

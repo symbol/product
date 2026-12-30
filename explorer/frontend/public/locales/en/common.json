@@ -251,6 +251,7 @@
 	"message_noLinkedKeys": "No linked keys",
 	"message_stateHashDescription": "The state hash represents the entire chain state after processing the block. Symbol maintains separate Patricia trees for each type of on-chain data, called sub-caches. Each Patricia tree has its own root hash, shown below. A root hash changes only when the block changes the data of its tree, otherwise it stays the same as in the previous block.",
 	"message_nothingFound": "Nothing found.",
+	"message_pendingTransactionsUnavailable": "Unable to load pending transactions.",
 	"message_404": "We can't seem to find the resource you're looking for.",
 	"message_500": "Internal Server Error.",
 	"message_healthGenericError": "Temporary Server Disruption.",
