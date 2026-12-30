@@ -1,4 +1,4 @@
-import { getAccountWithoutPrivateKey } from '../../src/utils/account';
+import { getAccountWithoutPrivateKey, walletAccountFromPublicAccount } from '../../src/utils/account';
 
 describe('AccountUtils', () => {
 	describe('getAccountWithoutPrivateKey()', () => {
@@ -16,6 +16,27 @@ describe('AccountUtils', () => {
 
 			// Act:
 			const result = getAccountWithoutPrivateKey(account);
+
+			// Assert:
+			expect(result).toStrictEqual(expectedResult);
+		});
+	});
+
+	describe('walletAccountFromPublicAccount()', () => {
+		it('returns the wallet account with the name and without the private key', () => {
+			// Arrange:
+			const publicAccount = {
+				address: 'address-1',
+				publicKey: 'public-key-1',
+				networkIdentifier: 'testnet',
+				accountType: 'mnemonic',
+				index: 1
+			};
+			const account = { ...publicAccount, privateKey: 'private-key-1' };
+			const expectedResult = { ...publicAccount, name: 'Account 1' };
+
+			// Act:
+			const result = walletAccountFromPublicAccount(account, 'Account 1');
 
 			// Assert:
 			expect(result).toStrictEqual(expectedResult);
