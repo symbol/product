@@ -14,7 +14,7 @@ const UNKNOWN_ERROR_MESSAGE_KEY = 'errorMessage_unknown';
 const UNKNOWN_TRANSACTION_TYPE_KEY = 'transactionType_unknown';
 const UNKNOWN_RECEIPT_TYPE_KEY = 'receiptType_unknown';
 
-const enKeys = Object.keys(en);
+const enKeys = Object.keys(en.main);
 
 // Asserts the mapper returns exactly the expected locale key for every input,
 // that every required input has an expected pair, and that every locale key exists in en.json.

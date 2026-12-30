@@ -1,4 +1,5 @@
 import { walletControllers } from '@/app/lib/controller';
+import { brandConfig } from '@/brand/config/brand-config';
 import { I18n } from 'i18n-js';
 import { memoize } from 'lodash';
 
@@ -9,20 +10,20 @@ const DEFAULT_LANGUAGE_CODE = 'en';
 const translationGetters = {
 	cn: () => require('./locales/cn.json'),
 	en: () => require('./locales/en.json'),
+	isv: () => require('./locales/isv.json'),
 	ja: () => require('./locales/ja.json'),
 	ko: () => require('./locales/ko.json'),
-	uk: () => require('./locales/uk.json'),
-	zh: () => require('./locales/zh.json')
+	uk: () => require('./locales/uk.json')
 	// Require new languages here
 };
 
 const languageNames = {
 	cn: '汉语',
 	en: 'English',
+	isv: 'Medžuslovjansky',
 	ja: '日本語',
 	ko: '한국어',
-	uk: 'Українська',
-	zh: '漢語'
+	uk: 'Українська'
 	// Add names for new languages here
 };
 
@@ -48,6 +49,12 @@ const translate = memoize(
 	(key, config) => (config ? key + JSON.stringify(config) : key)
 );
 
+const loadTranslations = languageCode => {
+	const { main, [brandConfig.id]: brandTranslations } = translationGetters[languageCode]();
+
+	return { ...main, ...brandTranslations };
+};
+
 const updateConfig = languageCode => {
 	let updatedLanguageCode = DEFAULT_LANGUAGE_CODE;
 
@@ -57,8 +64,8 @@ const updateConfig = languageCode => {
 
 	translate.cache.clear();
 	i18n.translations = {
-		[updatedLanguageCode]: translationGetters[updatedLanguageCode](),
-		[DEFAULT_LANGUAGE_CODE]: translationGetters[DEFAULT_LANGUAGE_CODE]()
+		[updatedLanguageCode]: loadTranslations(updatedLanguageCode),
+		[DEFAULT_LANGUAGE_CODE]: loadTranslations(DEFAULT_LANGUAGE_CODE)
 	};
 	i18n.defaultLocale = DEFAULT_LANGUAGE_CODE;
 	i18n.locale = updatedLanguageCode;

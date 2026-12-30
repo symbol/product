@@ -36,6 +36,12 @@
  */
 
 /**
+ * Brand config.
+ * @typedef {object} BrandConfig
+ * @property {string} id - Brand id (brand folder name).
+ */
+
+/**
  * Button component config.
  * @typedef {object} ButtonConfig
  * @property {ButtonType} defaultType - Button type used when property is not provided.
