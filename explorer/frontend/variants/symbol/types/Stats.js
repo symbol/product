@@ -12,6 +12,16 @@
  */
 
 /**
+ * @typedef {object} MarketData
+ * @property {number} price - The XYM price in USD.
+ * @property {number} priceChange - The 24-hour price change in percent.
+ * @property {number} volume - The 24-hour trading volume in USD.
+ * @property {number} circulatingSupply - The circulating supply in XYM, as reported by CoinGecko.
+ * @property {number} marketCap - The market capitalization in USD, as reported by CoinGecko.
+ * @property {number} treasury - Always 0, as in the NEM market data.
+ */
+
+/**
  * @typedef {Array<Array<(string|number)>>} TransactionChart
  * The [date or height, top-level transaction count] pairs in ascending order.
  * Daily dates are YYYY-MM-DD. Monthly dates are the first of the month.

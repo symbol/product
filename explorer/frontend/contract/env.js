@@ -10,5 +10,8 @@ export const envKeysByVariant = {
 		'PUBLIC_NEM_MARKET_DATA_URL',
 		'PUBLIC_NEM_SUPERNODE_API_URL'
 	],
-	symbol: []
+	symbol: [
+		'PUBLIC_SYMBOL_HISTORICAL_PRICE_URL',
+		'PUBLIC_SYMBOL_MARKET_DATA_URL'
+	]
 };
