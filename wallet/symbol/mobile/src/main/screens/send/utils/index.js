@@ -1,4 +1,5 @@
 export {
+	buildTokenOptions,
 	calculateTokenAvailableBalance,
 	filterActiveTokens,
 	getSelectedTokenPrice

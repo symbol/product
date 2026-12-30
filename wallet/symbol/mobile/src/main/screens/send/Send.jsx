@@ -22,6 +22,7 @@ import { $t } from '@/app/localization';
 import { Router } from '@/app/router/Router';
 import { useSendFormState, useSendTransaction } from '@/app/screens/send/hooks';
 import {
+	buildTokenOptions,
 	calculateTokenAvailableBalance,
 	filterActiveTokens,
 	getSelectedTokenPrice
@@ -54,9 +55,7 @@ export const Send = props => {
 		isNetworkConnectionReady,
 		networkProperties,
 		networkIdentifier,
-		chainHeight,
-		ticker,
-		price
+		ticker
 	} = walletController;
 	const currentAccountInfo = walletController.currentAccountInfo || {};
 	const hasMessageField = CHAINS_WITH_MESSAGE_SUPPORT.includes(walletController.chainName);
@@ -102,8 +101,10 @@ export const Send = props => {
 
 	// Derived Token Data
 	const nativeTokenId = networkProperties?.networkCurrency?.id;
-	const tokenListFiltered = filterActiveTokens(senderTokenList, chainHeight);
-	const selectedToken = senderTokenList.find(token => token.id === selectedTokenId) || senderTokenList[0];
+	const senderActiveTokenList = filterActiveTokens(senderTokenList, networkProperties.chainHeight);
+	const tokenOptions = buildTokenOptions(senderActiveTokenList, selectedTokenId);
+	const selectedToken = tokenOptions.find(token => token.id === selectedTokenId) || tokenOptions[0];
+	const isSelectedTokenAvailable = senderActiveTokenList.includes(selectedToken);
 	const isMessageEncrypted = isMultisigTransfer ? false : isMessageEncryptedValue;
 
 	/** @type {Token[]} */
@@ -134,7 +135,7 @@ export const Send = props => {
 	const { data: transactionFees, reservedAmounts, isReady: isFeesReady } = useTransactionFees({
 		createTransaction,
 		walletController,
-		isActive: isRecipientValid && isAmountValid && !!selectedToken?.id && isWalletReady,
+		isActive: isRecipientValid && isAmountValid && isSelectedTokenAvailable && isWalletReady,
 		dependencies: [recipientAddress, selectedToken?.id, amount, messageText, isMessageEncrypted, senderPublicKey],
 		transactionFeeTierLevel: transactionSpeed,
 		senderAccountInfo
@@ -154,7 +155,7 @@ export const Send = props => {
 		networkProperties
 	});
 
-	const tokenPrice = getSelectedTokenPrice(selectedToken?.id, nativeTokenId, price);
+	const tokenPrice = getSelectedTokenPrice(selectedToken?.id, nativeTokenId, walletController.modules.market?.price);
 
 	// Transaction Workflow
 	const workflow = useStandardTransactionWorkflow({
@@ -169,7 +170,7 @@ export const Send = props => {
 	const isSendButtonDisabled = !isNetworkConnectionReady
 		|| !isRecipientValid
 		|| !isAmountValid
-		|| !tokens.length
+		|| !isSelectedTokenAvailable
 		|| !isFeesReady
 		|| reservedAmountsInfo?.isBalanceSufficient === false;
 
@@ -217,7 +218,7 @@ export const Send = props => {
 							<SelectToken
 								label={$t('inputLabel_token')}
 								value={selectedToken?.id}
-								tokens={tokenListFiltered}
+								tokens={tokenOptions}
 								chainName={walletController.chainName}
 								onChange={changeSelectedTokenId}
 							/>

@@ -13,7 +13,7 @@ const CHAIN_NAME = 'symbol';
 const NETWORK_IDENTIFIER = 'testnet';
 const TICKER = 'XYM';
 const CHAIN_HEIGHT = 1319595;
-const PRICE = 0.05;
+const PRICE = { value: 0.05, currency: 'USD' };
 
 // Screen Text
 
@@ -33,12 +33,18 @@ const SCREEN_TEXT = {
 	senderTabMultisigAccount: 'component_selectTransactionSender_tab_multisigAccount',
 
 	// Token names
-	textNativeTokenDisplay: 'Symbol • XYM',
 	textCustomTokenDisplay: 'Testnet Symbol Token 1',
+	textActiveTokenDisplay: 'Testnet Symbol Token 2',
+	textExpiredTokenDisplay: 'Testnet Symbol Token 3',
 
 	// Available balance
 	textAvailableBalanceWithoutFee: 'component_inputAmount_label_available: 999999999.8',
 	textAvailableBalanceFull: 'component_inputAmount_label_available: 1000000000',
+	textAvailableBalanceCustomToken: 'component_inputAmount_label_available: 500000',
+	textAvailableBalanceZero: 'component_inputAmount_label_available: 0',
+
+	// Fiat value
+	textFiatValue: '~0.50 USD',
 
 	// Fee alerts
 	textAlertInsufficientBalance: 'component_feeSelector_alert_insufficientBalance_description',
@@ -81,6 +87,22 @@ const customToken = TokenFixtureBuilder
 	.override({ duration: 0 })
 	.build();
 
+const activeToken = TokenFixtureBuilder
+	.createWithToken(CHAIN_NAME, NETWORK_IDENTIFIER, 2)
+	.setAmount('100')
+	.setStartHeight(CHAIN_HEIGHT - 1000)
+	.setEndHeight(CHAIN_HEIGHT + 1000)
+	.override({ duration: 2000 })
+	.build();
+
+const expiredToken = TokenFixtureBuilder
+	.createWithToken(CHAIN_NAME, NETWORK_IDENTIFIER, 3)
+	.setAmount('100')
+	.setStartHeight(CHAIN_HEIGHT - 2000)
+	.setEndHeight(CHAIN_HEIGHT - 1000)
+	.override({ duration: 1000 })
+	.build();
+
 const TOKEN_LIST = [nativeToken, customToken];
 
 // Network Properties Fixtures
@@ -88,6 +110,7 @@ const TOKEN_LIST = [nativeToken, customToken];
 const NETWORK_PROPERTIES = NetworkPropertiesFixtureBuilder
 	.createWithType(CHAIN_NAME, NETWORK_IDENTIFIER)
 	.setNetworkCurrency({ ...nativeToken })
+	.setChainHeight(CHAIN_HEIGHT)
 	.build();
 
 
@@ -181,8 +204,6 @@ const mockWalletControllerConfigured = (overrides = {}) => {
 		chainName: overrides.chainName ?? CHAIN_NAME,
 		ticker: TICKER,
 		networkIdentifier: NETWORK_IDENTIFIER,
-		chainHeight: CHAIN_HEIGHT,
-		price: PRICE,
 		currentAccount: overrides.currentAccount ?? currentAccount,
 		currentAccountInfo: overrides.currentAccountInfo ?? regularAccountInfo,
 		networkProperties: overrides.networkProperties ?? NETWORK_PROPERTIES,
@@ -196,6 +217,7 @@ const mockWalletControllerConfigured = (overrides = {}) => {
 		...overrides,
 		modules: {
 			addressBook: createMockAddressBook(overrides.addressBook),
+			market: { price: PRICE },
 			transfer: createMockTransferModule(overrides.transfer),
 			multisig: createMockMultisigModule(overrides.multisig),
 			...overrides.modules
@@ -337,7 +359,7 @@ describe('screens/send/Send', () => {
 			mockWalletControllerConfigured({
 				chainName: 'ethereum',
 				currentAccountInfo: regularAccountInfo,
-				modules: { multisig: undefined }
+				modules: { market: undefined, multisig: undefined }
 			});
 			const props = createRouteProps({ chainName: 'ethereum' });
 
@@ -348,6 +370,24 @@ describe('screens/send/Send', () => {
 			// Assert:
 			screenTester.expectText([currentAccount.name]);
 			screenTester.notExpectText([SCREEN_TEXT.senderTabCurrentAccount, SCREEN_TEXT.senderTabMultisigAccount]);
+		});
+	});
+
+	describe('token list', () => {
+		it('lists the active token and hides the expired token', async () => {
+			// Arrange:
+			mockWalletControllerConfigured({
+				currentAccountInfo: { ...regularAccountInfo, tokens: [nativeToken, activeToken, expiredToken] }
+			});
+			const screenTester = new ScreenTester(Send, createRouteProps());
+			await screenTester.waitForTimer(); // complete the initial load
+
+			// Act:
+			screenTester.pressButton(SCREEN_TEXT.inputTokenLabel);
+
+			// Assert:
+			screenTester.expectText([SCREEN_TEXT.textActiveTokenDisplay]);
+			screenTester.notExpectText([SCREEN_TEXT.textExpiredTokenDisplay]);
 		});
 	});
 
@@ -369,7 +409,7 @@ describe('screens/send/Send', () => {
 				screenTester.pressButton(multisigAccount.address);
 
 				// Assert:
-				screenTester.expectText([expected.displayedName]);
+				screenTester.expectText([expected.displayedName, expected.availableBalanceText]);
 			});
 		};
 
@@ -377,12 +417,18 @@ describe('screens/send/Send', () => {
 			{
 				description: 'keeps the selected token when the multisig account owns it',
 				config: { multisigAccountTokens: [nativeToken, customToken] },
-				expected: { displayedName: SCREEN_TEXT.textCustomTokenDisplay }
+				expected: {
+					displayedName: SCREEN_TEXT.textCustomTokenDisplay,
+					availableBalanceText: SCREEN_TEXT.textAvailableBalanceCustomToken
+				}
 			},
 			{
-				description: 'selects the first token when the multisig account does not own the selected token',
+				description: 'keeps the selected token with zero balance when the multisig account does not own it',
 				config: { multisigAccountTokens: [nativeToken] },
-				expected: { displayedName: SCREEN_TEXT.textNativeTokenDisplay }
+				expected: {
+					displayedName: customToken.id,
+					availableBalanceText: SCREEN_TEXT.textAvailableBalanceZero
+				}
 			}
 		];
 
@@ -432,6 +478,21 @@ describe('screens/send/Send', () => {
 
 		availableBalanceTests.forEach(test => {
 			runAvailableBalanceTest(test.description, test.config, test.expected);
+		});
+	});
+
+	describe('fiat value', () => {
+		it('shows the fiat value of the native token amount on mainnet', async () => {
+			// Arrange:
+			mockWalletControllerConfigured({ networkIdentifier: 'mainnet' });
+			const props = createRouteProps({ amount: '10' });
+
+			// Act:
+			const screenTester = new ScreenTester(Send, props);
+			await screenTester.waitForTimer(); // complete the initial load
+
+			// Assert:
+			screenTester.expectText([SCREEN_TEXT.textFiatValue]);
 		});
 	});
 
@@ -607,6 +668,16 @@ describe('screens/send/Send', () => {
 					transactionFees: TRANSACTION_FEES,
 					isFeesReady: true,
 					routeParams: { recipientAddress: recipientAccount.address, amount: '1000000001' }
+				},
+				expected: { isDisabled: true }
+			},
+			{
+				description: 'send button is disabled when the account does not own the requested token',
+				config: {
+					isNetworkConnectionReady: true,
+					transactionFees: TRANSACTION_FEES,
+					isFeesReady: true,
+					routeParams: { recipientAddress: recipientAccount.address, amount: '0', tokenId: activeToken.id }
 				},
 				expected: { isDisabled: true }
 			}

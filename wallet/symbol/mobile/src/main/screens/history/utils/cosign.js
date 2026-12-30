@@ -11,7 +11,9 @@ import {
 
 /** @typedef {import('@/app/types/Transaction').Transaction} Transaction */
 /** @typedef {import('@/app/types/Account').WalletAccount} WalletAccount */
+/** @typedef {import('@/app/types/Account').AccountInfo} AccountInfo */
 /** @typedef {import('@/app/types/Network').ChainName} ChainName */
+/** @typedef {import('@/app/types/Wallet').AddressBookModule} AddressBookModule */
 /** @typedef {import('@/app/screens/history/types/Cosignature').CosignStatusValue} CosignStatusValue */
 /** @typedef {import('@/app/types/Alert').AlertData} AlertData */
 
@@ -23,9 +25,9 @@ import {
  * @property {WalletAccount} currentAccount - Current wallet account.
  * @property {boolean} [isCurrentAccountMultisig=false] - Whether the current account is a multisig account.
  * @property {string[]} [multisigAddresses] - List of multisig account addresses which the account is cosignatory of.
- * @property {object} addressBook - Address book instance with whitelist and blacklist.
+ * @property {AddressBookModule} addressBook - Address book module.
  * @property {WalletAccount[]} [walletAccounts] - All wallet accounts.
- * @property {WalletAccount[]} [multisigCosigners] - Multisig cosigner accounts.
+ * @property {AccountInfo[]} multisigAccounts - List of multisig accounts which the account is cosignatory of.
  */
 
 /**
@@ -55,7 +57,7 @@ export const isTransactionAwaitingSignatureByAccount = (transaction, currentAcco
  * @returns {CosignStatusValue} Cosign status value.
  */
 export const getTransactionCosignStatus = (transaction, options) => {
-	const { transactionGroup, currentAccount, addressBook, walletAccounts, multisigCosigners } = options;
+	const { transactionGroup, currentAccount, addressBook, walletAccounts, multisigAccounts } = options;
 
 	if (transactionGroup !== TransactionGroup.PARTIAL)
 		return CosignStatus.NOT_AWAITING;
@@ -72,14 +74,15 @@ export const getTransactionCosignStatus = (transaction, options) => {
 		return CosignStatus.AWAITING_OTHER_ACCOUNT;
 
 	const initiator = transaction.signerAddress;
-	const isInitiatorBlocked = addressBook.blacklist?.some(contact => contact.address === initiator);
+	const isInitiatorBlocked = addressBook.blackList.some(contact => contact.address === initiator);
 
 	if (isInitiatorBlocked)
 		return CosignStatus.INITIATED_BY_BLOCKED_ACCOUNT;
 
 	const isInitiatorWalletAccount = walletAccounts?.some(account => account.address === initiator);
-	const isInitiatorInContacts = addressBook.whiteList?.some(contact => contact.address === initiator);
-	const isInitiatorMultisigCosigner = multisigCosigners?.some(cosigner => cosigner.address === initiator);
+	const isInitiatorInContacts = addressBook.whiteList.some(contact => contact.address === initiator);
+	const isInitiatorMultisigCosigner = transaction.innerTransactions.every(({ signerAddress }) =>
+		multisigAccounts.some(account => account.address === signerAddress && account.cosignatories.includes(initiator)));
 	const isInitiatorKnown = isInitiatorWalletAccount || isInitiatorInContacts || isInitiatorMultisigCosigner;
 
 	if (!isInitiatorKnown)

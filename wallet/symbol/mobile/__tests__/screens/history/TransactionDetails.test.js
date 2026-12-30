@@ -67,6 +67,8 @@ const SCREEN_TEXT = {
 	textAlertSigned: 'screen_history_cosign_alert_signed_description',
 	textAlertAwaitingSignature: 'screen_history_cosign_alert_trustedAccount_description',
 	textAlertAwaitingOtherSignatures: 'screen_history_cosign_alert_awaitingOtherSignatures_description',
+	textAlertBlockedAccount: 'screen_history_cosign_alert_blockedAccount_description',
+	textAlertUnknownAccount: 'screen_history_cosign_alert_unknownAccount_description',
 
 	// Safety warning
 	textSafetyWarning: 'screen_history_alert_safetyWarning_description',
@@ -103,6 +105,10 @@ const otherSignerAccount = AccountFixtureBuilder
 	.createWithAccount(CHAIN_NAME, NETWORK_IDENTIFIER, 2)
 	.build();
 
+const multisigAccount = AccountFixtureBuilder
+	.createWithAccount(CHAIN_NAME, NETWORK_IDENTIFIER, 3)
+	.build();
+
 const walletAccounts = [currentAccount, recipientAccount];
 
 // Account Info Fixtures
@@ -115,6 +121,16 @@ const currentAccountInfoNonMultisig = AccountInfoFixtureBuilder
 const currentAccountInfoMultisig = AccountInfoFixtureBuilder
 	.createWithAccount(CHAIN_NAME, NETWORK_IDENTIFIER, 0)
 	.setMultisigStatusByIndexes(true, [1, 2])
+	.build();
+
+const multisigAccountInfo = AccountInfoFixtureBuilder
+	.createWithAccount(CHAIN_NAME, NETWORK_IDENTIFIER, 3)
+	.setMultisigStatusByIndexes(true, [0, 2])
+	.build();
+
+const multisigAccountInfoWithoutSigner = AccountInfoFixtureBuilder
+	.createWithAccount(CHAIN_NAME, NETWORK_IDENTIFIER, 3)
+	.setMultisigStatusByIndexes(true, [0, 1])
 	.build();
 
 // Network Properties Fixtures
@@ -145,6 +161,12 @@ const recipientContact = ContactFixtureBuilder
 const otherSignerContact = ContactFixtureBuilder
 	.createWithAccount(CHAIN_NAME, NETWORK_IDENTIFIER, 2)
 	.setName('Other Signer Contact')
+	.build();
+
+const blockedOtherSignerContact = ContactFixtureBuilder
+	.createWithAccount(CHAIN_NAME, NETWORK_IDENTIFIER, 2)
+	.setName('Blocked Other Signer Contact')
+	.setIsBlackListed(true)
 	.build();
 
 // Transfer Transaction Fixtures
@@ -187,6 +209,14 @@ const innerTransferFromOtherAccount = TransferTransactionFixtureBuilder
 	.setRecipientAddress(currentAccount.address)
 	.setTokens([tokenXym])
 	.setAmount(TRANSFER_XYM_AMOUNT)
+	.build();
+
+const innerTransferFromMultisigAccount = TransferTransactionFixtureBuilder
+	.createDefault(CHAIN_NAME, NETWORK_IDENTIFIER)
+	.setSigner(multisigAccount)
+	.setRecipientAddress(recipientAccount.address)
+	.setTokens([tokenXym])
+	.setAmount(`-${TRANSFER_XYM_AMOUNT}`)
 	.build();
 
 const innerMultisigAccountModification = {
@@ -234,6 +264,15 @@ const aggregateBondedForCurrentMultisigAccount = AggregateTransactionFixtureBuil
 	.setInnerTransactions([innerTransferFromCurrentAccount])
 	.build();
 
+// Initiated by the other signer on behalf of the multisig account cosigned by the current account
+const aggregateBondedForSharedMultisigAccount = AggregateTransactionFixtureBuilder
+	.createDefaultBonded(CHAIN_NAME, NETWORK_IDENTIFIER)
+	.setHash(TRANSACTION_HASH)
+	.setTimestamp(TRANSACTION_TIMESTAMP)
+	.setSigner(otherSignerAccount)
+	.setInnerTransactions([innerTransferFromMultisigAccount])
+	.build();
+
 // Mosaic Supply Change Transaction Fixtures
 
 const MOSAIC_SUPPLY_DELTA = 4242;
@@ -256,6 +295,8 @@ const mosaicSupplyDecreaseTransaction = createMosaicSupplyChangeTransaction('Dec
 // Address Book Configurations
 
 const addressBookWithContacts = createAddressBookMock([recipientContact, otherSignerContact]);
+const addressBookWithBlockedSigner = createAddressBookMock([recipientContact, blockedOtherSignerContact]);
+const addressBookWithoutSigner = createAddressBookMock([recipientContact]);
 
 // Wallet Controller Configuration
 
@@ -596,6 +637,75 @@ describe('screens/history/TransactionDetails', () => {
 					],
 					notVisibleTexts: [
 						SCREEN_TEXT.textAlertAwaitingSignature,
+						SCREEN_TEXT.buttonSignAndApprove
+					]
+				}
+			},
+			{
+				description: 'renders blocked account alert and no sign button when initiated by blocked account',
+				config: {
+					transaction: aggregateBondedSignedByOtherAccount,
+					group: TransactionGroup.PARTIAL,
+					walletControllerOverrides: {
+						currentAccountInfo: currentAccountInfoNonMultisig,
+						fetchTransactionStatus: jest.fn().mockResolvedValue({ group: TransactionGroup.PARTIAL }),
+						modules: {
+							addressBook: addressBookWithBlockedSigner
+						}
+					}
+				},
+				expected: {
+					visibleTexts: [
+						SCREEN_TEXT.textAlertBlockedAccount,
+						SCREEN_TEXT.textStatusPartial
+					],
+					notVisibleTexts: [
+						SCREEN_TEXT.buttonSignAndApprove
+					]
+				}
+			},
+			{
+				description: 'renders awaiting signature alert and sign button when initiated by multisig cosigner',
+				config: {
+					transaction: aggregateBondedForSharedMultisigAccount,
+					group: TransactionGroup.PARTIAL,
+					walletControllerOverrides: {
+						currentAccountInfo: currentAccountInfoNonMultisig,
+						fetchTransactionStatus: jest.fn().mockResolvedValue({ group: TransactionGroup.PARTIAL }),
+						modules: {
+							addressBook: addressBookWithoutSigner,
+							multisig: { multisigAccounts: [multisigAccountInfo] }
+						}
+					}
+				},
+				expected: {
+					visibleTexts: [
+						SCREEN_TEXT.textAlertAwaitingSignature,
+						SCREEN_TEXT.buttonSignAndApprove
+					],
+					notVisibleTexts: []
+				}
+			},
+			{
+				description: 'renders unknown account alert and no sign button when initiated by non-cosigner',
+				config: {
+					transaction: aggregateBondedForSharedMultisigAccount,
+					group: TransactionGroup.PARTIAL,
+					walletControllerOverrides: {
+						currentAccountInfo: currentAccountInfoNonMultisig,
+						fetchTransactionStatus: jest.fn().mockResolvedValue({ group: TransactionGroup.PARTIAL }),
+						modules: {
+							addressBook: addressBookWithoutSigner,
+							multisig: { multisigAccounts: [multisigAccountInfoWithoutSigner] }
+						}
+					}
+				},
+				expected: {
+					visibleTexts: [
+						SCREEN_TEXT.textAlertUnknownAccount,
+						SCREEN_TEXT.textStatusPartial
+					],
+					notVisibleTexts: [
 						SCREEN_TEXT.buttonSignAndApprove
 					]
 				}
