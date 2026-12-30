@@ -3,6 +3,7 @@
 /** @typedef {import('wallet-common-core/src/types/Transaction').TransactionFeeTierLevel} TransactionFeeTierLevel */
 /** @typedef {import('wallet-common-core/src/types/Transaction').TransactionMessage} TransactionMessage */
 /** @typedef {import('wallet-common-core/src/types/Transaction').MessageKind} MessageKind */
+/** @typedef {import('wallet-common-core/src/types/Transaction').ReservedAmounts} ReservedAmounts */
 /** @typedef {import('wallet-common-core').TransactionBundle} TransactionBundle */
 // eslint-disable-next-line max-len
 /** @typedef {import('@/app/components/templates/TransactionScreenTemplate/types/ConfirmationDialog').ConfirmationDialogSection} TransactionConfirmationDialogSection */
@@ -64,6 +65,25 @@
  * @typedef {object} TransactionGraphicContent
  * @property {TransactionGraphicTarget} target - Target of the graphic.
  * @property {TransactionGraphicArrowCaption[]} arrowCaptions - Captions below the arrow.
+ */
+
+/**
+ * Info whether an account has enough balance to pay the fees and any locked amounts for a transaction operation.
+ * Contains the reserved amount and the actual account balance.
+ * @typedef {object} AccountReservedAmountInfo
+ * @property {string} reservedAmount - Amount the account needs to have to pay the fees and any locked amounts.
+ * @property {string} balance - Native currency balance of the account.
+ * @property {boolean} isBalanceSufficient - Whether the balance covers the reserved amount.
+ */
+
+/**
+ * Info whether the transaction signer (and in case of a multisig transaction, the sender) has enough balance
+ * to pay the fees and any locked amounts. Contains the reserved amount and the actual balance of each account.
+ * @typedef {object} ReservedAmountsInfo
+ * @property {boolean} isMultisigTransaction - Whether the signer and the sender are different accounts.
+ * @property {boolean} isBalanceSufficient - Whether both the signer and the sender have enough balance.
+ * @property {AccountReservedAmountInfo} signer - Reserved amount info of the transaction signer.
+ * @property {AccountReservedAmountInfo} sender - Reserved amount info of the transaction sender.
  */
 
 export {};

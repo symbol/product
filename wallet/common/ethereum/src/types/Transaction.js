@@ -1,4 +1,5 @@
 /** @typedef {import('./Token').Token} Token */
+/** @typedef {import('wallet-common-core/src/types/Transaction').ReservedAmounts} ReservedAmounts */
 
 /**
  * @typedef {Object} TransactionFee

@@ -27,7 +27,7 @@ import {
 	useWalletRefreshLifecycle
 } from '@/app/hooks';
 import { $t } from '@/app/localization';
-import { createTokenDisplayData } from '@/app/utils';
+import { createTokenDisplayData, getReservedAmountsInfo } from '@/app/utils';
 import React, { useEffect, useMemo } from 'react';
 import Animated, { FadeInDown, FadeOut } from 'react-native-reanimated';
 
@@ -48,6 +48,7 @@ export const RevokeMosaic = props => {
 		isWalletReady,
 		isNetworkConnectionReady,
 		networkIdentifier,
+		networkProperties,
 		chainName,
 		ticker,
 		currentAccount
@@ -146,11 +147,19 @@ export const RevokeMosaic = props => {
 	});
 
 	// Transaction fees
-	const { data: transactionFees, isReady: isFeesReady } = useTransactionFees({
+	const { data: transactionFees, reservedAmounts, isReady: isFeesReady } = useTransactionFees({
 		createTransaction: createRevokeMosaicTransaction,
 		walletController,
 		isActive: isWalletReady && !!mosaic && isAmountValid && isSourceAddressValid,
-		dependencies: [mosaic, sourceAddress, amount]
+		dependencies: [mosaic, sourceAddress, amount],
+		transactionFeeTierLevel: transactionSpeed,
+		senderAccountInfo: walletController.currentAccountInfo
+	});
+	const reservedAmountsInfo = getReservedAmountsInfo({
+		reservedAmounts,
+		signerAccountInfo: walletController.currentAccountInfo,
+		senderAccountInfo: walletController.currentAccountInfo,
+		networkProperties
 	});
 
 	// Transaction workflow
@@ -167,7 +176,8 @@ export const RevokeMosaic = props => {
 		|| !isSourceAddressValid
 		|| isIndividualOwnerLoading
 		|| !isAmountValid
-		|| !isFeesReady;
+		|| !isFeesReady
+		|| reservedAmountsInfo?.isBalanceSufficient === false;
 
 	// With no holders nobody owns the mosaic, so manual address entry cannot help either
 	const isFormVisible = !!sourceOptions.length;
@@ -239,6 +249,7 @@ export const RevokeMosaic = props => {
 								value={transactionSpeed}
 								feeTiers={transactionFees}
 								ticker={ticker}
+								reservedAmountsInfo={reservedAmountsInfo}
 								onChange={changeTransactionSpeed}
 							/>
 						</Animated.View>

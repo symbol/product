@@ -1,10 +1,11 @@
 import { tokenIdToRaw } from './token';
 import { transactionToNem } from './transaction-to-nem';
-import { NETWORK_CURRENCY_SUPPLY } from '../constants';
+import { NETWORK_CURRENCY_SUPPLY, TransactionType } from '../constants';
 import { NemFacade, calculateTransactionFee as calculateNemTransactionFee } from 'symbol-sdk/nem';
 import { absoluteToRelativeAmount, safeOperationWithRelativeAmounts } from 'wallet-common-core';
 
 /** @typedef {import('../types/Transaction').Transaction} Transaction */
+/** @typedef {import('../types/Transaction').ReservedAmounts} ReservedAmounts */
 /** @typedef {import('../types/Account').AccountInfo} AccountInfo */
 /** @typedef {import('../types/Network').NetworkProperties} NetworkProperties */
 /** @typedef {import('../types/Network').TransactionFeeTier} TransactionFeeTier */
@@ -143,23 +144,35 @@ export const calculateCosignatureFee = (cosignatureCount, networkProperties) => 
 };
 
 /**
- * Calculates the expected total fee amount needed to complete the transaction operation.
+ * Calculates the expected amounts the accounts need to have to pay the fees and any locked amounts
+ * for the transaction operation.
+ * @param {Transaction[]} transactions - The transactions to send.
  * @param {TransactionFeeTier[]} fees - The fee of each transaction to send.
  * @param {NetworkProperties} networkProperties - The network properties.
  * @param {AccountInfo} senderAccountInfo - The account info of the transaction sender. 
  * In case of a multisig transaction this is sender of an inner transaction, not the wrapper.
- * @returns {string} The relative fee amount.
+ * @returns {ReservedAmounts} Amounts the accounts need to have to pay the fees and any locked amounts
+ * for the transaction operation, by account address.
  */
-export const calculateReservedFeeAmount = (fees, networkProperties, senderAccountInfo) => {
-	const cosignatureCount = senderAccountInfo.isMultisig ? senderAccountInfo.minApproval - 1 : 0;
-	const cosignatureFeeAmount = calculateCosignatureFee(cosignatureCount, networkProperties);
-	const feeAmounts = fees.flatMap(fee => [fee.transactionFee, fee.innerTransactionFee ?? '0', cosignatureFeeAmount]);
+export const calculateReservedAmounts = (transactions, fees, networkProperties, senderAccountInfo) => {
+	const reservedAmounts = {};
 
-	// For multisig transaction: wrapper + inner + required cosignatures.
-	// For the rest: transaction fee.
-	return safeOperationWithRelativeAmounts(
-		networkProperties.networkCurrency.divisibility,
-		feeAmounts,
-		(...amounts) => amounts.reduce((sum, amount) => sum + amount, 0n)
-	);
+	transactions.forEach((transaction, index) => {
+		const { transactionFee, innerTransactionFee } = fees[index];
+		const isMultisig = transaction.type === TransactionType.MULTISIG;
+		const senderAddress = isMultisig ? transaction.innerTransaction.signerAddress : transaction.signerAddress;
+		const cosignatureCount = isMultisig ? senderAccountInfo.minApproval - 1 : 0;
+		const cosignatureFeeAmount = calculateCosignatureFee(cosignatureCount, networkProperties);
+		const reservedAmount = reservedAmounts[senderAddress] ?? '0';
+
+		// For multisig transaction: wrapper + inner + required cosignatures.
+		// For the rest: transaction fee.
+		reservedAmounts[senderAddress] = safeOperationWithRelativeAmounts(
+			networkProperties.networkCurrency.divisibility,
+			[reservedAmount, transactionFee, innerTransactionFee ?? '0', cosignatureFeeAmount],
+			(...amounts) => amounts.reduce((sum, amount) => sum + amount, 0n)
+		);
+	});
+
+	return reservedAmounts;
 };

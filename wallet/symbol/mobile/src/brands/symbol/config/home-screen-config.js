@@ -1,6 +1,6 @@
 import { HarvestingHomeWidget } from '../screens/harvesting/widgets/HarvestingHomeWidget';
-import { MultisigHomeWidget } from '../screens/multisig/widgets/MultisigHomeWidget';
 import { AddressBookHomeWidget } from '@/app/screens/address-book/widgets/AddressBookHomeWidget';
+import { MultisigHomeWidget } from '@/app/screens/multisig/widgets/MultisigHomeWidget';
 
 /** @typedef {import('@/contract/types/Config').HomeScreenConfig} HomeScreenConfig */
 

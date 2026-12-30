@@ -1,4 +1,5 @@
 /** @typedef {import('./Network').TransactionFeeTier} TransactionFeeTier */
+/** @typedef {import('wallet-common-core/src/types/Transaction').ReservedAmounts} ReservedAmounts */
 
 /**
  * @typedef {Object} Transaction

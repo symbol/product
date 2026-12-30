@@ -76,7 +76,7 @@ describe('TransferModule', () => {
 			let error;
 			let result;
 			try {
-				result = await transferModule.createTransaction(options, mock?.password);
+				result = await transferModule.createTransaction(options);
 			} catch (e) {
 				error = e;
 			}
@@ -294,6 +294,7 @@ describe('TransferModule', () => {
 			const hashLock = {
 				type: TransactionType.HASH_LOCK,
 				signerPublicKey: currentAccount.publicKey,
+				signerAddress: currentAccount.address,
 				token: {
 					id: networkProperties.networkCurrency.id,
 					amount: '10',
@@ -479,7 +480,7 @@ describe('TransferModule', () => {
 
 		const runGetDecryptedMessageTextTest = async (config, expected) => {
 			// Arrange:
-			const { transaction, mock, password } = config;
+			const { transaction, mock } = config;
 
 			if (mock?.recipientPublicKey) 
 				api.account.fetchAccountInfo.mockResolvedValue({ publicKey: mock.recipientPublicKey });
@@ -489,7 +490,7 @@ describe('TransferModule', () => {
 			let error;
 			let result;
 			try {
-				result = await transferModule.getDecryptedMessageText(transaction, password);
+				result = await transferModule.getDecryptedMessageText(transaction);
 			} catch (e) {
 				error = e;
 			}
@@ -518,8 +519,7 @@ describe('TransferModule', () => {
 				expect(walletController.decryptMessage).toHaveBeenCalledTimes(1);
 				expect(walletController.decryptMessage).toHaveBeenCalledWith(
 					expected.decryptCalledWith.payload,
-					expected.decryptCalledWith.publicKey,
-					expected.decryptCalledWith.password
+					expected.decryptCalledWith.publicKey
 				);
 			} else {
 				expect(walletController.decryptMessage).not.toHaveBeenCalled();
@@ -528,23 +528,20 @@ describe('TransferModule', () => {
 
 		it('decrypts encrypted incoming transfer using signer public key', async () => {
 			// Arrange:
-			const password = 'p@ss';
 			const transaction = createIncomingEncryptedTransfer();
 			const expectedResult = `DEC(${transaction.message.payload})-with-${transaction.signerPublicKey}`;
 
 			// Act & Assert:
 			await runGetDecryptedMessageTextTest(
 				{
-					transaction,
-					password
+					transaction
 				},
 				{
 					result: expectedResult,
 					shouldFetchRecipientInfo: false,
 					decryptCalledWith: {
 						payload: transaction.message.payload,
-						publicKey: transaction.signerPublicKey,
-						password
+						publicKey: transaction.signerPublicKey
 					}
 				}
 			);
@@ -552,7 +549,6 @@ describe('TransferModule', () => {
 
 		it('decrypts encrypted outgoing transfer using recipient public key', async () => {
 			// Arrange:
-			const password = 'secret';
 			const transaction = createOutgoingEncryptedTransfer();
 			const expectedResult = `DEC(${transaction.message.payload})-with-${recipientAccount.publicKey}`;
 
@@ -560,7 +556,6 @@ describe('TransferModule', () => {
 			await runGetDecryptedMessageTextTest(
 				{
 					transaction,
-					password,
 					mock: {
 						recipientPublicKey: recipientAccount.publicKey
 					}
@@ -570,8 +565,7 @@ describe('TransferModule', () => {
 					shouldFetchRecipientInfo: true,
 					decryptCalledWith: {
 						payload: transaction.message.payload,
-						publicKey: recipientAccount.publicKey,
-						password
+						publicKey: recipientAccount.publicKey
 					}
 				}
 			);
@@ -579,14 +573,12 @@ describe('TransferModule', () => {
 
 		it('returns the raw payload for a plain message without decrypting', async () => {
 			// Arrange:
-			const password = 'ignored';
 			const transaction = createIncomingPlainTransfer();
 
 			// Act & Assert:
 			await runGetDecryptedMessageTextTest(
 				{
-					transaction,
-					password
+					transaction
 				},
 				{
 					result: transaction.message.payload,

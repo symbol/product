@@ -79,6 +79,10 @@ jest.mock('@/app/screens', () => {
 		BridgeAccountDetails: createMockScreen('BridgeAccountDetails'),
 		BridgeSwap: createMockScreen('BridgeSwap'),
 		BridgeSwapDetails: createMockScreen('BridgeSwapDetails'),
+		MultisigAccountList: createMockScreen('MultisigAccountList'),
+		MultisigAccountDetails: createMockScreen('MultisigAccountDetails'),
+		CreateMultisigAccount: createMockScreen('CreateMultisigAccount'),
+		ModifyMultisigAccount: createMockScreen('ModifyMultisigAccount'),
 		Scan: createMockScreen('Scan'),
 		TransportRequest: createMockScreen('TransportRequest'),
 		Send: createMockScreen('Send'),
@@ -169,6 +173,26 @@ const NAVIGATION_SCREENS_CONFIG = [
 	},
 	{
 		screenName: 'EditContact',
+		shouldReset: false,
+		hasParams: true
+	},
+	{
+		screenName: 'MultisigAccountList',
+		shouldReset: false,
+		hasParams: true
+	},
+	{
+		screenName: 'MultisigAccountDetails',
+		shouldReset: false,
+		hasParams: true
+	},
+	{
+		screenName: 'CreateMultisigAccount',
+		shouldReset: false,
+		hasParams: true
+	},
+	{
+		screenName: 'ModifyMultisigAccount',
 		shouldReset: false,
 		hasParams: true
 	},

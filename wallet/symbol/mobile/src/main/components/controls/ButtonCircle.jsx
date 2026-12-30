@@ -46,13 +46,8 @@ export const ButtonCircle = ({
 	const rootSizeStyle = rootSizeStyleMap[size];
 	const iconSize = iconSizeMap[size] ?? iconSizeMap[DEFAULT_SIZE];
 
-	const styleMap = {
-		[ButtonColorVariant.SECONDARY]: styles.surface_secondary,
-		[ButtonColorVariant.DANGER]: styles.surface_danger,
-		[ButtonColorVariant.WARNING]: styles.surface_warning,
-		[ButtonColorVariant.NEUTRAL]: styles.surface_neutral
-	};
-	const surfaceStyle = styleMap[variant];
+	const palette = Colors.Components.buttonSolid[variant];
+	const surfaceStyle = { backgroundColor: (isDisabled ? palette.disabled : palette.default).background };
 	const floatingStyle = isFloating ? styles.root_floating : null;
 
 	const handlePress = e => {
@@ -108,17 +103,5 @@ const styles = StyleSheet.create({
 		height: '100%',
 		justifyContent: 'center',
 		alignItems: 'center'
-	},
-	surface_secondary: {
-		backgroundColor: Colors.Components.buttonSolid.secondary.default.background
-	},
-	surface_danger: {
-		backgroundColor: Colors.Components.buttonSolid.danger.default.background
-	},
-	surface_warning: {
-		backgroundColor: Colors.Components.buttonSolid.warning.default.background
-	},
-	surface_neutral: {
-		backgroundColor: Colors.Components.buttonSolid.neutral.default.background
 	}
 });

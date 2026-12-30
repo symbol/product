@@ -1,6 +1,7 @@
 import { MosaicSupplyChangeAction } from '@/app/constants';
 import { ModifyMosaic } from '@/brand/screens/mosaic/ModifyMosaic';
 import { AccountFixtureBuilder } from '__fixtures__/local/AccountFixtureBuilder';
+import { AccountInfoFixtureBuilder } from '__fixtures__/local/AccountInfoFixtureBuilder';
 import { NetworkPropertiesFixtureBuilder } from '__fixtures__/local/NetworkPropertiesFixtureBuilder';
 import { TransactionFeeFixtureBuilder } from '__fixtures__/local/TransactionFeeFixtureBuilder';
 import { ScreenTester } from '__tests__/ScreenTester';
@@ -11,6 +12,7 @@ import { createAddressBookMock, mockLocalization, mockPasscode, mockRouter, mock
 const CHAIN_NAME = 'symbol';
 const NETWORK_IDENTIFIER = 'testnet';
 const TICKER = 'XYM';
+const DEFAULT_CURRENT_ACCOUNT_BALANCE = '1000';
 
 const TOKEN_ID = '78C3CDF0896248DB';
 const TOKEN_NAME = 'my.mutable.mosaic';
@@ -50,6 +52,7 @@ const SCREEN_TEXT = {
 
 	// Fee selector
 	textFeeSpeedTitle: 'inputLabel_feeSpeed',
+	textAlertInsufficientBalance: 'component_feeSelector_alert_insufficientBalance_description',
 
 	// Buttons
 	buttonSend: 'button_send',
@@ -90,9 +93,11 @@ const symbolNetworkProperties = NetworkPropertiesFixtureBuilder
 
 // Transaction Fee Fixtures
 
-const transactionFees = TransactionFeeFixtureBuilder
-	.createWithAmounts('0.1', '0.2', '0.3', CHAIN_NAME, NETWORK_IDENTIFIER)
-	.build();
+const transactionFees = [
+	TransactionFeeFixtureBuilder
+		.createWithAmounts('0.1', '0.2', '0.3', CHAIN_NAME, NETWORK_IDENTIFIER)
+		.build()
+];
 
 // Token Info Fixtures
 
@@ -136,6 +141,10 @@ const signedTransactionBundle = {
 const setupMocks = (overrides = {}) => {
 	mockLocalization();
 
+	const currentAccountInfo = AccountInfoFixtureBuilder
+		.createWithAccount(CHAIN_NAME, NETWORK_IDENTIFIER, 0)
+		.setBalance(overrides.currentAccountBalance ?? DEFAULT_CURRENT_ACCOUNT_BALANCE)
+		.build();
 	const walletControllerMock = mockWalletController({
 		chainName: CHAIN_NAME,
 		networkIdentifier: NETWORK_IDENTIFIER,
@@ -144,6 +153,7 @@ const setupMocks = (overrides = {}) => {
 		isWalletReady: overrides.isWalletReady ?? true,
 		isNetworkConnectionReady: overrides.isNetworkConnectionReady ?? true,
 		currentAccount,
+		currentAccountInfo,
 		accounts: {
 			[NETWORK_IDENTIFIER]: walletAccounts
 		},
@@ -392,6 +402,21 @@ describe('screens/mosaic/ModifyMosaic', () => {
 		});
 	});
 
+	describe('fee alert', () => {
+		it('shows the insufficient balance alert when sender is current account and not enough balance', async () => {
+			// Arrange:
+			setupMocks({ currentAccountBalance: '0.19' });
+			const screenTester = await renderModifyMosaicScreen();
+
+			// Act:
+			await enterNewSupply(screenTester, INCREASED_SUPPLY);
+
+			// Assert:
+			screenTester.expectText([SCREEN_TEXT.textAlertInsufficientBalance]);
+			screenTester.expectButtonDisabled(SCREEN_TEXT.buttonSend);
+		});
+	});
+
 	describe('send button', () => {
 		const runSendButtonStateTest = (description, config, expected) => {
 			it(description, async () => {
@@ -460,7 +485,7 @@ describe('screens/mosaic/ModifyMosaic', () => {
 				// Assert:
 				expect(walletControllerMock.modules.mosaic.createSupplyChangeTransaction)
 					.toHaveBeenCalledWith(expect.objectContaining(expected.transactionOptions));
-				expect(walletControllerMock.signTransactionBundle).toHaveBeenCalledWith(supplyChangeTransactionBundle);
+				expect(walletControllerMock.signTransactionBundle).toHaveBeenCalledWith(supplyChangeTransactionBundle, undefined);
 				expect(walletControllerMock.announceSignedTransactionBundle).toHaveBeenCalledWith(signedTransactionBundle);
 			});
 		};

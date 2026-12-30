@@ -1,19 +1,13 @@
 import { $t } from '@/app/localization';
 
-/**
- * Alert data for camera status feedback.
- * @typedef {object} CameraAlertData
- * @property {boolean} isVisible - Whether the alert should be visible.
- * @property {string} text - The alert message text.
- * @property {import('@/app/types/ColorVariants').SemanticRoleColorVariants} variant - The alert variant.
- */
+/** @typedef {import('@/app/types/Alert').AlertData} AlertData */
 
 /**
  * Creates alert data for camera status feedback.
  * Permission is checked first, then device availability.
  * @param {boolean} hasPermission - Whether camera permission has been granted.
  * @param {object|null} device - The camera device object, or null if unavailable.
- * @returns {CameraAlertData} The alert data.
+ * @returns {AlertData} The alert data.
  */
 export const createCameraAlertData = (hasPermission, device) => {
 	if (!hasPermission) {

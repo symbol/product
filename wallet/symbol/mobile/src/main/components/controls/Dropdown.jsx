@@ -10,7 +10,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
  * An internal modal component used by the Dropdown for item selection, displaying a list of options in a modal overlay.
  * @param {object} props - Component props.
  * @param {*} props.value - Currently selected value.
- * @param {Array<{value: *, label: string}>} props.list - List of selectable items.
+ * @param {Array<{value: *, label: string, isDisabled: boolean|undefined}>} props.list - List of selectable items.
  * @param {string} props.title - Modal title.
  * @param {boolean} props.isOpen - Whether the modal is visible.
  * @param {function(object): React.ReactNode} [props.renderItem] - Custom render function for list items.
@@ -22,7 +22,11 @@ export const DropdownModal = props => {
 	const { value, list, title, isOpen, renderItem: renderCustomItem, onClose, onChange } = props;
 
 	// Items
-	const getItemWrapperStyle = itemValue => [styles.item, itemValue === value && styles.item__selected];
+	const getItemWrapperStyle = item => [
+		styles.item,
+		item.value === value && styles.item__selected,
+		item.isDisabled && styles.item__disabled
+	];
 	const renderItem = (item, index) => {
 		if (renderCustomItem) 
 			return renderCustomItem({ item, index });
@@ -31,7 +35,7 @@ export const DropdownModal = props => {
 	};
 	const handleItemPress = (selectedValue, e) => {
 		e?.stopPropagation?.();
-		onChange(selectedValue);
+		onChange?.(selectedValue);
 		onClose();
 	};
 
@@ -55,7 +59,8 @@ export const DropdownModal = props => {
 								keyExtractor={(_, index) => 'dropdown' + index}
 								renderItem={({ item, index }) => (
 									<TouchableOpacity 
-										style={getItemWrapperStyle(item.value)} 
+										style={getItemWrapperStyle(item)} 
+										disabled={item.isDisabled}
 										onPress={e => handleItemPress(item.value, e)}
 									>
 										{renderItem(item, index)}
@@ -77,7 +82,7 @@ export const DropdownModal = props => {
  * @param {object} props - Component props.
  * @param {string} props.label - Label displayed above the selected value.
  * @param {*} props.value - Currently selected value.
- * @param {Array<{value: *, label: string}>} props.list - List of selectable items.
+ * @param {Array<{value: *, label: string, isDisabled: boolean|undefined}>} props.list - List of selectable items.
  * @param {boolean} [props.isDisabled=false] - Whether the dropdown is disabled.
  * @param {function(object): React.ReactNode} [props.renderItem] - Custom render function for list items.
  * @param {object} [props.style] - Additional styles for the component container.
@@ -161,6 +166,7 @@ export const Dropdown = props => {
 
 const CONTAINER_BORDER_WIDTH = Sizes.Components.control.borderWidth;
 const EXTRA_PIXEL_OFFSET = 0.75;
+const DISABLED_OPACITY = 0.5;
 
 const styles = StyleSheet.create({
 	root: {
@@ -230,6 +236,9 @@ const styles = StyleSheet.create({
 	},
 	item__selected: {
 		backgroundColor: Colors.Components.select.default.selected.background
+	},
+	item__disabled: {
+		opacity: DISABLED_OPACITY
 	},
 	buttonClose: {
 		marginTop: Sizes.Semantic.spacing.m,

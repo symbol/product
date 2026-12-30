@@ -52,10 +52,9 @@ export class TransferModule {
 	 * @param {object[]} options.tokens - The tokens to transfer.
 	 * @param {string} options.messageText - The message text.
 	 * @param {boolean} options.isMessageEncrypted - The message encryption flag.
-	 * @param {string} [password] - The wallet password.
 	 * @returns {TransactionBundle} The transfer transaction bundle.
 	 */
-	createTransaction = async (options, password) => {
+	createTransaction = async options => {
 		const { recipientAddress: recipientAddressOrAlias, tokens, messageText, isMessageEncrypted } = options;
 		const { currentAccount, networkProperties } = this.#walletController;
 		const senderPublicKey = options.senderPublicKey || currentAccount.publicKey;
@@ -81,7 +80,7 @@ export class TransferModule {
 		let messagePayloadHex = null;
 		if (messageText && isMessageEncrypted) {
 			const recipientAccount = await this.#api.account.fetchAccountInfo(networkProperties, recipientAddress);
-			messagePayloadHex = await this.#walletController.encryptMessage(messageText, recipientAccount.publicKey, password);
+			messagePayloadHex = await this.#walletController.encryptMessage(messageText, recipientAccount.publicKey);
 		}
 		// If message is not encrypted, encode plain message
 		else if (messageText) {
@@ -128,10 +127,9 @@ export class TransferModule {
 	/**
 	 * Decrypts the message payload of a transaction.
 	 * @param {Transaction} transaction - The transaction.
-	 * @param {string} [password] - The wallet password.
 	 * @returns {string} The decrypted message text.
 	 */
-	getDecryptedMessageText = async (transaction, password) => {
+	getDecryptedMessageText = async transaction => {
 		const { currentAccount, networkProperties } = this.#walletController;
 
 		if (transaction.type !== TransactionType.TRANSFER) {
@@ -148,12 +146,12 @@ export class TransferModule {
 			return message.payload;
 
 		if (isIncomingTransaction(transaction, currentAccount))
-			return this.#walletController.decryptMessage(message.payload, signerPublicKey, password);
+			return this.#walletController.decryptMessage(message.payload, signerPublicKey);
 
 		if (isOutgoingTransaction(transaction, currentAccount)) {
 			const recipientAccount = await this.#api.account.fetchAccountInfo(networkProperties, recipientAddress);
 
-			return this.#walletController.decryptMessage(message.payload, recipientAccount.publicKey, password);
+			return this.#walletController.decryptMessage(message.payload, recipientAccount.publicKey);
 		}
 
 		throw new ControllerError(

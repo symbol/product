@@ -1,8 +1,30 @@
+import { TransactionBundleType, TransactionType } from '../../src/constants';
 import { MultisigModule } from '../../src/modules/MultisigModule';
-import { accountInfo, multisigAccountInfo } from '../__fixtures__/local/account';
+import { createDeadline, createTransactionFee } from '../../src/utils';
+import { accountInfo, notFoundAccountInfo } from '../__fixtures__/local/account';
 import { networkProperties } from '../__fixtures__/local/network';
-import { currentAccount, networkIdentifiers } from '../__fixtures__/local/wallet';
+import { currentAccount, networkIdentifiers, walletStorageAccounts } from '../__fixtures__/local/wallet';
 import { expect, jest } from '@jest/globals';
+import { ControllerError, TransactionBundle } from 'wallet-common-core';
+
+const cosignatory1 = walletStorageAccounts.testnet[1];
+const cosignatory2 = walletStorageAccounts.testnet[2];
+const cosignatory3 = walletStorageAccounts.testnet[3];
+
+const multisigAccount = {
+	address: walletStorageAccounts.testnet[4].address,
+	publicKey: walletStorageAccounts.testnet[4].publicKey
+};
+
+const multisigAccountInfo = {
+	address: multisigAccount.address,
+	publicKey: multisigAccount.publicKey,
+	isMultisig: true,
+	cosignatories: [cosignatory1.address, cosignatory2.address],
+	multisigAddresses: [],
+	minApproval: 2,
+	minApprovalRaw: 2
+};
 
 const createStoredMultisigAccounts = (networkIdentifier, address, accounts) => ({
 	mainnet: {},
@@ -191,6 +213,278 @@ describe('modules/MultisigModule', () => {
 			expect(result).toStrictEqual(expectedAccountInfo);
 			expect(api.account.fetchAccountInfo).toHaveBeenCalledTimes(1);
 			expect(api.account.fetchAccountInfo).toHaveBeenCalledWith(networkProperties, address);
+		});
+	});
+
+	describe('createConversionTransaction()', () => {
+		it('creates transaction for converting account to multisig signed by the account being converted', async () => {
+			// Arrange:
+			api.account.fetchAccountInfo
+				.mockResolvedValueOnce({ address: cosignatory1.address, publicKey: cosignatory1.publicKey })
+				.mockResolvedValueOnce({ address: cosignatory2.address, publicKey: cosignatory2.publicKey });
+			const options = {
+				multisigAccount,
+				cosignatories: [cosignatory1.address, cosignatory2.address],
+				minApproval: 2
+			};
+			const expectedBundle = new TransactionBundle(
+				[{
+					type: TransactionType.MULTISIG_ACCOUNT_MODIFICATION,
+					signerPublicKey: multisigAccount.publicKey,
+					signerAddress: multisigAccount.address,
+					minApprovalDelta: 2,
+					addressAdditions: [cosignatory1.address, cosignatory2.address],
+					addressDeletions: [],
+					publicKeyAdditions: [cosignatory1.publicKey, cosignatory2.publicKey],
+					publicKeyDeletions: [],
+					fee: createTransactionFee(networkProperties, '0'),
+					deadline: createDeadline(networkProperties.networkTime, 2)
+				}],
+				{ type: TransactionBundleType.DEFAULT }
+			);
+
+			// Act:
+			const result = await multisigModule.createConversionTransaction(options);
+
+			// Assert:
+			expect(result.toJSON()).toStrictEqual(expectedBundle.toJSON());
+		});
+
+		it('throws when the public key of a cosignatory is unknown', async () => {
+			// Arrange:
+			api.account.fetchAccountInfo
+				.mockResolvedValueOnce({ address: cosignatory1.address, publicKey: cosignatory1.publicKey })
+				.mockResolvedValueOnce(notFoundAccountInfo);
+			const options = {
+				multisigAccount,
+				cosignatories: [cosignatory1.address, notFoundAccountInfo.address],
+				minApproval: 2
+			};
+			const expectedError = new ControllerError(
+				`Failed to create multisig account modification transaction. Public key of "${notFoundAccountInfo.address}" is unknown`,
+				'error_multisig_cosignatory_public_key_unknown'
+			);
+
+			// Act & Assert:
+			await expect(multisigModule.createConversionTransaction(options)).rejects.toStrictEqual(expectedError);
+		});
+	});
+
+	describe('createModificationTransaction()', () => {
+		const createExpectedTransactionBundle = config => {
+			const {
+				addressAdditions,
+				addressDeletions,
+				publicKeyAdditions,
+				publicKeyDeletions,
+				minApprovalDelta
+			} = config;
+			const deadline = createDeadline(networkProperties.networkTime, 24);
+
+			const multisigModificationTransaction = {
+				type: TransactionType.MULTISIG_ACCOUNT_MODIFICATION,
+				signerPublicKey: multisigAccount.publicKey,
+				signerAddress: multisigAccount.address,
+				minApprovalDelta,
+				addressAdditions,
+				addressDeletions,
+				publicKeyAdditions,
+				publicKeyDeletions,
+				deadline
+			};
+
+			const multisigTransaction = {
+				type: TransactionType.MULTISIG,
+				signerPublicKey: currentAccount.publicKey,
+				signerAddress: currentAccount.address,
+				innerTransaction: multisigModificationTransaction,
+				innerTransactions: [multisigModificationTransaction],
+				fee: createTransactionFee(networkProperties, '0', '0'),
+				deadline
+			};
+
+			return new TransactionBundle(
+				[multisigTransaction],
+				{ type: TransactionBundleType.MULTISIG_ACCOUNT_MODIFICATION }
+			);
+		};
+
+		it('creates transaction for modifying existing multisig signed by the current account', async () => {
+			// Arrange:
+			api.account.fetchAccountInfo
+				.mockResolvedValueOnce({ address: cosignatory3.address, publicKey: cosignatory3.publicKey })
+				.mockResolvedValueOnce({ address: cosignatory1.address, publicKey: cosignatory1.publicKey });
+			const options = {
+				multisigAccount,
+				addressAdditions: [cosignatory3.address],
+				addressDeletions: [cosignatory1.address],
+				minApprovalDelta: 0
+			};
+			const expectedBundle = createExpectedTransactionBundle({
+				...options,
+				publicKeyAdditions: [cosignatory3.publicKey],
+				publicKeyDeletions: [cosignatory1.publicKey]
+			});
+
+			// Act:
+			const result = await multisigModule.createModificationTransaction(options);
+
+			// Assert:
+			expect(result.toJSON()).toStrictEqual(expectedBundle.toJSON());
+		});
+
+		it('creates transaction with only address deletions', async () => {
+			// Arrange:
+			api.account.fetchAccountInfo
+				.mockResolvedValueOnce({ address: cosignatory1.address, publicKey: cosignatory1.publicKey });
+			const options = {
+				multisigAccount,
+				addressAdditions: [],
+				addressDeletions: [cosignatory1.address],
+				minApprovalDelta: -1
+			};
+			const expectedBundle = createExpectedTransactionBundle({
+				...options,
+				publicKeyAdditions: [],
+				publicKeyDeletions: [cosignatory1.publicKey]
+			});
+
+			// Act:
+			const result = await multisigModule.createModificationTransaction(options);
+
+			// Assert:
+			expect(result.toJSON()).toStrictEqual(expectedBundle.toJSON());
+		});
+
+		it('creates transaction with only min approval changes', async () => {
+			// Arrange:
+			const options = {
+				multisigAccount,
+				addressAdditions: [],
+				addressDeletions: [],
+				minApprovalDelta: 1
+			};
+			const expectedBundle = createExpectedTransactionBundle({
+				...options,
+				publicKeyAdditions: [],
+				publicKeyDeletions: []
+			});
+
+			// Act:
+			const result = await multisigModule.createModificationTransaction(options);
+
+			// Assert:
+			expect(result.toJSON()).toStrictEqual(expectedBundle.toJSON());
+		});
+	});
+
+	describe('calculateDeltas()', () => {
+		const calculateDeltasTests = [
+			{
+				description: 'calculates additions when new cosignatories are added',
+				config: {
+					multisigAccountInfo: {
+						cosignatories: [cosignatory1.address],
+						minApprovalRaw: 1
+					},
+					updatedValues: {
+						cosignatories: [cosignatory1.address, cosignatory2.address, cosignatory3.address],
+						minApproval: 2
+					}
+				},
+				expected: {
+					addressAdditions: [cosignatory2.address, cosignatory3.address],
+					addressDeletions: [],
+					minApprovalDelta: 1
+				}
+			},
+			{
+				description: 'calculates deletions when cosignatories are removed',
+				config: {
+					multisigAccountInfo: {
+						cosignatories: [cosignatory1.address, cosignatory2.address, cosignatory3.address],
+						minApprovalRaw: 3
+					},
+					updatedValues: {
+						cosignatories: [cosignatory1.address],
+						minApproval: 1
+					}
+				},
+				expected: {
+					addressAdditions: [],
+					addressDeletions: [cosignatory2.address, cosignatory3.address],
+					minApprovalDelta: -2
+				}
+			},
+			{
+				description: 'returns zero deltas when no changes are made',
+				config: {
+					multisigAccountInfo: {
+						cosignatories: [cosignatory1.address, cosignatory2.address],
+						minApprovalRaw: 2
+					},
+					updatedValues: {
+						cosignatories: [cosignatory1.address, cosignatory2.address],
+						minApproval: 2
+					}
+				},
+				expected: {
+					addressAdditions: [],
+					addressDeletions: [],
+					minApprovalDelta: 0
+				}
+			},
+			{
+				description: 'calculates negative delta when min approval is decreased',
+				config: {
+					multisigAccountInfo: {
+						cosignatories: [cosignatory1.address, cosignatory2.address],
+						minApprovalRaw: 2
+					},
+					updatedValues: {
+						cosignatories: [cosignatory1.address, cosignatory2.address],
+						minApproval: 1
+					}
+				},
+				expected: {
+					addressAdditions: [],
+					addressDeletions: [],
+					minApprovalDelta: -1
+				}
+			},
+			{
+				description: 'calculates the min approval delta from the stored value when all cosignatories must approve',
+				config: {
+					multisigAccountInfo: {
+						cosignatories: [cosignatory1.address, cosignatory2.address],
+						minApproval: 2,
+						minApprovalRaw: 0
+					},
+					updatedValues: {
+						cosignatories: [cosignatory1.address, cosignatory2.address],
+						minApproval: 1
+					}
+				},
+				expected: {
+					addressAdditions: [],
+					addressDeletions: [],
+					minApprovalDelta: 1
+				}
+			}
+		];
+
+		const runCalculateDeltasTest = (description, config, expected) => {
+			it(description, () => {
+				// Act:
+				const result = multisigModule.calculateDeltas(config);
+
+				// Assert:
+				expect(result).toStrictEqual(expected);
+			});
+		};
+
+		calculateDeltasTests.forEach(({ description, config, expected }) => {
+			runCalculateDeltasTest(description, config, expected);
 		});
 	});
 });

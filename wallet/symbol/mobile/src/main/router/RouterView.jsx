@@ -94,6 +94,10 @@ export const RouterView = ({ isActive, flow }) => (
 							<Stack.Screen name={RouteName.BridgeAccountDetails} component={screens.BridgeAccountDetails} />
 							<Stack.Screen name={RouteName.BridgeSwap} component={screens.BridgeSwap} />
 							<Stack.Screen name={RouteName.BridgeSwapDetails} component={screens.BridgeSwapDetails} />
+							<Stack.Screen name={RouteName.MultisigAccountList} component={screens.MultisigAccountList} />
+							<Stack.Screen name={RouteName.MultisigAccountDetails} component={screens.MultisigAccountDetails} />
+							<Stack.Screen name={RouteName.CreateMultisigAccount} component={screens.CreateMultisigAccount} />
+							<Stack.Screen name={RouteName.ModifyMultisigAccount} component={screens.ModifyMultisigAccount} />
 							{routes.map(route => (
 								<Stack.Screen key={route.name} name={route.name} component={route.component} />
 							))}

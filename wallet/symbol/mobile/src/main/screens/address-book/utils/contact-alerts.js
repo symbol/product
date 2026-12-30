@@ -1,18 +1,12 @@
 import { $t } from '@/app/localization';
 import { ContactListType } from '@/app/screens/address-book/types/AddressBook';
 
-/**
- * Alert data for contact list type feedback.
- * @typedef {object} ContactListTypeAlertData
- * @property {boolean} isVisible - Whether the alert should be visible.
- * @property {string} text - The alert message text.
- * @property {'success'|'danger'} variant - The alert variant.
- */
+/** @typedef {import('@/app/types/Alert').AlertData} AlertData */
 
 /**
  * Creates alert data for contact list type selection.
  * @param {string} listType - The selected list type (whitelist or blacklist).
- * @returns {ContactListTypeAlertData} The alert data.
+ * @returns {AlertData} The alert data.
  */
 export const createContactListTypeAlertData = listType => {
 	if (listType === ContactListType.WHITELIST) {
@@ -33,7 +27,7 @@ export const createContactListTypeAlertData = listType => {
 /**
  * Creates alert data for blacklisted contact in contact details.
  * @param {boolean} isBlackListed - Whether the contact is blacklisted.
- * @returns {ContactListTypeAlertData} The alert data.
+ * @returns {AlertData} The alert data.
  */
 export const createBlacklistAlertData = isBlackListed => {
 	if (!isBlackListed) {

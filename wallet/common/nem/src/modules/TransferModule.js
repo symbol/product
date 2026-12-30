@@ -10,6 +10,7 @@ import {
 	addressFromPublicKey,
 	calculateTransactionFee,
 	createDeadline,
+	createMultisigBundle,
 	createTransactionFee,
 	createTransactionFeeTiers,
 	encodePlainMessage,
@@ -53,10 +54,9 @@ export class TransferModule {
 	 * @param {string} [options.senderPublicKey] - Sender (multisig account) public key. When it differs from the
 	 * current account, the transfer is wrapped in a multisig transaction signed by the current account (cosignatory).
 	 * @param {object} [options.fee] - The fee object. If omitted, defaults to 0.
-	 * @param {string} [password] - Wallet password (required for encrypted messages).
 	 * @returns {Promise<TransactionBundle>} The unsigned transfer (or multisig-wrapped transfer) bundle.
 	 */
-	createTransaction = async (options, password) => {
+	createTransaction = async options => {
 		const {
 			recipientAddress,
 			tokens,
@@ -74,7 +74,7 @@ export class TransferModule {
 		if (messageText) {
 			if (isMessageEncrypted) {
 				const recipientPublicKey = await this.#resolveRecipientPublicKey(networkProperties, recipientAddress);
-				const encryptedHex = await this.#walletController.encryptMessage(messageText, recipientPublicKey, password);
+				const encryptedHex = await this.#walletController.encryptMessage(messageText, recipientPublicKey);
 				messagePayload = {
 					type: MessageType.EncryptedText,
 					kind: getMessageKind(MessageType.EncryptedText),
@@ -103,17 +103,12 @@ export class TransferModule {
 		};
 
 		if (isMultisig) {
-			const outerTransaction = {
-				type: TransactionType.MULTISIG,
-				signerPublicKey: currentAccount.publicKey,
-				signerAddress: currentAccount.address,
-				innerTransaction: transferTransaction,
-				innerTransactions: [transferTransaction],
-				fee: fee ?? createTransactionFee(networkProperties, '0', '0'),
-				deadline: createDeadline(networkProperties.networkTime, deadlineHours)
-			};
-
-			return new TransactionBundle([outerTransaction], { type: TransactionBundleType.MULTISIG_TRANSFER });
+			return createMultisigBundle(transferTransaction, {
+				currentAccount,
+				networkProperties,
+				metadata: { type: TransactionBundleType.MULTISIG_TRANSFER },
+				fee
+			});
 		}
 
 		transferTransaction.fee = fee ?? createTransactionFee(networkProperties, '0');
@@ -146,10 +141,9 @@ export class TransferModule {
 	 * non-encrypted message; for an encrypted message, decrypts using the counterparty public key (the
 	 * signer for an incoming transaction, the recipient for an outgoing one).
 	 * @param {Transaction} transaction - The transfer transaction containing the message.
-	 * @param {string} [password] - The wallet password.
 	 * @returns {Promise<string>} The decrypted (or plain) message text.
 	 */
-	getDecryptedMessageText = async (transaction, password) => {
+	getDecryptedMessageText = async transaction => {
 		const { currentAccount, networkProperties } = this.#walletController;
 
 		if (transaction.type !== TransactionType.TRANSFER) {
@@ -166,12 +160,12 @@ export class TransferModule {
 			return message.text ?? '';
 
 		if (isIncomingTransaction(transaction, currentAccount))
-			return this.#walletController.decryptMessage(message.payload, signerPublicKey, password);
+			return this.#walletController.decryptMessage(message.payload, signerPublicKey);
 
 		if (isOutgoingTransaction(transaction, currentAccount)) {
 			const recipientAccount = await this.#api.account.fetchAccountInfo(networkProperties, recipientAddress);
 
-			return this.#walletController.decryptMessage(message.payload, recipientAccount.publicKey, password);
+			return this.#walletController.decryptMessage(message.payload, recipientAccount.publicKey);
 		}
 
 		throw new ControllerError(

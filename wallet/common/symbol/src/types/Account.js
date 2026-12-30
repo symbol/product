@@ -39,7 +39,7 @@
 /**
  * @typedef {Object} BaseAccountInfo
  * @property {string} address - Account address.
- * @property {string} publicKey - Account public key.
+ * @property {string|null} publicKey - Account public key.
  * @property {Array<Token | RawToken>} tokens - Account owned tokens.
  * @property {string} balance - Account native currency balance.
  * @property {number} importance - Account importance score used in harvesting.

@@ -111,6 +111,22 @@ describe('components/Dropdown', () => {
 		});
 	});
 
+	describe('disabled item', () => {
+		it('does not fire onChange event when a disabled item is pressed', () => {
+			// Arrange:
+			const list = [defaultList[0], { ...defaultList[1], isDisabled: true }];
+			const props = createProps({ list });
+			const { getByText } = render(<Dropdown {...props} />);
+			fireEvent.press(getByText('Option 1'));
+
+			// Act:
+			fireEvent.press(getByText('Option 2'), { stopPropagation: jest.fn() });
+
+			// Assert:
+			expect(props.onChange).not.toHaveBeenCalled();
+		});
+	});
+
 	describe('empty list', () => {
 		beforeEach(() => {
 			mockLocalization();

@@ -1,3 +1,4 @@
+export * from './address-book';
 export * from './amount-breakdown';
 export * from './cosign';
 export * from './history-sections';

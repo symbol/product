@@ -6,18 +6,6 @@ import { Router } from '@/app/router/Router';
  * Note: do not reimplement existing routes from shared router here.
  */
 export class SymbolRouter extends Router {
-	static goToMultisigAccountList(params) {
-		Router.navigate(SymbolRouteName.MultisigAccountList, params);
-	}
-	static goToMultisigAccountDetails(params) {
-		Router.navigate(SymbolRouteName.MultisigAccountDetails, params);
-	}
-	static goToCreateMultisigAccount(params) {
-		Router.navigate(SymbolRouteName.CreateMultisigAccount, params);
-	}
-	static goToModifyMultisigAccount(params) {
-		Router.navigate(SymbolRouteName.ModifyMultisigAccount, params);
-	}
 	static goToHarvesting(params) {
 		Router.navigate(SymbolRouteName.Harvesting, params);
 	}

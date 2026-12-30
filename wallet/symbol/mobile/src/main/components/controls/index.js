@@ -6,6 +6,7 @@ export * from './Checkbox';
 export * from './Dropdown';
 export * from './InputAddress';
 export * from './InputAmount';
+export * from './SelectAccount';
 export * from './SelectToken';
 export * from './SelectTransactionSender';
 export * from './TabSelector';

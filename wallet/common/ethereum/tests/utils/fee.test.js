@@ -1,10 +1,12 @@
+import { TransactionType } from '../../src/constants';
 import { 
-	calculateReservedFeeAmount,
+	calculateReservedAmounts,
 	createFee,
 	createTransactionFeeMultipliers,
 	createTransactionFeeTiers
 } from '../../src/utils/fee';
 import { networkCurrency } from '../__fixtures__/local/network';
+import { accounts, currentAccount } from '../__fixtures__/local/wallet';
 
 describe('utils/fee', () => {
 	describe('createTransactionFeeMultipliers', () => {
@@ -141,21 +143,51 @@ describe('utils/fee', () => {
 		});
 	});
 
-	describe('calculateReservedFeeAmount', () => {
-		it('returns total fee of the transactions', () => {
-			// Arrange:
-			const feeMultiplier = { maxFeePerGas: '0.000000152', maxPriorityFeePerGas: '0.000000002' };
-			const fees = [
-				createFee(feeMultiplier, '21000', networkCurrency),
-				createFee(feeMultiplier, '50000', networkCurrency)
-			];
-			const expectedFeeAmount = '0.010792';
+	describe('calculateReservedAmounts', () => {
+		const otherAccount = accounts.bob;
 
-			// Act:
-			const result = calculateReservedFeeAmount(fees);
+		const runCalculateReservedAmountsTest = (description, config, expected) => {
+			it(description, () => {
+				// Act:
+				const result = calculateReservedAmounts(config.transactions, config.fees);
 
-			// Assert:
-			expect(result).toBe(expectedFeeAmount);
-		});
+				// Assert:
+				expect(result).toStrictEqual(expected.reservedAmounts);
+			});
+		};
+
+		const calculateReservedAmountsTests = [
+			{
+				description: 'returns the sum of the fees for the signer of several transactions',
+				config: {
+					transactions: [
+						{ type: TransactionType.TRANSFER, signerAddress: currentAccount.address },
+						{ type: TransactionType.TRANSFER, signerAddress: currentAccount.address }
+					],
+					fees: [
+						{ token: { ...networkCurrency, amount: '0.1' } },
+						{ token: { ...networkCurrency, amount: '0.2' } }
+					]
+				},
+				expected: { reservedAmounts: { [currentAccount.address]: '0.3' } }
+			},
+			{
+				description: 'returns a separate amount for each signer',
+				config: {
+					transactions: [
+						{ type: TransactionType.TRANSFER, signerAddress: currentAccount.address },
+						{ type: TransactionType.TRANSFER, signerAddress: otherAccount.address }
+					],
+					fees: [
+						{ token: { ...networkCurrency, amount: '0.1' } },
+						{ token: { ...networkCurrency, amount: '0.2' } }
+					]
+				},
+				expected: { reservedAmounts: { [currentAccount.address]: '0.1', [otherAccount.address]: '0.2' } }
+			}
+		];
+
+		calculateReservedAmountsTests.forEach(test =>
+			runCalculateReservedAmountsTest(test.description, test.config, test.expected));
 	});
 });

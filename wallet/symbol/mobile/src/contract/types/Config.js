@@ -4,6 +4,7 @@
 /** @typedef {import('@/app/types/ColorVariants').InverseColorVariants} InverseColorVariants */
 /** @typedef {import('./Component').HomeWidgetProps} HomeWidgetProps */
 /** @typedef {import('./Component').TokenDetailsActionProps} TokenDetailsActionProps */
+/** @typedef {import('./Component').TransactionDetailsActionProps} TransactionDetailsActionProps */
 
 /**
  * AccountAvatar config.
@@ -77,16 +78,17 @@
  */
 
 /**
- * Widget config.
- * @typedef {object} HomeWidgetItem
- * @property {string} id - Random unique key.
- * @property {function(HomeWidgetProps): React.ReactNode} Component - Widget component.
+ * Component listed in a brand config.
+ * @template Props
+ * @typedef {object} ComponentItem
+ * @property {string} id - Unique key in the list.
+ * @property {function(Props): React.ReactNode} Component - Component to render.
  */
 
 /**
  * Home screen config.
  * @typedef {object} HomeScreenConfig
- * @property {HomeWidgetItem[]} widgets - List of widgets that will be rendered on the Home screen.
+ * @property {ComponentItem<HomeWidgetProps>[]} widgets - List of widgets that will be rendered on the Home screen.
  */
 
 /**
@@ -105,6 +107,13 @@
  * MnemonicView config.
  * @typedef {object} MnemonicViewConfig
  * @property {InverseColorVariants} contentColorVariant - Color variant of the mnemonic text and the copy button.
+ */
+
+/**
+ * Multisig screens config.
+ * @typedef {object} MultisigScreenConfig
+ * @property {boolean} isMinRemovalSupported - Whether the chain has a minimum number of approvals for cosignatory removal.
+ * @property {boolean} isCosignatoryPublicKeyRequired - Whether a cosignatory needs a public key known to the network.
  */
 
 /**
@@ -140,16 +149,17 @@
  */
 
 /**
- * Action sections displayed at the bottom of TokenDetails.
- * @typedef {object} TokenDetailsActionItem
- * @property {string} id - Unique key in the list.
- * @property {function(TokenDetailsActionProps): React.ReactNode} Component - Action block component.
+ * TokenDetails screen config.
+ * @typedef {object} TokenDetailsScreenConfig
+ * @property {Record<string, ComponentItem<TokenDetailsActionProps>[]>} actionsByChain - Action blocks per token chain name,
+ * in display order.
  */
 
 /**
- * TokenDetails screen config.
- * @typedef {object} TokenDetailsScreenConfig
- * @property {Record<string, TokenDetailsActionItem[]>} actionsByChain - Action blocks per token chain name, in display order.
+ * TransactionDetails screen config.
+ * @typedef {object} TransactionDetailsScreenConfig
+ * @property {Record<string, ComponentItem<TransactionDetailsActionProps>[]>} actionsByChain - Action blocks per transaction chain name,
+ * in display order.
  */
 
 export {};

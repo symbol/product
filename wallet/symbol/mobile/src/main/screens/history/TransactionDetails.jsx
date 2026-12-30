@@ -20,6 +20,7 @@ import { DB_UPDATE_LATENCY_AFTER_ANNOUNCE } from '@/app/constants';
 import { useWalletController } from '@/app/hooks';
 import { PlatformUtils } from '@/app/lib/platform/PlatformUtils';
 import { $t } from '@/app/localization';
+import { Router } from '@/app/router/Router';
 import { AmountBreakdown, TransactionGraphic } from '@/app/screens/history/components';
 import { useCosignFlow, useDecryptedTransaction, useLiveTransactionInfo } from '@/app/screens/history/hooks';
 import { CosignStatus } from '@/app/screens/history/types/Cosignature';
@@ -33,13 +34,18 @@ import {
 	getTransactionDateText,
 	getTransactionStatus,
 	getTransactionTypeText,
+	isRecipientAddableToAddressBook,
+	isSignerAddableToAddressBook,
 	isTransactionDangerous
 } from '@/app/screens/history/utils';
 import { createExplorerTransactionUrl } from '@/app/utils';
+import { transactionDetailsScreenConfig } from '@/brand/config/transaction-details-screen-config';
 
 
 /** @typedef {import('@/app/types/Network').ChainName} ChainName */
 /** @typedef {import('@/app/types/Transaction').Transaction} Transaction */
+
+const EMPTY_ACTIONS = [];
 
 /**
  * TransactionDetails screen component. Displays a selected transaction with its
@@ -134,6 +140,20 @@ export const TransactionDetails = ({ route }) => {
 		transaction.hash
 	);
 	const openBlockExplorer = () => PlatformUtils.openLink(explorerUrl);
+
+	// Address book
+	const accountResolveOptions = {
+		chainName,
+		networkIdentifier,
+		walletAccounts,
+		addressBook
+	};
+	const isAddSignerButtonVisible = isSignerAddableToAddressBook(transaction, accountResolveOptions);
+	const isAddRecipientButtonVisible = isRecipientAddableToAddressBook(transaction, accountResolveOptions);
+	const openCreateContact = address => Router.goToCreateContact({ params: { address } });
+
+	// Brand actions
+	const brandActions = transactionDetailsScreenConfig.actionsByChain[chainName] ?? EMPTY_ACTIONS;
 
 	return (
 		<Screen refresh={{ onRefresh: transactionFetchManager.refresh }}>
@@ -238,6 +258,29 @@ export const TransactionDetails = ({ route }) => {
 								text={$t('button_openTransactionInExplorer')}
 								onPress={openBlockExplorer}
 							/>
+							{isAddSignerButtonVisible && (
+								<ButtonPlain
+									icon="account-add"
+									text={$t('screen_history_button_addSignerToAddressBook')}
+									onPress={() => openCreateContact(transaction.signerAddress)}
+								/>
+							)}
+							{isAddRecipientButtonVisible && (
+								<ButtonPlain
+									icon="account-add"
+									text={$t('screen_history_button_addRecipientToAddressBook')}
+									onPress={() => openCreateContact(transaction.recipientAddress)}
+								/>
+							)}
+							{brandActions.map(({ id, Component }) => (
+								<Component
+									key={id}
+									transaction={transaction}
+									chainName={chainName}
+									currentAccount={currentAccount}
+									networkProperties={networkProperties}
+								/>
+							))}
 						</Stack>
 					</Stack>
 				</Spacer>

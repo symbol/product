@@ -145,5 +145,6 @@ export const MosaicPropertyName = {
 
 export const TransactionBundleType = {
 	DEFAULT: 'default',
-	MULTISIG_TRANSFER: 'multisig-transfer'
+	MULTISIG_TRANSFER: 'multisig-transfer',
+	MULTISIG_ACCOUNT_MODIFICATION: 'multisig-account-modification'
 };

@@ -80,18 +80,6 @@ export const stubMosaics = [
 	}
 ];
 
-export const stubNamespaces = [
-	{
-		name: 'symbol', id: 'symbol', creator: 'NALVKQFQLX4W724PKKMDDQWC7KETHUBLTR727MRM', subNamespaceCount: 1, subNamespaces: ['symbol.xym'],
-		registrationTimestamp: '2024-03-25 20:17:11', registrationHeight: 1, expirationHeight: 5214679, isUnlimitedDuration: true, namespaceMosaics: []
-	},
-	{
-		name: 'holo', id: 'holo', creator: 'NDQXKN6REQRVT4WE6WIU2FXQLTJFEHKK5ITD2ZSV', subNamespaceCount: 0, subNamespaces: [],
-		registrationTimestamp: '2024-03-06 04:40:18', registrationHeight: 4661026, expirationHeight: 5186626, isUnlimitedDuration: false,
-		namespaceMosaics: [{ namespaceId: 'holo', namespaceName: 'holo', data: [{ id: 'holo.watacoin', name: 'holo.watacoin', registrationHeight: 4661037, registrationTimestamp: '2024-03-06 04:58:02', supply: 10000000 }] }]
-	}
-];
-
 export const stubAccountStats = {
 	total: 984546, harvesting: 1875, eligibleForHarvesting: 9093, top10AccountsImportance: 69.1, harvestingAccountsPercentage: 20.62,
 	importanceBreakdown: [

@@ -1,6 +1,7 @@
 export * from './account';
 export * from './explorer';
 export * from './faucet';
+export * from './fee';
 export * from './filter';
 export * from './format';
 export * from './localization';

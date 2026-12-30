@@ -99,7 +99,7 @@ describe('modules/TransferModule', () => {
 				let result;
 				let error;
 				try {
-					result = await transferModule.createTransaction(config.options, config.mock?.password);
+					result = await transferModule.createTransaction(config.options);
 				} catch (caught) {
 					error = caught;
 				}
@@ -204,7 +204,7 @@ describe('modules/TransferModule', () => {
 						isMessageEncrypted: true,
 						fee: createFee('3')
 					},
-					mock: { recipientPublicKey: bob.publicKey, password: 'p@ss' }
+					mock: { recipientPublicKey: bob.publicKey }
 				},
 				expected: {
 					bundle: new TransactionBundle([{
@@ -252,7 +252,7 @@ describe('modules/TransferModule', () => {
 						isMessageEncrypted: true,
 						fee: createFee('0.1')
 					},
-					mock: { recipientPublicKey: null, password: 'p@ss' }
+					mock: { recipientPublicKey: null }
 				},
 				expected: {
 					error: new ControllerError(
@@ -328,7 +328,7 @@ describe('modules/TransferModule', () => {
 				let result;
 				let error;
 				try {
-					result = await transferModule.getDecryptedMessageText(config.transaction, config.password);
+					result = await transferModule.getDecryptedMessageText(config.transaction);
 				} catch (caught) {
 					error = caught;
 				}
@@ -347,8 +347,7 @@ describe('modules/TransferModule', () => {
 					expect(walletController.decryptMessage).toHaveBeenCalledTimes(1);
 					expect(walletController.decryptMessage).toHaveBeenCalledWith(
 						expected.decryptCalledWith.payload,
-						expected.decryptCalledWith.publicKey,
-						config.password
+						expected.decryptCalledWith.publicKey
 					);
 				} else {
 					expect(walletController.decryptMessage).not.toHaveBeenCalled();
@@ -359,12 +358,12 @@ describe('modules/TransferModule', () => {
 		const getDecryptedMessageTextTests = [
 			{
 				description: 'returns the plain text directly for a non-encrypted message',
-				config: { transaction: incomingPlainTransfer, password: 'ignored' },
+				config: { transaction: incomingPlainTransfer },
 				expected: { text: 'Good luck!' }
 			},
 			{
 				description: 'decrypts an incoming message with the signer public key',
-				config: { transaction: incomingEncryptedTransfer, password: 'p@ss' },
+				config: { transaction: incomingEncryptedTransfer },
 				expected: {
 					text: `DEC(${incomingEncryptedTransfer.message.payload})-with-${bob.publicKey}`,
 					decryptCalledWith: { payload: incomingEncryptedTransfer.message.payload, publicKey: bob.publicKey }
@@ -372,7 +371,7 @@ describe('modules/TransferModule', () => {
 			},
 			{
 				description: 'decrypts an outgoing message with the resolved recipient public key',
-				config: { transaction: outgoingEncryptedTransfer, password: 'secret', mock: { recipientPublicKey: bob.publicKey } },
+				config: { transaction: outgoingEncryptedTransfer, mock: { recipientPublicKey: bob.publicKey } },
 				expected: {
 					text: `DEC(${outgoingEncryptedTransfer.message.payload})-with-${bob.publicKey}`,
 					decryptCalledWith: { payload: outgoingEncryptedTransfer.message.payload, publicKey: bob.publicKey }

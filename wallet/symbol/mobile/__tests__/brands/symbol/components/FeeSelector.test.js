@@ -1,4 +1,5 @@
 import { FeeSelector } from '@/brand/components/FeeSelector';
+import { ScreenTester } from '__tests__/ScreenTester';
 import { runRenderTextTest } from '__tests__/component-tests';
 import { mockLocalization } from '__tests__/mock-helpers';
 import { fireEvent, render } from '@testing-library/react-native';
@@ -8,7 +9,12 @@ const SCREEN_TEXT = {
 	textTitleFeeSpeed: 'inputLabel_feeSpeed',
 	textFeeSlow: 'feeSpeed_slow',
 	textFeeMedium: 'feeSpeed_medium',
-	textFeeFast: 'feeSpeed_fast'
+	textFeeFast: 'feeSpeed_fast',
+	textAnyAlert: /^component_feeSelector_alert_/,
+	textAlertInsufficientBalance: 'component_feeSelector_alert_insufficientBalance_description 0.2 0.19 XYM',
+	textAlertMultisig: 'component_feeSelector_alert_multisigHashLock_description 10.23 XYM',
+	textAlertMultisigInsufficientBalance: 'component_feeSelector_alert_insufficientBalance_description 10.23 3 XYM '
+		+ 'component_feeSelector_alert_multisigHashLock_description 10.23 XYM'
 };
 
 const FeeTierLevel = {
@@ -41,6 +47,34 @@ const FEE_TIERS_ARRAY = [
 		fast: { token: { amount: '0.200', divisibility: 6 } }
 	}
 ];
+
+const regularSufficientInfo = {
+	isMultisigTransaction: false,
+	isBalanceSufficient: true,
+	signer: { reservedAmount: '0.2', balance: '0.2', isBalanceSufficient: true },
+	sender: { reservedAmount: '0.2', balance: '0.2', isBalanceSufficient: true }
+};
+
+const regularInsufficientInfo = {
+	isMultisigTransaction: false,
+	isBalanceSufficient: false,
+	signer: { reservedAmount: '0.2', balance: '0.19', isBalanceSufficient: false },
+	sender: { reservedAmount: '0.2', balance: '0.19', isBalanceSufficient: false }
+};
+
+const multisigSufficientInfo = {
+	isMultisigTransaction: true,
+	isBalanceSufficient: true,
+	signer: { reservedAmount: '10.23', balance: '15', isBalanceSufficient: true },
+	sender: { reservedAmount: '0', balance: '500', isBalanceSufficient: true }
+};
+
+const multisigInsufficientInfo = {
+	isMultisigTransaction: true,
+	isBalanceSufficient: false,
+	signer: { reservedAmount: '10.23', balance: '3', isBalanceSufficient: false },
+	sender: { reservedAmount: '0', balance: '500', isBalanceSufficient: true }
+};
 
 const createDefaultProps = (overrides = {}) => ({
 	feeTiers: FEE_TIERS_DEFAULT,
@@ -160,6 +194,52 @@ describe('components/FeeSelector', () => {
 
 			// Assert:
 			expect(getByText(expectedText)).toBeTruthy();
+		});
+	});
+
+	describe('fee alert', () => {
+		const runFeeAlertTest = (description, config, expected) => {
+			it(description, () => {
+				// Arrange:
+				mockLocalization((key, params) => (params ? `${key} ${Object.values(params).join(' ')}` : key));
+				const props = createDefaultProps({ reservedAmountsInfo: config.reservedAmountsInfo });
+
+				// Act:
+				const screenTester = new ScreenTester(FeeSelector, props);
+
+				// Assert:
+				if (expected.alertText)
+					screenTester.expectText([expected.alertText]);
+				else
+					screenTester.notExpectText([SCREEN_TEXT.textAnyAlert]);
+			});
+		};
+
+		const feeAlertTests = [
+			{
+				description: 'shows no alert for a regular transaction when the balance is sufficient',
+				config: { reservedAmountsInfo: regularSufficientInfo },
+				expected: { alertText: null }
+			},
+			{
+				description: 'shows the insufficient balance alert for a regular transaction',
+				config: { reservedAmountsInfo: regularInsufficientInfo },
+				expected: { alertText: SCREEN_TEXT.textAlertInsufficientBalance }
+			},
+			{
+				description: 'shows the multisig alert for a multisig transaction when the signer balance is sufficient',
+				config: { reservedAmountsInfo: multisigSufficientInfo },
+				expected: { alertText: SCREEN_TEXT.textAlertMultisig }
+			},
+			{
+				description: 'shows the insufficient balance and multisig alert for a multisig transaction',
+				config: { reservedAmountsInfo: multisigInsufficientInfo },
+				expected: { alertText: SCREEN_TEXT.textAlertMultisigInsufficientBalance }
+			}
+		];
+
+		feeAlertTests.forEach(test => {
+			runFeeAlertTest(test.description, test.config, test.expected);
 		});
 	});
 });

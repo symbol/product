@@ -53,5 +53,9 @@ export const requiredAssets = [
 			'default-medium', 
 			'default-small'
 		]
+	},
+	{
+		folder: 'assets/images/art',
+		names: ['multisig-chest']
 	}
 ];

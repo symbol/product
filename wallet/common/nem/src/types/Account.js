@@ -44,6 +44,7 @@
  * @property {string[]} multisigAddresses
  * @property {string[]} cosignatories
  * @property {number} [minApproval] - Minimum number of cosignatories required for transaction approval.
+ * @property {number} [minApprovalRaw] - The same value as the node stores it. 0 means all cosignatories.
  */
 
 /**

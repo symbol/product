@@ -20,6 +20,7 @@ import { useRef, useState } from 'react';
  * @param {object} params - The parameters object.
  * @param {CreateTransactionCallback} params.createTransaction - Callback to create the transaction bundle.
  * @param {WalletController} params.walletController - The wallet controller instance.
+ * @param {string} [params.accountPublicKey] - Public key of the wallet account that signs. Defaults to the current account.
  * @param {TransactionFeeTiers[]} [params.transactionFeeTiers] - Optional fee tiers per transaction.
  * @param {TransactionFeeTierLevel} [params.transactionFeeTierLevel] - Optional fee tier level to apply.
  * @param {SuccessCallback} [params.onSendSuccess] - Called after successful announce.
@@ -29,6 +30,7 @@ import { useRef, useState } from 'react';
 export const useStandardTransactionWorkflow = ({
 	createTransaction: createTransactionCallback,
 	walletController,
+	accountPublicKey,
 	transactionFeeTiers,
 	transactionFeeTierLevel,
 	onSendSuccess,
@@ -56,7 +58,7 @@ export const useStandardTransactionWorkflow = ({
 	// Sign transaction manager
 	const signManager = useAsyncManager({
 		callback: async bundle => {
-			const signedBundle = await walletController.signTransactionBundle(bundle);
+			const signedBundle = await walletController.signTransactionBundle(bundle, accountPublicKey);
 			setSignedTransactionHashes(signedBundle.transactions.map(tx => tx.hash));
 
 			return signedBundle;
@@ -73,6 +75,7 @@ export const useStandardTransactionWorkflow = ({
 	// Transaction Confirmation Polling
 	const confirmationPolling = useTransactionConfirmationPolling({
 		walletController,
+		accountPublicKey,
 		signedTransactionHashes,
 		isActive: announceManager.isCompleted
 	});

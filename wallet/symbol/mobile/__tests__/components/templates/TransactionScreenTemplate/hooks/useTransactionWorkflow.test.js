@@ -3,6 +3,7 @@ import { act, renderHook } from '@testing-library/react-native';
 
 const MOCK_TRANSACTION_HASH = 'ABC123DEF456';
 const MOCK_TRANSACTION_HASH_2 = 'GHI789JKL012';
+const MOCK_ACCOUNT_PUBLIC_KEY = 'A55C641506CE1A9E097A551DF9B6FC5C58AC9C22E6B0368EBAED0184CD9ADDAB';
 const ERROR_MESSAGE = 'Transaction creation failed';
 
 const MOCK_TRANSACTION_BUNDLE = {
@@ -162,45 +163,68 @@ describe('hooks/useTransactionWorkflow', () => {
 	});
 
 	describe('executeSignAndAnnounce', () => {
-		it('signs and announces transaction successfully', async () => {
-			// Arrange:
-			const mockWalletController = createMockWalletController();
-			const onSendSuccess = jest.fn();
-			const params = createDefaultParams({
-				walletController: mockWalletController,
-				onSendSuccess
+		describe('account public key', () => {
+			const runSignAndAnnounceTest = (description, config, expected) => {
+				it(description, async () => {
+					// Arrange:
+					const mockWalletController = createMockWalletController();
+					const onSendSuccess = jest.fn();
+					const params = createDefaultParams({
+						walletController: mockWalletController,
+						accountPublicKey: config.accountPublicKey,
+						onSendSuccess
+					});
+					const { result } = renderHook(() => useStandardTransactionWorkflow(params));
+
+					// Create transaction first
+					await act(async () => {
+						const promise = result.current.createTransaction();
+						jest.runAllTimers();
+						await promise;
+					});
+
+					// Act:
+					let executePromise;
+					act(() => {
+						executePromise = result.current.executeSignAndAnnounce();
+					});
+
+					// Run timers for sign manager
+					await act(async () => {
+						jest.runAllTimers();
+					});
+
+					// Run timers for announce manager
+					await act(async () => {
+						jest.runAllTimers();
+					});
+
+					await executePromise;
+
+					// Assert:
+					expect(mockWalletController.signTransactionBundle)
+						.toHaveBeenCalledWith(MOCK_TRANSACTION_BUNDLE, expected.accountPublicKey);
+					expect(mockWalletController.announceSignedTransactionBundle).toHaveBeenCalledWith(MOCK_SIGNED_BUNDLE);
+					expect(onSendSuccess).toHaveBeenCalled();
+				});
+			};
+
+			const tests = [
+				{
+					description: 'signs transaction with the current account and announces when no public key is provided',
+					config: { accountPublicKey: undefined },
+					expected: { accountPublicKey: undefined }
+				},
+				{
+					description: 'signs transaction with the wallet account of the provided public key and announces',
+					config: { accountPublicKey: MOCK_ACCOUNT_PUBLIC_KEY },
+					expected: { accountPublicKey: MOCK_ACCOUNT_PUBLIC_KEY }
+				}
+			];
+
+			tests.forEach(test => {
+				runSignAndAnnounceTest(test.description, test.config, test.expected);
 			});
-			const { result } = renderHook(() => useStandardTransactionWorkflow(params));
-
-			// Create transaction first
-			await act(async () => {
-				const promise = result.current.createTransaction();
-				jest.runAllTimers();
-				await promise;
-			});
-
-			// Act:
-			let executePromise;
-			act(() => {
-				executePromise = result.current.executeSignAndAnnounce();
-			});
-
-			// Run timers for sign manager
-			await act(async () => {
-				jest.runAllTimers();
-			});
-
-			// Run timers for announce manager
-			await act(async () => {
-				jest.runAllTimers();
-			});
-
-			await executePromise;
-
-			// Assert:
-			expect(mockWalletController.signTransactionBundle).toHaveBeenCalledWith(MOCK_TRANSACTION_BUNDLE);
-			expect(mockWalletController.announceSignedTransactionBundle).toHaveBeenCalledWith(MOCK_SIGNED_BUNDLE);
-			expect(onSendSuccess).toHaveBeenCalled();
 		});
 
 		it('stores signed transaction hashes after signing', async () => {

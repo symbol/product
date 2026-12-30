@@ -1,7 +1,7 @@
 import { Alert } from '@/app/components';
 import { $t } from '@/app/localization';
 import { Colors, Shadows, Sizes, Typography } from '@/app/styles';
-import { getTotalFeeAmount } from '@/app/utils';
+import { createFeeAlertData, getTotalFeeAmount } from '@/app/utils';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { calculateCosignatureFee } from 'wallet-common-nem/src/utils/fee';
@@ -11,15 +11,21 @@ import { calculateCosignatureFee } from 'wallet-common-nem/src/utils/fee';
 const SINGLE_COSIGNATURE_COUNT = 1;
 
 /**
- * FeeSelector component. Displays the transaction fee. For a multisig transaction it also displays
- * a note about the account that pays the fees.
+ * FeeSelector component. Displays the transaction fee.
+ * Displays a note about the account that pays the fees.
  * @param {FeeSelectorProps} props - Component props.
  * @returns {React.ReactNode} FeeSelector component.
  */
 export const FeeSelector = props => {
-	const { style, feeTiers, value, ticker, networkProperties } = props;
+	const { style, feeTiers, value, ticker, networkProperties, reservedAmountsInfo } = props;
 	const feeText = `${getTotalFeeAmount(feeTiers, value)} ${ticker}`;
-	const isMultisigTransaction = feeTiers.some(feeTier => feeTier[value].innerTransactionFee !== null);
+	const multisigText = reservedAmountsInfo?.isMultisigTransaction
+		? $t('component_feeSelector_alert_multisigFee_description', {
+			amount: calculateCosignatureFee(SINGLE_COSIGNATURE_COUNT, networkProperties),
+			ticker
+		})
+		: null;
+	const feeAlert = createFeeAlertData(reservedAmountsInfo?.sender, multisigText, ticker);
 
 	return (
 		<View style={style}>
@@ -29,15 +35,8 @@ export const FeeSelector = props => {
 					<Text style={styles.value}>{feeText}</Text>
 				</View>
 			</View>
-			{isMultisigTransaction && (
-				<Alert
-					variant="info"
-					style={styles.alert}
-					body={$t('component_feeSelector_alert_multisigFee_description', {
-						amount: calculateCosignatureFee(SINGLE_COSIGNATURE_COUNT, networkProperties),
-						ticker
-					})}
-				/>
+			{feeAlert.isVisible && (
+				<Alert variant={feeAlert.variant} body={feeAlert.text} style={styles.alert} />
 			)}
 		</View>
 	);
