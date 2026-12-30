@@ -45,6 +45,7 @@ export const requiredScssStyleTokens = {
 	'color-heading': StyleTokenType.COLOR,
 	'color-info': StyleTokenType.COLOR,
 	'color-modal-overlay': StyleTokenType.COLOR,
+	'color-neutral': StyleTokenType.COLOR,
 	'color-primary': StyleTokenType.COLOR,
 	'color-primary-light': StyleTokenType.COLOR,
 	'color-separator-line-accent': StyleTokenType.COLOR,

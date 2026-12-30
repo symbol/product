@@ -2,19 +2,15 @@ import { fetchBlockInfo, fetchChainStatus } from '@/app/api/blocks';
 import { fetchTransactionPage } from '@/app/api/transactions';
 import Field from '@/app/components/Field';
 import FieldTimestamp from '@/app/components/FieldTimestamp';
-import ItemTransactionMobile from '@/app/components/ItemTransactionMobile';
 import Section from '@/app/components/Section';
-import Table from '@/app/components/Table';
 import ValueAccount from '@/app/components/ValueAccount';
 import ValueBlockStatus from '@/app/components/ValueBlockStatus';
 import ValueCopy from '@/app/components/ValueCopy';
-import ValueList from '@/app/components/ValueList';
 import ValueMosaic from '@/app/components/ValueMosaic';
-import ValueTransactionHash from '@/app/components/ValueTransactionHash';
 import ValueTransactionSquares, { MAX_TRANSACTION_SQUARES } from '@/app/components/ValueTransactionSquares';
-import ValueTransactionType from '@/app/components/ValueTransactionType';
 import styles from '@/app/styles/pages/BlockInfo.module.scss';
-import { useAsyncCall, useDataManager, usePagination } from '@/app/utils';
+import { useAsyncCall, useDataManager } from '@/app/utils';
+import { blockInfoPageConfig } from '@/variant/config/block-info-page-config';
 import Head from 'next/head';
 import { useTranslation } from 'next-i18next';
 import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
@@ -37,14 +33,8 @@ export const getServerSideProps = async ({ locale, params }) => {
 	};
 };
 
-const TRANSACTION_PAGE_SIZE = 50;
-
 const BlockInfo = ({ blockInfo }) => {
 	const { t } = useTranslation();
-	const transactionPagination = usePagination(fetchTransactionPage, [], {
-		height: blockInfo.height,
-		pageSize: TRANSACTION_PAGE_SIZE
-	});
 	// The fee treemap needs every transaction of the block in a single request, so larger blocks skip it.
 	const isTransactionSquaresAvailable = blockInfo.transactionCount <= MAX_TRANSACTION_SQUARES;
 	const [fetchTransactionSquares, isTransactionSquaresLoading, transactionSquares] = useDataManager(
@@ -55,49 +45,12 @@ const BlockInfo = ({ blockInfo }) => {
 	);
 	const chainStatus = useAsyncCall(fetchChainStatus, null);
 
-	const tableColumns = [
-		{
-			key: 'hash',
-			size: '8rem',
-			renderValue: value => <ValueTransactionHash value={value} />
-		},
-		{
-			key: 'type',
-			size: '9rem',
-			renderValue: value => <ValueTransactionType value={value} />
-		},
-		{
-			key: 'senderAddress',
-			size: '20rem',
-			renderValue: value => <ValueAccount address={value} size="md" />
-		},
-		{
-			key: 'recipientAddress',
-			size: '20rem',
-			renderValue: value => <ValueAccount address={value} size="md" />
-		},
-		{
-			key: 'value',
-			size: '20rem',
-			renderValue: value => (
-				<ValueList
-					data={value}
-					max={2}
-					direction="column"
-					renderItem={item => <ValueMosaic mosaicId={item.id} mosaicName={item.name} amount={item.amount} isTickerShown />}
-				/>
-			)
-		},
-		{
-			key: 'fee',
-			size: '7rem',
-			renderValue: value => <ValueMosaic amount={value} isNative hasTime />
-		}
-	];
+	const contentTabs = blockInfoPageConfig.contentSection.tabs.map(({ id, localeKey, Component }) => ({
+		label: t(localeKey),
+		content: <Component key={id} blockInfo={blockInfo} />
+	}));
 
 	useEffect(() => {
-		transactionPagination.initialRequest();
-
 		if (isTransactionSquaresAvailable)
 			fetchTransactionSquares();
 	}, [blockInfo.height]);
@@ -147,20 +100,13 @@ const BlockInfo = ({ blockInfo }) => {
 						<Field title={t('field_hash')}>
 							<ValueCopy value={blockInfo.hash} />
 						</Field>
+						{blockInfoPageConfig.fields.map(({ id, Component }) => (
+							<Component key={id} blockInfo={blockInfo} />
+						))}
 					</div>
 				</Section>
 			</div>
-			<Section title={t('section_transactions')}>
-				<Table
-					columns={tableColumns}
-					renderItemMobile={data => <ItemTransactionMobile data={data} />}
-					data={transactionPagination.data}
-					isLoading={transactionPagination.isLoading}
-					isLastPage={transactionPagination.isLastPage}
-					isError={transactionPagination.isError}
-					onEndReached={transactionPagination.requestNextPage}
-				/>
-			</Section>
+			<Section title={t(blockInfoPageConfig.contentSection.titleLocaleKey)} tabs={contentTabs} />
 		</div>
 	);
 };

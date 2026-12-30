@@ -1,3 +1,4 @@
+import brandNames from '@/contract/brands.json';
 import fs from 'fs';
 import path from 'path';
 
@@ -7,19 +8,15 @@ import path from 'path';
 
 const LOCALE_FILE_PATH = path.join(__dirname, '../../src/main/localization/locales/en.json');
 const BRANDS_DIRECTORY = path.join(__dirname, '../../src/brands');
-
-// Each brand's own folder with the given name
-const getBrandDirectories = folderName => fs.readdirSync(BRANDS_DIRECTORY, { withFileTypes: true })
-	.filter(entry => entry.isDirectory())
-	.map(entry => path.join(BRANDS_DIRECTORY, entry.name, folderName))
-	.filter(directory => fs.existsSync(directory));
-
-const SCREENS_DIRECTORIES = [path.join(__dirname, '../../src/main/screens'), ...getBrandDirectories('screens')];
-const COMPONENT_DIRECTORIES = [
+const MAIN_SCREENS_DIRECTORY = path.join(__dirname, '../../src/main/screens');
+const MAIN_COMPONENT_DIRECTORIES = [
 	path.join(__dirname, '../../src/main/components'),
-	path.join(__dirname, '../../src/main/app/components'),
-	...getBrandDirectories('components')
+	path.join(__dirname, '../../src/main/app/components')
 ];
+
+// Locale file sections
+
+const MAIN_SECTION = 'main';
 
 // Element vocabulary (guideline "Elements")
 
@@ -41,9 +38,8 @@ const SECTION_PATTERN = /^[a-z][a-zA-Z0-9]*$/;
 
 const toCamelCase = kebabName => kebabName.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
 
-// Screen folders under src/main/screens and each brand's screens folder ("address-book" -> "addressBook").
-const screenFolders = SCREENS_DIRECTORIES
-	.flatMap(directory => fs.readdirSync(directory, { withFileTypes: true }))
+// Screen folders under a given directory, in camelCase ("address-book" -> "addressBook").
+const readScreenFolderNames = screensDirectory => fs.readdirSync(screensDirectory, { withFileTypes: true })
 	.filter(entry => entry.isDirectory())
 	.map(entry => toCamelCase(entry.name));
 
@@ -55,10 +51,32 @@ const collectComponentFileNames = directory =>
 		return entry.name.endsWith('.jsx') ? [path.basename(entry.name, '.jsx')] : [];
 	});
 
-// PascalCase component files and folders ("TransactionScreenTemplate" -> "transactionScreenTemplate").
-const componentNames = COMPONENT_DIRECTORIES.flatMap(collectComponentFileNames)
+// Component files and folders under a given directory, in camelCase ("TransactionScreenTemplate" -> "transactionScreenTemplate").
+const readComponentNames = componentsDirectory => collectComponentFileNames(componentsDirectory)
 	.filter(name => /^[A-Z]/.test(name))
 	.map(name => name[0].toLowerCase() + name.slice(1));
+
+const mainScreenFolderNames = readScreenFolderNames(MAIN_SCREENS_DIRECTORY);
+const mainComponentNames = MAIN_COMPONENT_DIRECTORIES.flatMap(readComponentNames);
+const readBrandScreenFolderNames = brand => readScreenFolderNames(path.join(BRANDS_DIRECTORY, brand, 'screens'));
+const readBrandComponentNames = brand => readComponentNames(path.join(BRANDS_DIRECTORY, brand, 'components'));
+
+const screenFolderNames = [...mainScreenFolderNames, ...brandNames.flatMap(readBrandScreenFolderNames)];
+const componentNames = [...mainComponentNames, ...brandNames.flatMap(readBrandComponentNames)];
+
+const readBrandUniqueKeyPrefixes = brand => {
+	const otherBrands = brandNames.filter(otherBrand => otherBrand !== brand);
+	const otherScreenFolderNames = [...mainScreenFolderNames, ...otherBrands.flatMap(readBrandScreenFolderNames)];
+	const otherComponentNames = [...mainComponentNames, ...otherBrands.flatMap(readBrandComponentNames)];
+	const screenPrefixes = readBrandScreenFolderNames(brand)
+		.filter(screenFolderName => !otherScreenFolderNames.includes(screenFolderName))
+		.map(screenFolderName => `screen_${screenFolderName}_`);
+	const componentPrefixes = readBrandComponentNames(brand)
+		.filter(componentName => !otherComponentNames.includes(componentName))
+		.map(componentName => `component_${componentName}_`);
+
+	return [...screenPrefixes, ...componentPrefixes];
+};
 
 // Key grammar (guideline "Scopes", "Folder and section", "Chaining")
 
@@ -101,7 +119,7 @@ const getKeyViolation = key => {
 	if (segments.some(segment => !SEGMENT_PATTERN.test(segment))) 
 		return 'segments must be letters and digits, starting with a letter';
 	if (segments[0] === 'screen') 
-		return getScopedKeyViolation(segments, screenFolders, 'screen folder');
+		return getScopedKeyViolation(segments, screenFolderNames, 'screen folder');
 	if (segments[0] === 'component') 
 		return getScopedKeyViolation(segments, componentNames, 'component');
 
@@ -111,7 +129,9 @@ const getKeyViolation = key => {
 describe('localization/locales/en.json', () => {
 	const rawText = fs.readFileSync(LOCALE_FILE_PATH, 'utf8');
 	const en = JSON.parse(rawText);
-	const keys = Object.keys(en);
+	const sectionNames = Object.keys(en);
+	const keysBySection = Object.fromEntries(sectionNames.map(sectionName => [sectionName, Object.keys(en[sectionName])]));
+	const keys = Object.values(keysBySection).flat();
 
 	describe('file format', () => {
 		it('is canonically formatted: 4-space indent, no duplicate keys, trailing newline', () => {
@@ -121,10 +141,49 @@ describe('localization/locales/en.json', () => {
 
 		it('keys are sorted alphabetically, case-insensitive', () => {
 			// Arrange:
-			const expectedKeys = [...keys].sort((keyA, keyB) => (keyA.toLowerCase() < keyB.toLowerCase() ? -1 : 1));
+			const sortKeys = sectionKeys => [...sectionKeys].sort((keyA, keyB) => (keyA.toLowerCase() < keyB.toLowerCase() ? -1 : 1));
+			const expectedKeysBySection = Object.fromEntries(sectionNames
+				.map(sectionName => [sectionName, sortKeys(keysBySection[sectionName])]));
 
 			// Act & Assert:
-			expect(keys).toEqual(expectedKeys);
+			expect(keysBySection).toEqual(expectedKeysBySection);
+		});
+	});
+
+	describe('sections', () => {
+		it('has the main section followed by brand sections', () => {
+			// Arrange:
+			const expectedSectionNames = [MAIN_SECTION, ...brandNames.filter(brand => sectionNames.includes(brand))];
+
+			// Act & Assert:
+			expect(sectionNames).toEqual(expectedSectionNames);
+		});
+
+		it('no duplicated key is in main and in a brand section', () => {
+			// Arrange:
+			const brandSectionNames = sectionNames.filter(sectionName => sectionName !== MAIN_SECTION);
+
+			// Act:
+			const duplicatedKeys = brandSectionNames
+				.flatMap(sectionName => keysBySection[sectionName].filter(key => keysBySection[MAIN_SECTION].includes(key)));
+
+			// Assert:
+			expect(duplicatedKeys).toEqual([]);
+		});
+
+		it('brand-unique screen or component keys are in the correct brand section', () => {
+			// Act:
+			const misplacedKeys = brandNames.flatMap(brand => {
+				const brandUniqueKeyPrefixes = readBrandUniqueKeyPrefixes(brand);
+				const otherSectionNames = sectionNames.filter(sectionName => sectionName !== brand);
+
+				return otherSectionNames.flatMap(sectionName => keysBySection[sectionName]
+					.filter(key => brandUniqueKeyPrefixes.some(keyPrefix => key.startsWith(keyPrefix)))
+					.map(key => `${sectionName}.${key}`));
+			});
+
+			// Assert:
+			expect(misplacedKeys).toEqual([]);
 		});
 	});
 

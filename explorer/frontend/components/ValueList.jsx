@@ -1,5 +1,5 @@
-import ButtonClose from './ButtonClose';
-import Modal from './Modal';
+import ButtonMore from './ButtonMore';
+import ModalDialog from './ModalDialog';
 import styles from '@/app/styles/components/ValueList.module.scss';
 import { arrayToText, useToggle } from '@/app/utils';
 import { useTranslation } from 'next-i18next';
@@ -19,16 +19,10 @@ const ValueList = ({ className, data = [], direction, max, title, renderItem }) 
 		<div className={`${directionStyle} ${className}`}>
 			{isColumn && renderColumn(slicedList)}
 			{!isColumn && arrayToText(slicedList)}
-			{isButtonMoreShown && (
-				<div className={styles.buttonMore} onClick={toggleMenu}>
-					{t('button_more', { count: remainingItemCount })}
-				</div>
-			)}
-			<Modal className={styles.modal} isVisible={isMenuOpen} onClose={toggleMenu}>
-				<h4>{title}</h4>
-				<div className={styles.modalContent}>{renderColumn(data)}</div>
-				<ButtonClose className={styles.buttonClose} onClick={toggleMenu} />
-			</Modal>
+			{isButtonMoreShown && <ButtonMore text={t('button_more', { count: remainingItemCount })} onClick={toggleMenu} />}
+			<ModalDialog title={title} isVisible={isMenuOpen} onClose={toggleMenu}>
+				{renderColumn(data)}
+			</ModalDialog>
 		</div>
 	);
 };
