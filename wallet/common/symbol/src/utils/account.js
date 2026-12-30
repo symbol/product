@@ -204,3 +204,12 @@ export const isSymbolAddress = (address, networkIdentifier) => {
 export const addressFromRaw = rawAddress => {
 	return new Address(Buffer.from(rawAddress, 'hex')).toString();
 };
+
+/**
+ * Checks if a raw address is an alias (a namespace id in place of an address).
+ * @param {string} rawAddress - The raw address.
+ * @returns {boolean} A boolean indicating if the raw address is an alias.
+ */
+export const isRawAddressAlias = rawAddress => {
+	return new Address(Buffer.from(rawAddress, 'hex')).isAlias();
+};

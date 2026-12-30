@@ -42,8 +42,9 @@
 /**
  * @typedef {Object} TransactionLocation
  * @property {string} height - The block height.
- * @property {number} primaryId - The primary id (index) of the transaction in the block.
- * @property {number} secondaryId - The secondary id of the inner / embedded transaction in the block. 0 for non-embedded transactions.
+ * @property {number} primaryId - The primary id of the receipt source: the index of the transaction in the block plus 1.
+ * @property {number} secondaryId - The secondary id of the receipt source: the index of the inner / embedded transaction
+ * in the aggregate plus 1. 0 for non-embedded transactions.
  */
 
 export default {};

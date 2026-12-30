@@ -14,6 +14,7 @@ import {
 import { ApiError, NotFoundError } from 'wallet-common-core';
 
 /** @typedef {import('../types/Account').PublicAccount} PublicAccount */
+/** @typedef {import('../types/Namespace').AliasLocator} AliasLocator */
 /** @typedef {import('../types/Token').TokenInfo} TokenInfo */
 /** @typedef {import('../types/Network').NetworkProperties} NetworkProperties */
 /** @typedef {import('../types/SearchCriteria').TransactionSearchCriteria} TransactionSearchCriteria */
@@ -270,20 +271,26 @@ export class TransactionService {
 	 * @property {object.<string, TokenInfo>} tokenInfos - Resolved token information.
 	 * @property {object.<string, string>} namespaceNames - Resolved namespace names.
 	 * @property {object.<string, string>} resolvedAddresses - Resolved addresses.
+	 * @property {object.<string, string>} resolvedTokenIds - Resolved token ids.
 	 * 
 	 * @param {NetworkProperties} networkProperties - Network properties.
 	 * @param {object} data - The transaction data, containing unresolved ids.
-	 * @param {string[]} data.addresses - The namespace ids of the unresolved addresses aliases.
+	 * @param {AliasLocator[]} data.addressAliasLocators - The unresolved address aliases with transaction location.
+	 * @param {AliasLocator[]} data.tokenAliasLocators - The unresolved token aliases with transaction location.
 	 * @param {string[]} data.tokenIds - The ids of the unresolved tokens.
 	 * @param {string[]} data.namespaceIds - The ids of the unresolved namespaces.
 	 * @returns {Promise<ResolvedTransactionData>} - The resolved data.
 	 */
 	resolveTransactionData = async (networkProperties, data) => {
+		// Resolve token aliases
+		const { addressAliasLocators, tokenAliasLocators, tokenIds, namespaceIds } = data;
+		const resolvedTokenIds = await this.#api.namespace.resolveTokenIds(networkProperties, tokenAliasLocators);
+		const allTokenIds = [...new Set([...tokenIds, ...Object.values(resolvedTokenIds)])];
+
 		// Resolve addresses, tokens and namespaces
-		const { addresses, tokenIds, namespaceIds } = data;
-		const tokenInfosPromise = this.#api.token.fetchTokenInfos(networkProperties, tokenIds);
+		const tokenInfosPromise = this.#api.token.fetchTokenInfos(networkProperties, allTokenIds);
 		const namespaceNamesPromise = this.#api.namespace.fetchNamespaceNames(networkProperties, namespaceIds);
-		const resolvedAddressesPromise = this.#api.namespace.resolveAddresses(networkProperties, addresses);
+		const resolvedAddressesPromise = this.#api.namespace.resolveAddresses(networkProperties, addressAliasLocators);
 		const [tokenInfos, namespaceNames, resolvedAddresses] = await Promise.all([
 			tokenInfosPromise,
 			namespaceNamesPromise,
@@ -293,7 +300,8 @@ export class TransactionService {
 		return {
 			tokenInfos,
 			namespaceNames,
-			resolvedAddresses
+			resolvedAddresses,
+			resolvedTokenIds
 		};
 	};
 

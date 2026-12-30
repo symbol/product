@@ -1,7 +1,6 @@
 /** @typedef {import('./Token').Token} Token */
 /** @typedef {import('./Token').RawToken} RawToken */
 /** @typedef {import('./Namespace').Namespace} Namespace */
-/** @typedef {import('./Transaction').TransactionLocation} TransactionLocation */
 
 /**
  * @typedef {Object} KeyPair
@@ -70,12 +69,6 @@
  * @property {string} address - Account address.
  * @property {string} publicKey - Account public key, used as the signer of the inner key-link transactions.
  * @property {LinkedKeys} linkedKeys - Currently linked public keys, unlinked before re-linking.
- */
-
-/**
- * @typedef {Object} UnresolvedAddressWithLocation
- * @property {string} namespaceId - The unresolved address (namespace id).
- * @property {TransactionLocation} [location] - The transaction location where the unresolved address is found.
  */
 
 export default {};

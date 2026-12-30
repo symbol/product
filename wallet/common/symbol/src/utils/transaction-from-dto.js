@@ -1,8 +1,10 @@
-import { addressFromPublicKey, addressFromRaw } from './account';
+import { addressFromPublicKey, isRawAddressAlias } from './account';
 import { networkTimestampToUnix } from './helper';
+import { namespaceIdFromRaw, resolvedAddressFromRaw, resolvedTokenIdFromRaw } from './namespace';
 import { networkTypeToIdentifier } from './network';
 import {
 	getTokenAmount,
+	isRawTokenIdAlias,
 	isRestrictableFlag,
 	isRevokableFlag,
 	isSupplyMutableFlag,
@@ -37,9 +39,10 @@ import { SdkError, absoluteToRelativeAmount, safeOperationWithRelativeAmounts } 
 
 /** @typedef {import('../types/Account').PublicAccount} PublicAccount */
 /** @typedef {import('../types/Token').TokenInfo} TokenInfo */
-/** @typedef {import('../types/Account').UnresolvedAddressWithLocation} UnresolvedAddressWithLocation */
+/** @typedef {import('../types/Namespace').AliasLocator} AliasLocator */
 /** @typedef {import('../types/Network').NetworkProperties} NetworkProperties */
 /** @typedef {import('../types/Transaction').Transaction} Transaction */
+/** @typedef {import('../types/Transaction').TransactionLocation} TransactionLocation */
 /** @typedef {import('wallet-common-core/src/types/Transaction').TransactionFee} TransactionFee */
 
 /**
@@ -60,12 +63,37 @@ const mosaicFromDTO = mosaic => ({
 	amount: mosaic.amount
 });
 
-const formatAddress = (rawAddress, resolvedAddresses) => {
-	if (rawAddress.length === 48)
-		return addressFromRaw(rawAddress);
+/**
+ * Gets the location of a transaction DTO in the block.
+ * @param {object} transactionDTO - The transaction DTO.
+ * @param {TransactionLocation} [aggregateLocation] - The location of the aggregate transaction, if the transaction is embedded.
+ * @returns {TransactionLocation | undefined} The transaction location, or undefined when the transaction is not confirmed.
+ */
+const getTransactionLocation = (transactionDTO, aggregateLocation) => {
+	const { height, index } = transactionDTO.meta;
 
-	return resolvedAddresses[rawAddress] || null;
+	if (!height || height === '0')
+		return undefined;
+
+	if (aggregateLocation)
+		return { ...aggregateLocation, secondaryId: index + 1 };
+
+	return { height, primaryId: index + 1, secondaryId: 0 };
 };
+
+const formatAddress = (rawAddress, transactionDTO, config) =>
+	resolvedAddressFromRaw(
+		rawAddress,
+		config.resolvedAddresses,
+		getTransactionLocation(transactionDTO, config.aggregateLocation)
+	);
+
+const formatTokenId = (rawTokenId, transactionDTO, config) =>
+	resolvedTokenIdFromRaw(
+		rawTokenId,
+		config.resolvedTokenIds,
+		getTransactionLocation(transactionDTO, config.aggregateLocation)
+	);
 
 /**
  * Creates the fee object of a transaction DTO. Confirmed transactions report the fee the network
@@ -97,10 +125,12 @@ const createFeeFromDTO = (transactionDTO, networkProperties) => {
  * @param {object} config - The configuration object.
  * @param {NetworkProperties} config.networkProperties - The network properties.
  * @param {PublicAccount} config.currentAccount - The current account.
- * @param {object.<string, string>} config.resolvedAddresses - The namespace id to account address map.
+ * @param {object.<string, string>} config.resolvedAddresses - The alias locator key to account address map.
+ * @param {object.<string, string>} config.resolvedTokenIds - The alias locator key to token id map.
  * @param {object.<string, string>} config.namespaceNames - The namespace id to namespace name map.
  * @param {object.<string, TokenInfo>} config.tokenInfos - The token id to token info map.
  * @param {boolean} [config.isEmbedded] - A flag indicating if the transaction is embedded.
+ * @param {TransactionLocation} [config.aggregateLocation] - The location of the aggregate transaction, if the transaction is embedded.
  * @returns {Transaction} The transaction object.
  */
 export const transactionFromDTO = (transactionDTO, config) => {
@@ -198,9 +228,13 @@ const baseTransactionFromDTO = (transactionDTO, config) => {
 const aggregateTransactionFromDTO = (transactionDTO, config) => {
 	const { transaction } = transactionDTO;
 	const baseTransaction = baseTransactionFromDTO(transactionDTO, config);
+	const innerTransactionConfig = {
+		...config,
+		isEmbedded: true,
+		aggregateLocation: getTransactionLocation(transactionDTO)
+	};
 	const innerTransactions =
-		transaction.transactions?.map(innerTransactionDTO => transactionFromDTO(innerTransactionDTO, { ...config, isEmbedded: true })) ||
-		[];
+		transaction.transactions?.map(innerTransactionDTO => transactionFromDTO(innerTransactionDTO, innerTransactionConfig)) || [];
 
 	// Calculate the total transferred amount of all inner transactions
 	const innerTransactionAmounts = innerTransactions.map(transaction => transaction.amount || 0n);
@@ -231,14 +265,15 @@ const aggregateTransactionFromDTO = (transactionDTO, config) => {
 
 const transferTransactionFromDTO = (transactionDTO, config) => {
 	const { transaction } = transactionDTO;
-	const { networkProperties, tokenInfos, currentAccount, resolvedAddresses } = config;
+	const { networkProperties, tokenInfos, currentAccount } = config;
 	const baseTransaction = baseTransactionFromDTO(transactionDTO, config);
-	const mosaics = transaction.mosaics?.map(mosaicFromDTO) || [];
+	const mosaics =
+		transaction.mosaics?.map(mosaic => createMosaic(formatTokenId(mosaic.id, transactionDTO, config), mosaic.amount)) || [];
 	const formattedTokens = tokenListFromDTO(mosaics, tokenInfos);
 	const nativeTokenAmount = getTokenAmount(formattedTokens, networkProperties.networkCurrency.id);
 	const transactionBody = {
 		...baseTransaction,
-		recipientAddress: formatAddress(transaction.recipientAddress, resolvedAddresses)
+		recipientAddress: formatAddress(transaction.recipientAddress, transactionDTO, config)
 	};
 	let resultAmount;
 
@@ -297,7 +332,7 @@ const addressAliasTransactionFromDTO = (transactionDTO, config) => {
 		aliasAction: AliasActionMessage[transaction.aliasAction],
 		namespaceId: transaction.namespaceId,
 		namespaceName: config.namespaceNames[transaction.namespaceId],
-		address: formatAddress(transaction.address, config.resolvedAddresses)
+		address: formatAddress(transaction.address, transactionDTO, config)
 	};
 };
 
@@ -337,7 +372,7 @@ const mosaicSupplyChangeTransactionFromDTO = (transactionDTO, config) => {
 
 	return {
 		...baseTransaction,
-		tokenId: transaction.mosaicId,
+		tokenId: formatTokenId(transaction.mosaicId, transactionDTO, config),
 		action: MosaicSupplyChangeActionMessage[transaction.action],
 		delta: Number(transaction.delta)
 	};
@@ -346,9 +381,9 @@ const mosaicSupplyChangeTransactionFromDTO = (transactionDTO, config) => {
 const mosaicSupplyRevocationTransactionFromDTO = (transactionDTO, config) => {
 	const { transaction } = transactionDTO;
 	const baseTransaction = baseTransactionFromDTO(transactionDTO, config);
-	const mosaic = createMosaic(transaction.mosaicId, transaction.amount);
+	const mosaic = createMosaic(formatTokenId(transaction.mosaicId, transactionDTO, config), transaction.amount);
 	const formattedTokens = tokenListFromDTO([mosaic], config.tokenInfos);
-	const sourceAddress = formatAddress(transaction.sourceAddress, config.resolvedAddresses);
+	const sourceAddress = formatAddress(transaction.sourceAddress, transactionDTO, config);
 
 	return {
 		...baseTransaction,
@@ -361,8 +396,8 @@ const mosaicSupplyRevocationTransactionFromDTO = (transactionDTO, config) => {
 const multisigAccountModificationTransactionFromDTO = (transactionDTO, config) => {
 	const { transaction } = transactionDTO;
 	const baseTransaction = baseTransactionFromDTO(transactionDTO, config);
-	const addressAdditions = transaction.addressAdditions.map(address => formatAddress(address, config.resolvedAddresses));
-	const addressDeletions = transaction.addressDeletions.map(address => formatAddress(address, config.resolvedAddresses));
+	const addressAdditions = transaction.addressAdditions.map(address => formatAddress(address, transactionDTO, config));
+	const addressDeletions = transaction.addressDeletions.map(address => formatAddress(address, transactionDTO, config));
 
 	return {
 		...baseTransaction,
@@ -376,7 +411,7 @@ const multisigAccountModificationTransactionFromDTO = (transactionDTO, config) =
 const hashLockTransactionFromDTO = (transactionDTO, config) => {
 	const { transaction } = transactionDTO;
 	const baseTransaction = baseTransactionFromDTO(transactionDTO, config);
-	const mosaic = createMosaic(transaction.mosaicId, transaction.amount);
+	const mosaic = createMosaic(formatTokenId(transaction.mosaicId, transactionDTO, config), transaction.amount);
 	const [formattedToken] = tokenListFromDTO([mosaic], config.tokenInfos);
 
 	return {
@@ -391,9 +426,9 @@ const hashLockTransactionFromDTO = (transactionDTO, config) => {
 const secretLockTransactionFromDTO = (transactionDTO, config) => {
 	const { transaction } = transactionDTO;
 	const baseTransaction = baseTransactionFromDTO(transactionDTO, config);
-	const mosaic = createMosaic(transaction.mosaicId, transaction.amount);
+	const mosaic = createMosaic(formatTokenId(transaction.mosaicId, transactionDTO, config), transaction.amount);
 	const formattedTokens = tokenListFromDTO([mosaic], config.tokenInfos);
-	const resolvedAddress = formatAddress(transaction.recipientAddress, config.resolvedAddresses);
+	const resolvedAddress = formatAddress(transaction.recipientAddress, transactionDTO, config);
 
 	return {
 		...baseTransaction,
@@ -408,7 +443,7 @@ const secretLockTransactionFromDTO = (transactionDTO, config) => {
 const secretProofTransactionFromDTO = (transactionDTO, config) => {
 	const { transaction } = transactionDTO;
 	const baseTransaction = baseTransactionFromDTO(transactionDTO, config);
-	const resolvedAddress = formatAddress(transaction.recipientAddress, config.resolvedAddresses);
+	const resolvedAddress = formatAddress(transaction.recipientAddress, transactionDTO, config);
 
 	return {
 		...baseTransaction,
@@ -422,8 +457,8 @@ const secretProofTransactionFromDTO = (transactionDTO, config) => {
 const accountAddressRestrictionTransactionFromDTO = (transactionDTO, config) => {
 	const { transaction } = transactionDTO;
 	const baseTransaction = baseTransactionFromDTO(transactionDTO, config);
-	const addressAdditions = transaction.restrictionAdditions.map(address => formatAddress(address, config.resolvedAddresses));
-	const addressDeletions = transaction.restrictionDeletions.map(address => formatAddress(address, config.resolvedAddresses));
+	const addressAdditions = transaction.restrictionAdditions.map(address => formatAddress(address, transactionDTO, config));
+	const addressDeletions = transaction.restrictionDeletions.map(address => formatAddress(address, transactionDTO, config));
 
 	return {
 		...baseTransaction,
@@ -440,8 +475,8 @@ const accountMosaicRestrictionTransactionFromDTO = (transactionDTO, config) => {
 	return {
 		...baseTransaction,
 		restrictionType: MosaicRestrictionFlagMessage[transaction.restrictionFlags],
-		restrictionTokenAdditions: transaction.restrictionAdditions,
-		restrictionTokenDeletions: transaction.restrictionDeletions
+		restrictionTokenAdditions: transaction.restrictionAdditions.map(tokenId => formatTokenId(tokenId, transactionDTO, config)),
+		restrictionTokenDeletions: transaction.restrictionDeletions.map(tokenId => formatTokenId(tokenId, transactionDTO, config))
 	};
 };
 
@@ -460,9 +495,9 @@ const accountOperationRestrictionTransactionFromDTO = (transactionDTO, config) =
 const mosaicAddressRestrictionTransactionFromDTO = (transactionDTO, config) => {
 	const { transaction } = transactionDTO;
 	const baseTransaction = baseTransactionFromDTO(transactionDTO, config);
-	const { mosaicId } = transaction;
+	const mosaicId = formatTokenId(transaction.mosaicId, transactionDTO, config);
 	const tokenName = config.tokenInfos[mosaicId]?.name || null;
-	const targetAddress = formatAddress(transaction.targetAddress, config.resolvedAddresses);
+	const targetAddress = formatAddress(transaction.targetAddress, transactionDTO, config);
 
 	return {
 		...baseTransaction,
@@ -478,7 +513,9 @@ const mosaicAddressRestrictionTransactionFromDTO = (transactionDTO, config) => {
 const mosaicGlobalRestrictionTransactionFromDTO = (transactionDTO, config) => {
 	const { transaction } = transactionDTO;
 	const baseTransaction = baseTransactionFromDTO(transactionDTO, config);
-	const referenceMosaicId = transaction.referenceMosaicId === '0000000000000000' ? transaction.mosaicId : transaction.referenceMosaicId;
+	const rawReferenceMosaicId =
+		transaction.referenceMosaicId === '0000000000000000' ? transaction.mosaicId : transaction.referenceMosaicId;
+	const referenceMosaicId = formatTokenId(rawReferenceMosaicId, transactionDTO, config);
 	const tokenName = config.tokenInfos[referenceMosaicId]?.name || null;
 
 	return {
@@ -496,7 +533,7 @@ const mosaicGlobalRestrictionTransactionFromDTO = (transactionDTO, config) => {
 const accountMetadataTransactionFromDTO = (transactionDTO, config) => {
 	const { transaction } = transactionDTO;
 	const baseTransaction = baseTransactionFromDTO(transactionDTO, config);
-	const targetAddress = formatAddress(transaction.targetAddress, config.resolvedAddresses);
+	const targetAddress = formatAddress(transaction.targetAddress, transactionDTO, config);
 
 	return {
 		...baseTransaction,
@@ -510,9 +547,9 @@ const accountMetadataTransactionFromDTO = (transactionDTO, config) => {
 const mosaicMetadataTransactionFromDTO = (transactionDTO, config) => {
 	const { transaction } = transactionDTO;
 	const baseTransaction = baseTransactionFromDTO(transactionDTO, config);
-	const mosaicId = transaction.targetMosaicId;
+	const mosaicId = formatTokenId(transaction.targetMosaicId, transactionDTO, config);
 	const tokenName = config.tokenInfos[mosaicId]?.name || null;
-	const targetAddress = formatAddress(transaction.targetAddress, config.resolvedAddresses);
+	const targetAddress = formatAddress(transaction.targetAddress, transactionDTO, config);
 
 	return {
 		...baseTransaction,
@@ -528,7 +565,7 @@ const mosaicMetadataTransactionFromDTO = (transactionDTO, config) => {
 const namespaceMetadataTransactionFromDTO = (transactionDTO, config) => {
 	const { transaction } = transactionDTO;
 	const baseTransaction = baseTransactionFromDTO(transactionDTO, config);
-	const targetAddress = formatAddress(transaction.targetAddress, config.resolvedAddresses);
+	const targetAddress = formatAddress(transaction.targetAddress, transactionDTO, config);
 	const { targetNamespaceId } = transaction;
 	const namespaceName = config.namespaceNames[targetNamespaceId];
 
@@ -608,11 +645,16 @@ const accountKeyLinkTransactionFromDTO = (transactionDTO, config) => {
  * that may contain unresolved references (namespace IDs instead of resolved addresses,
  * or mosaic/namespace ids that require name resolution).
  *
- * Returns a unique set of referenced mosaic and namespace IDs, and a list of unresolved addresses
+ * Returns a unique set of referenced mosaic and namespace IDs, and the lists of address aliases and token aliases
  * identified by their namespace IDs with the transaction location at which they were observed.
  *
  * @param {Array<object>} transactionDTOs - Array of transaction DTOs (with 'transaction' and 'meta').
- * @returns {{ tokenIds: string[], namespaceIds: string[], addresses: UnresolvedAddressWithLocation[] }}
+ * @returns {{
+ *   tokenIds: string[],
+ *   namespaceIds: string[],
+ *   addressAliasLocators: AliasLocator[],
+ *   tokenAliasLocators: AliasLocator[]
+ * }}
  * The unresolved identifiers aggregated from the provided DTOs.
  * @see getUnresolvedIdsFromTransactions
  */
@@ -627,6 +669,9 @@ export const getUnresolvedIdsFromTransactionDTOs = transactionDTOs => {
 		},
 		[TransactionType.MOSAIC_ALIAS]: {
 			namespace: ['namespaceId']
+		},
+		[TransactionType.MOSAIC_SUPPLY_CHANGE]: {
+			mosaic: ['mosaicId']
 		},
 		[TransactionType.MOSAIC_SUPPLY_REVOCATION]: {
 			address: ['sourceAddress'],
@@ -647,6 +692,9 @@ export const getUnresolvedIdsFromTransactionDTOs = transactionDTOs => {
 		},
 		[TransactionType.ACCOUNT_ADDRESS_RESTRICTION]: {
 			addressArray: ['restrictionAdditions', 'restrictionDeletions']
+		},
+		[TransactionType.ACCOUNT_MOSAIC_RESTRICTION]: {
+			mosaicArray: ['restrictionAdditions', 'restrictionDeletions']
 		},
 		[TransactionType.MOSAIC_ADDRESS_RESTRICTION]: {
 			address: ['targetAddress'],
@@ -671,20 +719,13 @@ export const getUnresolvedIdsFromTransactionDTOs = transactionDTOs => {
 	const config = {
 		fieldsMap,
 		mapNamespaceId: id => id,
+		mapAddressAlias: namespaceIdFromRaw,
 		mapTokenId: id => id,
 		mapTransactionType: type => type,
 		getBodyFromTransaction: transaction => transaction.transaction,
-		getTransactionLocation: transaction => {
-			if (!transaction.meta.height || transaction.meta.height === '0')
-				return undefined;
-
-			return {
-				height: transaction.meta.height,
-				primaryId: transaction.meta.index + 1,
-				secondaryId: 0
-			};
-		},
-		verifyAddress: address => address.length === 48
+		getTransactionLocation,
+		isAddressAlias: isRawAddressAlias,
+		isTokenAlias: isRawTokenIdAlias
 	};
 
 	return getUnresolvedIdsFromTransactions(transactionDTOs, config);

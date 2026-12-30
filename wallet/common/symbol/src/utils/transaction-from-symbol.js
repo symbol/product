@@ -1,7 +1,9 @@
-import { addressFromPublicKey } from './account';
+import { addressFromPublicKey, isRawAddressAlias } from './account';
 import { networkTimestampToUnix } from './helper';
+import { namespaceIdFromRaw, resolvedAddressFromRaw, resolvedTokenIdFromRaw } from './namespace';
 import {
 	getTokenAmount,
+	isRawTokenIdAlias,
 	isRestrictableFlag,
 	isRevokableFlag,
 	isSupplyMutableFlag,
@@ -30,24 +32,26 @@ import {
 	OperationRestrictionFlagMessage,
 	TransactionType
 } from '../constants';
-import { Address, models } from 'symbol-sdk/symbol';
+import { models } from 'symbol-sdk/symbol';
 import { absoluteToRelativeAmount, safeOperationWithRelativeAmounts } from 'wallet-common-core';
 const { Transaction: SymbolTransaction } = models;
 
 /** @typedef {import('../types/Account').PublicAccount} PublicAccount */
 /** @typedef {import('../types/Token').TokenInfo} TokenInfo */
-/** @typedef {import('../types/Account').UnresolvedAddressWithLocation} UnresolvedAddressWithLocation */
+/** @typedef {import('../types/Namespace').AliasLocator} AliasLocator */
 /** @typedef {import('../types/Network').NetworkProperties} NetworkProperties */
 /** @typedef {import('../types/Transaction').Transaction} Transaction */
 
-const mapMosaic = mosaic => ({
-	id: mosaic.mosaicId.toString().replace('0x', ''),
+const mapMosaic = (mosaic, resolvedTokenIds) => ({
+	id: mapMosaicId(mosaic.mosaicId, resolvedTokenIds),
 	amount: BigInt(mosaic.amount.toString()).toString()
 });
 
-const mapAddress = address => new Address(address.bytes).toString();
+const mapAddress = (address, resolvedAddresses) => resolvedAddressFromRaw(address.toString(), resolvedAddresses);
 
 const mapId = id => id.toString().replace('0x', '');
+
+const mapMosaicId = (id, resolvedTokenIds) => resolvedTokenIdFromRaw(mapId(id), resolvedTokenIds);
 
 const mapMetadataValue = array => Buffer.from(array).toString();
 
@@ -61,7 +65,8 @@ const mapRestrictionKey = key => ('0000000000000000' + key.toString(16).toUpperC
  * @param {object} config - The configuration object.
  * @param {NetworkProperties} config.networkProperties - The network properties.
  * @param {PublicAccount} config.currentAccount - The current account.
- * @param {object.<string, string>} config.resolvedAddresses - The namespace id to account address map.
+ * @param {object.<string, string>} config.resolvedAddresses - The alias locator key to account address map.
+ * @param {object.<string, string>} config.resolvedTokenIds - The alias locator key to token id map.
  * @param {object.<string, string>} config.namespaceNames - The namespace id to namespace name map.
  * @param {object.<string, TokenInfo>} config.tokenInfos - The token id to token info map.
  * @param {string} [config.fillSignerPublickey] - The public key value, which is used if the signerPublicKey is empty.
@@ -190,9 +195,9 @@ const aggregateTransactionFromSymbol = (transaction, config) => {
 };
 
 const transferTransactionFromSymbol = (transaction, config) => {
-	const { networkProperties, tokenInfos, currentAccount, resolvedAddresses } = config;
+	const { networkProperties, tokenInfos, currentAccount, resolvedAddresses, resolvedTokenIds } = config;
 	const baseTransaction = baseTransactionFromSymbol(transaction, config);
-	const mosaics = transaction.mosaics.map(mapMosaic);
+	const mosaics = transaction.mosaics.map(mosaic => mapMosaic(mosaic, resolvedTokenIds));
 	const formattedTokens = tokenListFromDTO(mosaics, tokenInfos);
 	const nativeTokenAmount = getTokenAmount(formattedTokens, networkProperties.networkCurrency.id);
 	const transactionBody = {
@@ -254,7 +259,7 @@ const addressAliasTransactionFromSymbol = (transaction, config) => {
 		aliasAction: AliasActionMessage[transaction.aliasAction.value],
 		namespaceId: mapId(transaction.namespaceId),
 		namespaceName,
-		address: mapAddress(transaction.address)
+		address: mapAddress(transaction.address, config.resolvedAddresses)
 	};
 };
 
@@ -292,7 +297,7 @@ const mosaicSupplyChangeTransactionFromSymbol = (transaction, config) => {
 
 	return {
 		...baseTransaction,
-		tokenId: mapId(transaction.mosaicId),
+		tokenId: mapMosaicId(transaction.mosaicId, config.resolvedTokenIds),
 		action: MosaicSupplyChangeActionMessage[transaction.action.value],
 		delta: Number(transaction.delta)
 	};
@@ -300,7 +305,7 @@ const mosaicSupplyChangeTransactionFromSymbol = (transaction, config) => {
 
 const mosaicSupplyRevocationTransactionFromSymbol = (transaction, config) => {
 	const baseTransaction = baseTransactionFromSymbol(transaction, config);
-	const mosaic = mapMosaic(transaction.mosaic);
+	const mosaic = mapMosaic(transaction.mosaic, config.resolvedTokenIds);
 	const formattedTokens = tokenListFromDTO([mosaic], config.tokenInfos);
 	const sourceAddress = mapAddress(transaction.sourceAddress, config.resolvedAddresses);
 
@@ -328,7 +333,7 @@ const multisigAccountModificationTransactionFromSymbol = (transaction, config) =
 
 const hashLockTransactionFromSymbol = (transaction, config) => {
 	const baseTransaction = baseTransactionFromSymbol(transaction, config);
-	const mosaic = mapMosaic(transaction.mosaic);
+	const mosaic = mapMosaic(transaction.mosaic, config.resolvedTokenIds);
 	const [formattedToken] = tokenListFromDTO([mosaic], config.tokenInfos);
 
 	return {
@@ -342,7 +347,7 @@ const hashLockTransactionFromSymbol = (transaction, config) => {
 
 const secretLockTransactionFromSymbol = (transaction, config) => {
 	const baseTransaction = baseTransactionFromSymbol(transaction, config);
-	const mosaic = mapMosaic(transaction.mosaic);
+	const mosaic = mapMosaic(transaction.mosaic, config.resolvedTokenIds);
 	const formattedTokens = tokenListFromDTO([mosaic], config.tokenInfos);
 	const resolvedAddress = mapAddress(transaction.recipientAddress, config.resolvedAddresses);
 
@@ -388,8 +393,8 @@ const accountMosaicRestrictionTransactionFromSymbol = (transaction, config) => {
 	return {
 		...baseTransaction,
 		restrictionType: MosaicRestrictionFlagMessage[transaction.restrictionFlags.value],
-		restrictionTokenAdditions: transaction.restrictionAdditions.map(mapId),
-		restrictionTokenDeletions: transaction.restrictionDeletions.map(mapId)
+		restrictionTokenAdditions: transaction.restrictionAdditions.map(id => mapMosaicId(id, config.resolvedTokenIds)),
+		restrictionTokenDeletions: transaction.restrictionDeletions.map(id => mapMosaicId(id, config.resolvedTokenIds))
 	};
 };
 
@@ -406,7 +411,7 @@ const accountOperationRestrictionTransactionFromSymbol = (transaction, config) =
 
 const mosaicAddressRestrictionTransactionFromSymbol = (transaction, config) => {
 	const baseTransaction = baseTransactionFromSymbol(transaction, config);
-	const mosaicId = mapId(transaction.mosaicId);
+	const mosaicId = mapMosaicId(transaction.mosaicId, config.resolvedTokenIds);
 	const tokenName = config.tokenInfos[mosaicId]?.name || null;
 	const targetAddress = mapAddress(transaction.targetAddress, config.resolvedAddresses);
 
@@ -425,7 +430,7 @@ const mosaicGlobalRestrictionTransactionFromSymbol = (transaction, config) => {
 	const baseTransaction = baseTransactionFromSymbol(transaction, config);
 	const rawReferenceMosaicId =
 		mapId(transaction.referenceMosaicId) === '0000000000000000' ? transaction.mosaicId : transaction.referenceMosaicId;
-	const referenceMosaicId = mapId(rawReferenceMosaicId);
+	const referenceMosaicId = mapMosaicId(rawReferenceMosaicId, config.resolvedTokenIds);
 	const tokenName = config.tokenInfos[referenceMosaicId]?.name || null;
 
 	return {
@@ -455,7 +460,7 @@ const accountMetadataTransactionFromSymbol = (transaction, config) => {
 
 const mosaicMetadataTransactionFromSymbol = (transaction, config) => {
 	const baseTransaction = baseTransactionFromSymbol(transaction, config);
-	const mosaicId = mapId(transaction.targetMosaicId);
+	const mosaicId = mapMosaicId(transaction.targetMosaicId, config.resolvedTokenIds);
 	const tokenName = config.tokenInfos[mosaicId]?.name || null;
 	const targetAddress = mapAddress(transaction.targetAddress, config.resolvedAddresses);
 
@@ -548,11 +553,16 @@ const accountKeyLinkTransactionFromSymbol = (transaction, config) => {
  * that may contain unresolved references (namespace IDs instead of resolved addresses,
  * or mosaic/namespace ids that require name resolution).
  *
- * Returns a unique set of referenced mosaic and namespace IDs, and a list of unresolved addresses
+ * Returns a unique set of referenced mosaic and namespace IDs, and the lists of address aliases and token aliases
  * identified by their namespace IDs with the transaction location at which they were observed.
  *
  * @param {Array<object>} transactions - Array of Symbol transactions (from symbol-sdk models).
- * @returns {{ tokenIds: string[], namespaceIds: string[], addresses: UnresolvedAddressWithLocation[] }}
+ * @returns {{
+ *   tokenIds: string[],
+ *   namespaceIds: string[],
+ *   addressAliasLocators: AliasLocator[],
+ *   tokenAliasLocators: AliasLocator[]
+ * }}
  * The unresolved identifiers aggregated from the provided Symbol transactions.
  * @see getUnresolvedIdsFromTransactions
  */
@@ -567,6 +577,9 @@ export const getUnresolvedIdsFromSymbolTransactions = transactions => {
 		},
 		[TransactionType.MOSAIC_ALIAS]: {
 			namespace: ['namespaceId']
+		},
+		[TransactionType.MOSAIC_SUPPLY_CHANGE]: {
+			mosaic: ['mosaicId']
 		},
 		[TransactionType.MOSAIC_SUPPLY_REVOCATION]: {
 			address: ['sourceAddress'],
@@ -587,6 +600,9 @@ export const getUnresolvedIdsFromSymbolTransactions = transactions => {
 		},
 		[TransactionType.ACCOUNT_ADDRESS_RESTRICTION]: {
 			addressArray: ['restrictionAdditions', 'restrictionDeletions']
+		},
+		[TransactionType.ACCOUNT_MOSAIC_RESTRICTION]: {
+			mosaicArray: ['restrictionAdditions', 'restrictionDeletions']
 		},
 		[TransactionType.MOSAIC_ADDRESS_RESTRICTION]: {
 			address: ['targetAddress'],
@@ -611,11 +627,13 @@ export const getUnresolvedIdsFromSymbolTransactions = transactions => {
 	const config = {
 		fieldsMap,
 		mapNamespaceId: id => mapId(id),
+		mapAddressAlias: address => namespaceIdFromRaw(address.toString()),
 		mapTokenId: id => mapId(id),
 		mapTransactionType: type => type.value,
 		getBodyFromTransaction: transaction => transaction,
 		getTransactionLocation: () => undefined,
-		verifyAddress: address => address.toString().length === 48
+		isAddressAlias: address => isRawAddressAlias(address.toString()),
+		isTokenAlias: id => isRawTokenIdAlias(mapId(id))
 	};
 
 	return getUnresolvedIdsFromTransactions(transactions, config);

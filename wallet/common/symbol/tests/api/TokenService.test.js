@@ -2,7 +2,6 @@ import { TokenService } from '../../src/api/TokenService';
 import { accountInfoResponse } from '../__fixtures__/api/account-info-response';
 import { accountsSearchResponse } from '../__fixtures__/api/accounts-search-response';
 import { tokenInfosResponse } from '../__fixtures__/api/token-infos-response';
-import { namespaceInfoWithMosaicAlias } from '../__fixtures__/local/namespace';
 import { networkProperties } from '../__fixtures__/local/network';
 import {
 	supplyMutableToken,
@@ -18,15 +17,12 @@ import { NotFoundError } from 'wallet-common-core';
 const mockMakeRequest = jest.fn();
 const mockApi = {
 	namespace: {
-		fetchNamespaceInfos: jest.fn(),
 		fetchTokenNames: jest.fn()
 	}
 };
 
 const mosaicsEndpoint = `${networkProperties.nodeUrl}/mosaics`;
 const heldToken = supplyMutableToken;
-const mosaicAliasNamespaceId = namespaceInfoWithMosaicAlias.id;
-const linkedToken = tokenInfos[namespaceInfoWithMosaicAlias.linkedTokenId];
 
 const createMosaicInfosRequestConfig = mosaicIds => ({
 	method: 'POST',
@@ -70,7 +66,6 @@ describe('TokenService', () => {
 			it(description, async () => {
 				// Arrange:
 				config.mosaicsResponses.forEach(response => mockMakeRequest.mockResolvedValueOnce(response));
-				config.namespaceInfosResponses.forEach(response => mockApi.namespace.fetchNamespaceInfos.mockResolvedValueOnce(response));
 				config.tokenNamesResponses.forEach(response => mockApi.namespace.fetchTokenNames.mockResolvedValueOnce(response));
 
 				// Act:
@@ -95,30 +90,11 @@ describe('TokenService', () => {
 				config: {
 					tokenIds: Object.keys(tokenInfos),
 					mosaicsResponses: [tokenInfosResponse],
-					namespaceInfosResponses: [{}],
 					tokenNamesResponses: [tokenNames]
 				},
 				expected: {
 					requestedTokenIds: [Object.keys(tokenInfos)],
 					tokenInfos
-				}
-			},
-			{
-				description: 'resolves a namespace id to the token info of its linked token',
-				config: {
-					tokenIds: [mosaicAliasNamespaceId],
-					// The namespace id has no token info, the linked token is fetched in a second round.
-					mosaicsResponses: [[], findMosaicInfosResponse(linkedToken.id)],
-					namespaceInfosResponses: [{ [mosaicAliasNamespaceId]: namespaceInfoWithMosaicAlias }, {}],
-					tokenNamesResponses: [{ [linkedToken.id]: linkedToken.names }, {}]
-				},
-				expected: {
-					requestedTokenIds: [[mosaicAliasNamespaceId], [linkedToken.id]],
-					// The info is returned under both the namespace id and the linked token id.
-					tokenInfos: {
-						[mosaicAliasNamespaceId]: linkedToken,
-						[linkedToken.id]: linkedToken
-					}
 				}
 			}
 		];

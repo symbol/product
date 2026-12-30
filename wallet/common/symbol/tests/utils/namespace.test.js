@@ -1,4 +1,4 @@
-import { namespaceFromDTO, namespaceIdFromName, namespaceIdFromRaw } from '../../src/utils';
+import { namespaceFromDTO, namespaceIdFromName, namespaceIdFromRaw, resolvedTokenIdFromRaw } from '../../src/utils';
 import {
 	namespaceInfoDepth1,
 	namespaceInfoDepth2,
@@ -49,6 +49,22 @@ describe('utils/namespace', () => {
 			// Assert:
 			expect(result1).toBe(expectedNamespaceId1);
 			expect(result2).toBe(expectedNamespaceId2);
+		});
+	});
+
+	describe('resolvedTokenIdFromRaw', () => {
+		it('returns the alias as is when it has no resolved token id', () => {
+			// Arrange:
+			const rawTokenId = 'E74B99BA41F4AFEE';
+			const resolvedTokenIds = {};
+			const location = { height: '4018060', primaryId: 2, secondaryId: 1 };
+			const expectedTokenId = 'E74B99BA41F4AFEE';
+
+			// Act:
+			const result = resolvedTokenIdFromRaw(rawTokenId, resolvedTokenIds, location);
+
+			// Assert:
+			expect(result).toBe(expectedTokenId);
 		});
 	});
 
