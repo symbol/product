@@ -11,6 +11,7 @@ import {
 	WalletAccountType
 } from '../../constants';
 import { ControllerError } from '../../error/ControllerError';
+import { walletAccountFromPublicAccount } from '../../utils/account';
 import { validateFacade, validateNamespacedFacade } from '../../utils/helper';
 import { createLogger } from '../../utils/logger';
 import { cloneNetworkArrayMap, cloneNetworkObjectMap, createNetworkMap } from '../../utils/network';
@@ -465,7 +466,7 @@ export class WalletController {
 		const seedAccounts = await mnemonicKeystore.getAccounts();
 		const walletAccounts = createNetworkMap(
 			networkIdentifier =>
-				[{ ...seedAccounts[networkIdentifier][0], name }],
+				[walletAccountFromPublicAccount(seedAccounts[networkIdentifier][0], name)],
 			this.networkIdentifiers
 		);
 
@@ -497,11 +498,10 @@ export class WalletController {
 	addSeedAccount = async ({ name, networkIdentifier, index, type = WalletAccountType.MNEMONIC }) => {
 		// Add account FROM keystore (by index)
 		const keystore = this.#accessKeystore(type);
-		const account = await keystore.getSeedAccount(networkIdentifier, index);
-		account.name = name;
+		const publicAccount = await keystore.getSeedAccount(networkIdentifier, index);
 
 		// Add account to the wallet
-		return this.#addAccount(account);
+		return this.#addAccount(publicAccount, name);
 	};
 
 	/**
@@ -525,20 +525,22 @@ export class WalletController {
 		}
 
 		// Add account TO keystore (by private key)
-		const account = await keystore.addAccount(privateKey, networkIdentifier, password);
-		account.name = name;
+		const publicAccount = await keystore.addAccount(privateKey, networkIdentifier, password);
 
 		// Add account to the wallet
-		return this.#addAccount(account);
+		return this.#addAccount(publicAccount, name);
 	};
 
 	/**
 	 * Add an account to the wallet. Used internally by addSeedAccount and addExternalAccount methods.
-	 * @param {WalletAccount} account - account object to add
+	 * @param {PublicAccount} publicAccount - public account to add
+	 * @param {string} name - account name
 	 * @returns {Promise<WalletAccount>} - a promise that resolves when the account is added
 	 * @throws {ControllerError} - if the account already exists in the wallet
 	 */
-	#addAccount = async account => {
+	#addAccount = async (publicAccount, name) => {
+		const account = walletAccountFromPublicAccount(publicAccount, name);
+
 		// Load existing accounts from persistent storage
 		const accounts = await this.#loadAccounts();
 		const networkAccounts = accounts[account.networkIdentifier];

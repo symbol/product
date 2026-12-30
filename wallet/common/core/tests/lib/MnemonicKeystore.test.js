@@ -79,7 +79,8 @@ describe('MnemonicKeystore', () => {
 		it('returns the correct account', async () => {
 			// Arrange:
 			keystore._state.privateAccounts = mnemonicKeystoreAccounts;
-			const expectedResult = mnemonicKeystoreAccounts.testnet[0];
+			/* eslint-disable-next-line no-unused-vars */
+			const { privateKey, ...expectedResult } = mnemonicKeystoreAccounts.testnet[0];
 
 			// Act:
 			const result = await keystore.getSeedAccount('testnet', 0);

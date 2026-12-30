@@ -68,7 +68,8 @@ export default defineConfig([
 			'lib/**',
 			'pages/**',
 			'types/**',
-			'utils/**'
+			'utils/**',
+			'widgets/**'
 		],
 		rules: {
 			'no-restricted-imports': ['error', {

@@ -12,6 +12,11 @@ export const requiredConfigs = [
 		typeName: 'AccountInfoPageConfig'
 	},
 	{
+		path: 'config/block-info-page-config',
+		exportName: 'blockInfoPageConfig',
+		typeName: 'BlockInfoPageConfig'
+	},
+	{
 		path: 'config/block-list-page-config',
 		exportName: 'blockListPageConfig',
 		typeName: 'BlockListPageConfig'

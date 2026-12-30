@@ -5,6 +5,7 @@ import {
 	currentAccount,
 	externalAccounts,
 	externalKeystoreAccounts,
+	mnemonicKeystoreAccounts,
 	networkIdentifiers,
 	seedAccounts,
 	walletAccounts
@@ -319,7 +320,7 @@ describe('WalletController', () => {
 			};
 			walletController._state = initialState;
 			jest.spyOn(walletController._keystores.mnemonic, 'getSeedAccount')
-				.mockResolvedValue(seedAccounts.testnet[0]);
+				.mockResolvedValue(mnemonicKeystoreAccounts.testnet[0]);
 			jest.spyOn(walletController._persistentStorageRepository, 'getAccounts')
 				.mockResolvedValue(walletController._state.walletAccounts);
 			jest.spyOn(walletController._persistentStorageRepository, 'setAccounts')
