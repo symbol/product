@@ -1,10 +1,44 @@
 /** @typedef {import('react')} React */
+/** @typedef {import('./Component').BlockInfoFieldProps} BlockInfoFieldProps */
+/** @typedef {import('./Component').BlockInfoTabProps} BlockInfoTabProps */
+
+/**
+ * Config of an individual component.
+ * @template Props
+ * @typedef {object} ComponentItem
+ * @property {string} id - Unique key in the list.
+ * @property {function(Props): React.ReactNode} Component - Component to render.
+ */
+
+/**
+ * Config of an individual tab.
+ * @template Props
+ * @typedef {object} TabItem
+ * @property {string} id - Unique key in the list.
+ * @property {string} localeKey - Tab label localization key.
+ * @property {function(Props): React.ReactNode} Component - Component to render as the tab content.
+ */
+
+/**
+ * Config of a section with tabs.
+ * @template Props
+ * @typedef {object} TabSection
+ * @property {string} titleLocaleKey - Section title localization key.
+ * @property {TabItem<Props>[]} tabs - Tabs of the section, in display order.
+ */
 
 /**
  * Account info page config.
  * @typedef {object} AccountInfoPageConfig
  * @property {boolean} isEmptyBlockFilterVisible - Whether the harvested blocks section shows the empty block filter.
  * @property {boolean} isVestedBalanceVisible - Whether the account section shows the vested balance.
+ */
+
+/**
+ * Block info page config.
+ * @typedef {object} BlockInfoPageConfig
+ * @property {ComponentItem<BlockInfoFieldProps>[]} fields - Variant fields rendered after the block hash.
+ * @property {TabSection<BlockInfoTabProps>} contentSection - Section that shows the block content in tabs.
  */
 
 /**
@@ -16,17 +50,10 @@
  */
 
 /**
- * Home page section config.
- * @typedef {object} HomeSectionItem
- * @property {string} id - Unique key in the list.
- * @property {function(): React.ReactNode} Component - Section component.
- */
-
-/**
  * Home page config.
  * @typedef {object} HomePageConfig
  * @property {boolean} isSupernodeCountVisible - Whether the supernode count is shown on the home page.
- * @property {HomeSectionItem[]} sections - Variant sections rendered after the recent blocks.
+ * @property {ComponentItem<object>[]} sections - Variant sections rendered after the recent blocks.
  */
 
 /**

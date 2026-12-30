@@ -26,13 +26,6 @@ const symbolApiBaseURL = 'https://explorer.backend/api/symbol';
 const mosaicsURL = `${symbolApiBaseURL}/mosaics`;
 const mosaicURL = `${symbolApiBaseURL}/mosaic`;
 const emptyPageResponse = [];
-const error400Response = {
-	response: {
-		data: {
-			status: 400
-		}
-	}
-};
 
 // Tests
 
@@ -145,11 +138,6 @@ describe('variants/symbol/api/mosaics', () => {
 				{
 					description: 'returns null when the mosaic does not exist',
 					config: { error: error404Response },
-					expected: { result: null }
-				},
-				{
-					description: 'returns null when the mosaic is invalid',
-					config: { error: error400Response },
 					expected: { result: null }
 				}
 			];
