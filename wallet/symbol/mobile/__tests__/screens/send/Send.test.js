@@ -33,7 +33,6 @@ const SCREEN_TEXT = {
 	senderTabMultisigAccount: 'component_selectTransactionSender_tab_multisigAccount',
 
 	// Token names
-	textNativeTokenDisplay: 'Symbol • XYM',
 	textCustomTokenDisplay: 'Testnet Symbol Token 1',
 	textActiveTokenDisplay: 'Testnet Symbol Token 2',
 	textExpiredTokenDisplay: 'Testnet Symbol Token 3',
@@ -41,6 +40,8 @@ const SCREEN_TEXT = {
 	// Available balance
 	textAvailableBalanceWithoutFee: 'component_inputAmount_label_available: 999999999.8',
 	textAvailableBalanceFull: 'component_inputAmount_label_available: 1000000000',
+	textAvailableBalanceCustomToken: 'component_inputAmount_label_available: 500000',
+	textAvailableBalanceZero: 'component_inputAmount_label_available: 0',
 
 	// Fiat value
 	textFiatValue: '~0.50 USD',
@@ -408,7 +409,7 @@ describe('screens/send/Send', () => {
 				screenTester.pressButton(multisigAccount.address);
 
 				// Assert:
-				screenTester.expectText([expected.displayedName]);
+				screenTester.expectText([expected.displayedName, expected.availableBalanceText]);
 			});
 		};
 
@@ -416,12 +417,18 @@ describe('screens/send/Send', () => {
 			{
 				description: 'keeps the selected token when the multisig account owns it',
 				config: { multisigAccountTokens: [nativeToken, customToken] },
-				expected: { displayedName: SCREEN_TEXT.textCustomTokenDisplay }
+				expected: {
+					displayedName: SCREEN_TEXT.textCustomTokenDisplay,
+					availableBalanceText: SCREEN_TEXT.textAvailableBalanceCustomToken
+				}
 			},
 			{
-				description: 'selects the first token when the multisig account does not own the selected token',
+				description: 'keeps the selected token with zero balance when the multisig account does not own it',
 				config: { multisigAccountTokens: [nativeToken] },
-				expected: { displayedName: SCREEN_TEXT.textNativeTokenDisplay }
+				expected: {
+					displayedName: customToken.id,
+					availableBalanceText: SCREEN_TEXT.textAvailableBalanceZero
+				}
 			}
 		];
 
@@ -661,6 +668,16 @@ describe('screens/send/Send', () => {
 					transactionFees: TRANSACTION_FEES,
 					isFeesReady: true,
 					routeParams: { recipientAddress: recipientAccount.address, amount: '1000000001' }
+				},
+				expected: { isDisabled: true }
+			},
+			{
+				description: 'send button is disabled when the account does not own the requested token',
+				config: {
+					isNetworkConnectionReady: true,
+					transactionFees: TRANSACTION_FEES,
+					isFeesReady: true,
+					routeParams: { recipientAddress: recipientAccount.address, amount: '0', tokenId: activeToken.id }
 				},
 				expected: { isDisabled: true }
 			}

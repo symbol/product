@@ -30,6 +30,20 @@ export const filterActiveTokens = (tokens, chainHeight) =>
 	tokens.filter(token => !isTokenExpired(token, chainHeight));
 
 /**
+ * Builds the list of tokens to select from. 
+ * A selected token that is missing in the list is added with a zero amount.
+ * @param {Token[]} tokens - List of tokens that can be sent.
+ * @param {string|null} selectedTokenId - The selected token ID.
+ * @returns {Token[]} List of tokens that includes the selected token.
+ */
+export const buildTokenOptions = (tokens, selectedTokenId) => {
+	if (!selectedTokenId || tokens.some(token => token.id === selectedTokenId))
+		return tokens;
+
+	return [...tokens, { id: selectedTokenId, amount: '0' }];
+};
+
+/**
  * Gets the token price if it's the native currency.
  * @param {string|null} selectedTokenId - The selected token ID.
  * @param {string|null} nativeTokenId - The native currency token ID.
