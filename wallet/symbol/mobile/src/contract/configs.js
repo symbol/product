@@ -26,6 +26,11 @@ export const requiredConfigs = [
 		exportName: 'assetsScreenConfig',
 		typeName: 'AssetsScreenConfig'
 	},
+	{
+		path: 'config/brand-config',
+		exportName: 'brandConfig',
+		typeName: 'BrandConfig'
+	},
 	{ 
 		path: 'config/button-config', 
 		exportName: 'buttonConfig', 
