@@ -5,7 +5,7 @@ import ValueList from '@/app/components/ValueList';
 import ValueMosaic from '@/app/components/ValueMosaic';
 import ValueNamespace from '@/app/components/ValueNamespace';
 import { usePagination } from '@/app/utils';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 import { useEffect } from 'react';
 
 /** @typedef {import('@/app/types/Block').BlockInfo} BlockInfo */

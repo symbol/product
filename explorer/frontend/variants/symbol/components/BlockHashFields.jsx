@@ -2,7 +2,7 @@ import { StateHashDetails } from './StateHashDetails';
 import ButtonMoreContainer from '@/app/components/ButtonMoreContainer';
 import Field from '@/app/components/Field';
 import ValueCopy from '@/app/components/ValueCopy';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 
 /** @typedef {import('../types/Block').SymbolBlockInfo} SymbolBlockInfo */
 
