@@ -1,6 +1,6 @@
 {
-	"short_name": "NEM",
-	"name": "NEM",
+	"short_name": "Symbol",
+	"name": "Symbol Block Explorer",
 	"icons": [
 		{
 			"src": "favicon.ico",
@@ -20,6 +20,6 @@
 	],
 	"start_url": ".",
 	"display": "standalone",
-	"theme_color": "#50B9AD",
-	"background_color": "#ffffff"
+	"theme_color": "#1b0a29",
+	"background_color": "#1b0a29"
 }
