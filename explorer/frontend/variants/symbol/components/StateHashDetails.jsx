@@ -3,7 +3,7 @@ import Field from '@/app/components/Field';
 import Separator from '@/app/components/Separator';
 import ValueCopy from '@/app/components/ValueCopy';
 import ValueLabel from '@/app/components/ValueLabel';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 
 /** @typedef {import('../types/Block').StateHash} StateHash */
 

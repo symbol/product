@@ -9,7 +9,7 @@ import ValueNamespace from './ValueNamespace';
 import ValueTransaction from './ValueTransaction';
 import styles from '@/app/styles/components/SearchBar.module.scss';
 import { createAssetURL, useDataManager, useDebounce } from '@/app/utils';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 import { useEffect, useState } from 'react';
 
 const SearchResults = ({ type, text, onSearchRequest, onSelect }) => {

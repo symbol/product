@@ -2,7 +2,7 @@ import ButtonMore from './ButtonMore';
 import ModalDialog from './ModalDialog';
 import styles from '@/app/styles/components/ValueList.module.scss';
 import { arrayToText, useToggle } from '@/app/utils';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 
 const ValueList = ({ className, data = [], direction, max, title, renderItem }) => {
 	const { t } = useTranslation();

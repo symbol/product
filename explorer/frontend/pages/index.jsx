@@ -16,8 +16,8 @@ import { numberToShortString, truncateDecimals, useAsyncCall } from '@/app/utils
 import { formatTransactionChart, numberToString } from '@/app/utils/common';
 import { homePageConfig } from '@/variant/config/home-page-config';
 import Head from 'next/head';
-import { useTranslation } from 'next-i18next';
-import { serverSideTranslations } from 'next-i18next/serverSideTranslations';
+import { useTranslation } from 'next-i18next/pages';
+import { serverSideTranslations } from 'next-i18next/pages/serverSideTranslations';
 import { useCallback } from 'react';
 
 const RECENT_BLOCK_COUNT = 50;

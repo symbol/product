@@ -4,7 +4,7 @@ import ValueMosaic from './ValueMosaic';
 import config from '@/app/config';
 import styles from '@/app/styles/components/ItemAccountMobile.module.scss';
 import { createPageHref } from '@/app/utils';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 
 const ItemAccountMobile = ({ data }) => {
 	const { t } = useTranslation();

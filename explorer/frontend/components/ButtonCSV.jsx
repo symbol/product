@@ -1,5 +1,5 @@
 import styles from '@/app/styles/components/ButtonCSV.module.scss';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 import { CSVLink } from 'react-csv';
 
 const ButtonCSV = ({ className, data, fileName, format }) => {

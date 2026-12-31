@@ -2,7 +2,7 @@ import ButtonMore from './ButtonMore';
 import ModalDialog from './ModalDialog';
 import styles from '@/app/styles/components/ButtonMoreContainer.module.scss';
 import { useToggle } from '@/app/utils';
-import { useTranslation } from 'next-i18next';
+import { useTranslation } from 'next-i18next/pages';
 
 /** @typedef {import('react')} React */
 
