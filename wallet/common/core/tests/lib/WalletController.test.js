@@ -5,6 +5,7 @@ import {
 	currentAccount,
 	externalAccounts,
 	externalKeystoreAccounts,
+	mnemonicKeystoreAccounts,
 	networkIdentifiers,
 	seedAccounts,
 	walletAccounts
@@ -319,7 +320,7 @@ describe('WalletController', () => {
 			};
 			walletController._state = initialState;
 			jest.spyOn(walletController._keystores.mnemonic, 'getSeedAccount')
-				.mockResolvedValue(seedAccounts.testnet[0]);
+				.mockResolvedValue(mnemonicKeystoreAccounts.testnet[0]);
 			jest.spyOn(walletController._persistentStorageRepository, 'getAccounts')
 				.mockResolvedValue(walletController._state.walletAccounts);
 			jest.spyOn(walletController._persistentStorageRepository, 'setAccounts')
@@ -355,6 +356,8 @@ describe('WalletController', () => {
 			};
 			walletController._state = cloneDeep(defaultState);
 			walletController._state.walletAccounts[networkIdentifier] = [existingAccount];
+			jest.spyOn(walletController._sdk, 'createPrivateAccount')
+				.mockReturnValue(externalKeystoreAccounts.testnet[0]);
 			jest.spyOn(walletController._keystores.external, 'addAccount')
 				.mockResolvedValue(existingAccount);
 			jest.spyOn(walletController._persistentStorageRepository, 'getAccounts')
@@ -365,7 +368,7 @@ describe('WalletController', () => {
 			// Act & Assert:
 			await expect(walletController.addExternalAccount({ name, networkIdentifier, privateKey }, password))
 				.rejects.toThrow('Failed to add account. Account already exists in the wallet.');
-			expect(walletController._keystores.external.addAccount).toHaveBeenCalledWith(privateKey, networkIdentifier, password);
+			expect(walletController._keystores.external.addAccount).not.toHaveBeenCalled();
 			expect(walletController._persistentStorageRepository.setAccounts).not.toHaveBeenCalled();
 		});
 
@@ -397,6 +400,45 @@ describe('WalletController', () => {
 				.toHaveBeenCalledWith(privateKey, networkIdentifier, password);
 			expect(walletController._persistentStorageRepository.setAccounts)
 				.toHaveBeenCalledWith(expectedWalletAccounts);
+		});
+	});
+
+	describe('hasAccountByPrivateKey()', () => {
+		const networkIdentifier = 'testnet';
+		const privateAccount = externalKeystoreAccounts.testnet[0];
+
+		const runHasAccountByPrivateKeyTest = (description, config, expected) => {
+			it(description, () => {
+				// Arrange:
+				walletController._state = cloneDeep(defaultState);
+				walletController._state.walletAccounts[networkIdentifier] = config.walletAccounts;
+				jest.spyOn(walletController._sdk, 'createPrivateAccount').mockReturnValue(privateAccount);
+
+				// Act:
+				const result = walletController.hasAccountByPrivateKey(privateAccount.privateKey, networkIdentifier);
+
+				// Assert:
+				expect(result).toBe(expected.result);
+				expect(walletController._sdk.createPrivateAccount)
+					.toHaveBeenCalledWith(privateAccount.privateKey, networkIdentifier, 'external');
+			});
+		};
+
+		const hasAccountByPrivateKeyTests = [
+			{
+				description: 'returns true when the account is in the wallet',
+				config: { walletAccounts: [externalAccounts.testnet[0]] },
+				expected: { result: true }
+			},
+			{
+				description: 'returns false when the account is not in the wallet',
+				config: { walletAccounts: [seedAccounts.testnet[0]] },
+				expected: { result: false }
+			}
+		];
+
+		hasAccountByPrivateKeyTests.forEach(test => {
+			runHasAccountByPrivateKeyTest(test.description, test.config, test.expected);
 		});
 	});
 

@@ -1,0 +1,15 @@
+.description {
+	contain: inline-size;
+}
+
+.item {
+	display: flex;
+	flex-direction: row;
+	gap: $spacing-base;
+	align-items: flex-end;
+	justify-content: space-between;
+}
+
+.field {
+	min-width: 0;
+}

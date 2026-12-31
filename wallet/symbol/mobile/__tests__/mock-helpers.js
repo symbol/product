@@ -71,6 +71,7 @@ export const createWalletControllerMock = (overrides = {}) => {
 		saveMnemonicAndGenerateAccounts: jest.fn(),
 		addSeedAccount: jest.fn(),
 		addExternalAccount: jest.fn(),
+		hasAccountByPrivateKey: jest.fn(),
 		renameAccount: jest.fn(),
 		removeAccount: jest.fn(),
 		changeAccountsOrder: jest.fn(),

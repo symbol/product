@@ -57,7 +57,7 @@ const SCREEN_TEXT = {
 
 	// Approvals section
 	textApprovalsTitle: 'screen_multisig_title_approvals',
-	textApprovalsDescription: 'screen_multisig_description_approvals',
+	textApprovalsDescription: 'screen_multisig_description_approvals screen_multisig_description_minRemoval',
 	textMinApprovals: 'fieldTitle_minApprovals',
 	textMinRemovals: 'fieldTitle_minRemovals',
 	textMinApprovalWarning: 'screen_multisig_alert_minApprovalWarning_description',

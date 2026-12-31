@@ -26,6 +26,10 @@ export const ApprovalForm = ({
 	onMinRemovalChange
 }) => {
 	const total = Math.max(cosignatoriesCount, 1);
+	const approvalsText = $t('screen_multisig_description_approvals');
+	const descriptionText = multisigScreenConfig.isMinRemovalSupported
+		? `${approvalsText} ${$t('screen_multisig_description_minRemoval')}`
+		: approvalsText;
 
 	return (
 		<Stack>
@@ -34,7 +38,7 @@ export const ApprovalForm = ({
 					{$t('screen_multisig_title_approvals')}
 				</StyledText>
 				<StyledText type="body">
-					{$t('screen_multisig_description_approvals')}
+					{descriptionText}
 				</StyledText>
 			</Stack>
 			<Field title={$t('fieldTitle_minApprovals')}>

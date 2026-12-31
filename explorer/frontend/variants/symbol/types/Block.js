@@ -1,31 +1,34 @@
+/** @typedef {import('@/app/types/Block').BlockInfo} BlockInfo */
+/** @typedef {import('@/app/types/Block').BlockListItem} BlockListItem */
+
 /**
  * @typedef {object} BlockPageParams
  * @property {number} fromHeight - The height the next page starts from.
  */
 
 /**
- * @typedef {object} Page
- * @property {BlockListItem[]} data - The block list items on the page.
- * @property {BlockPageParams|null} nextPageParams - The parameters for the next page, or null for the last page.
+ * A block list item with the statement count and the harvesting reward.
+ * @typedef {BlockListItem & {
+ *   statementCount: number,
+ *   blockReward: number
+ * }} SymbolBlockListItem
  */
 
 /**
- * @typedef {object} ChainStatus
- * @property {number} height - The current chain height.
- * @property {number} finalizedHeight - The latest finalized block height.
+ * @typedef {object} StateHash
+ * @property {string} name - The state hash name.
+ * @property {string} hash - The state hash value.
+ * @property {boolean} isChanged - Whether the hash changed since the previous block, always true for the first block.
  */
 
 /**
- * @typedef {object} BlockListItem
- * @property {number} height - The block height.
- * @property {string} timestamp - The block time.
- * @property {string} hash - The block hash.
- * @property {string} harvester - The block harvester address.
- * @property {string} difficulty - The block difficulty in percent.
- * @property {number} totalFee - The total fee for transactions in the block.
- * @property {number} transactionCount - The number of transactions in the block.
- * @property {number} statementCount - The number of statements in the block.
- * @property {number} blockReward - The harvesting reward.
+ * A block info with the root hashes of the transactions and statements, the state hash and the hashes that form it.
+ * @typedef {BlockInfo & {
+ *   transactionsHash: string,
+ *   receiptsHash: string,
+ *   stateHash: string,
+ *   stateHashes: StateHash[]
+ * }} SymbolBlockInfo
  */
 
 export {};
