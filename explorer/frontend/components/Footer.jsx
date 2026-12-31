@@ -38,14 +38,14 @@ const resourcesLinks = [
 const productsLinks = [
 	{
 		text: 'footer_link_faucet',
+		options: { ticker: config.PUBLIC_NATIVE_MOSAIC_TICKER },
 		href: config.PUBLIC_FOOTER_URL_FAUCET
 	},
 	{
 		text: 'footer_link_supernode',
 		href: config.PUBLIC_FOOTER_URL_SUPERNODE_PROGRAM
 	}
-];
-
+].filter(({ href }) => href);
 
 const Footer = () => {
 	const { t } = useTranslation();
@@ -80,7 +80,7 @@ const Footer = () => {
 							</div>
 							<div className={styles.footerLinks}>
 								<h7 className={styles.title}>{t('footer_title_section_2')}</h7>
-								{productsLinks.map(({ text, href }) => (
+								{productsLinks.map(({ text, href, options }) => (
 									<a
 										key={text}
 										href={href}
@@ -88,7 +88,7 @@ const Footer = () => {
 										rel="noopener noreferrer"
 										className={styles.footerLink}
 									>
-										{t(text)}
+										{t(text, options)}
 									</a>
 								))}
 							</div>
